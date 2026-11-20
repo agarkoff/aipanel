@@ -3,6 +3,17 @@
 //! Ввод в консоль делает отдельный короткоживущий процесс (`aipanel-agent inject`):
 //! процесс может быть подключён только к одной консоли, и агент не должен терять свою.
 
+/// Размер структуры Win32 для полей `cb`/`cbSize`/`biSize`, которые API ждёт в `u32`.
+#[cfg(windows)]
+pub const fn win32_size<T>() -> u32 {
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "структуры Win32 занимают сотни байт"
+    )]
+    let size = std::mem::size_of::<T>() as u32;
+    size
+}
+
 #[cfg(windows)]
 mod imp {
     use std::{process::Stdio, time::Duration};
@@ -39,7 +50,7 @@ mod imp {
                 return false;
             }
             let mut code = 0u32;
-            let ok = GetExitCodeProcess(h, &mut code);
+            let ok = GetExitCodeProcess(h, &raw mut code);
             CloseHandle(h);
             ok != 0 && code == STILL_ACTIVE as u32
         }
@@ -269,17 +280,16 @@ mod imp {
             wt.push(' ');
             quote_arg(&escape(a), &mut wt);
         }
-        match create(&wt, cwd, 0) {
-            Ok(pid) => Ok(pid),
-            Err(_) => {
-                let mut line = String::new();
-                quote_arg(program, &mut line);
-                for a in args {
-                    line.push(' ');
-                    quote_arg(a, &mut line);
-                }
-                create(&line, cwd, CREATE_NEW_CONSOLE)
+        if let Ok(pid) = create(&wt, cwd, 0) {
+            Ok(pid)
+        } else {
+            let mut line = String::new();
+            quote_arg(program, &mut line);
+            for a in args {
+                line.push(' ');
+                quote_arg(a, &mut line);
             }
+            create(&line, cwd, CREATE_NEW_CONSOLE)
         }
     }
 
@@ -292,7 +302,7 @@ mod imp {
         let wcwd: Vec<u16> = cwd.encode_utf16().chain(Some(0)).collect();
         unsafe {
             let mut si: STARTUPINFOW = std::mem::zeroed();
-            si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+            si.cb = super::win32_size::<STARTUPINFOW>();
             si.dwFlags = STARTF_USESHOWWINDOW;
             si.wShowWindow = 1; // SW_SHOWNORMAL
             let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
@@ -305,8 +315,8 @@ mod imp {
                 flags,
                 std::ptr::null(),
                 wcwd.as_ptr(),
-                &si,
-                &mut pi,
+                &raw const si,
+                &raw mut pi,
             );
             if ok == 0 {
                 return Err(format!("CreateProcess: код ошибки {}", GetLastError()));
@@ -366,12 +376,16 @@ mod imp {
         }
     }
 
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "KEY_EVENT = 1, а поле EventType в INPUT_RECORD — u16"
+    )]
     fn key(vk: u16, ch: u16, down: bool) -> INPUT_RECORD {
         INPUT_RECORD {
             EventType: KEY_EVENT as u16,
             Event: INPUT_RECORD_0 {
                 KeyEvent: KEY_EVENT_RECORD {
-                    bKeyDown: down as i32,
+                    bKeyDown: i32::from(down),
                     wRepeatCount: 1,
                     wVirtualKeyCode: vk,
                     wVirtualScanCode: 0,
@@ -388,7 +402,8 @@ mod imp {
     ) -> Result<(), String> {
         for chunk in records.chunks(512) {
             let mut written = 0u32;
-            if WriteConsoleInputW(handle, chunk.as_ptr(), chunk.len() as u32, &mut written) == 0 {
+            let len = u32::try_from(chunk.len()).expect("кусок не длиннее 512 записей");
+            if WriteConsoleInputW(handle, chunk.as_ptr(), len, &raw mut written) == 0 {
                 return Err(format!(
                     "WriteConsoleInput failed, error {}",
                     GetLastError()

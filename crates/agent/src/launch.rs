@@ -63,7 +63,7 @@ impl Store {
 
     /// Модель, которой последний раз запускали сессию `tool`.
     pub fn model(&self, tool: &str) -> &str {
-        self.file.models.get(tool).map(String::as_str).unwrap_or("")
+        self.file.models.get(tool).map_or("", String::as_str)
     }
 
     /// Запоминает, чем запустили новую сессию: инструмент, его модель и место
@@ -73,7 +73,7 @@ impl Store {
         if tool.is_empty() {
             return Ok(());
         }
-        self.file.tool = tool.to_owned();
+        tool.clone_into(&mut self.file.tool);
         if !model.is_empty() {
             self.file.models.insert(tool.to_owned(), model.to_owned());
             self.note_recent(tool, model);

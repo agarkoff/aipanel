@@ -10,13 +10,14 @@ const PLUGIN_DIR: &str = "aipanel-tui";
 
 fn plugin_dir() -> PathBuf {
     std::env::var_os("OPENCODE_CONFIG_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| crate::util::home_dir().join(".config"))
-                .join("opencode")
-        })
+        .map_or_else(
+            || {
+                std::env::var_os("XDG_CONFIG_HOME")
+                    .map_or_else(|| crate::util::home_dir().join(".config"), PathBuf::from)
+                    .join("opencode")
+            },
+            PathBuf::from,
+        )
         .join("plugins")
         .join(PLUGIN_DIR)
 }

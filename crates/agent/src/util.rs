@@ -65,9 +65,7 @@ pub fn aipanel_dir() -> PathBuf {
     if let Some(dir) = HOME_OVERRIDE.get() {
         return dir.clone();
     }
-    std::env::var_os("AIPANEL_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home_dir().join(".aipanel"))
+    std::env::var_os("AIPANEL_HOME").map_or_else(|| home_dir().join(".aipanel"), PathBuf::from)
 }
 
 static HOME_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
@@ -153,8 +151,7 @@ pub fn session_dir_with(cwd: &str, create: bool) -> Result<&Path, String> {
 
 pub fn to_ms(t: SystemTime) -> i64 {
     t.duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Обрезает строку до `max` символов, не разрывая символ UTF-8.
@@ -189,7 +186,7 @@ pub fn tool_input(input: &Value) -> String {
         "prompt",
     ] {
         if let Some(s) = input.get(key).and_then(Value::as_str) {
-            let rest = input.as_object().map(|o| o.len()).unwrap_or(1);
+            let rest = input.as_object().map_or(1, serde_json::Map::len);
             if rest == 1 || key == "command" {
                 return truncate(s, 4000);
             }
@@ -313,6 +310,10 @@ fn push_line(out: &mut String, sign: char, line: &str) {
 }
 
 /// `2026-11-05T10:06:22.084Z` -> миллисекунды с эпохи Unix. 0 при ошибке разбора.
+#[allow(
+    clippy::many_single_char_names,
+    reason = "имена из алгоритма days_from_civil"
+)]
 pub fn parse_iso_ms(s: &str) -> i64 {
     let b = s.as_bytes();
     if b.len() < 19 {
@@ -346,11 +347,16 @@ pub fn parse_iso_ms(s: &str) -> i64 {
 
 /// Остаток окна лимита: API отдаёт процент использования, панель показывает
 /// противоположное — сколько ещё доступно. `resets_at` — ISO-время сброса (UTC).
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "процент обрезан до 0..=100 и округлён"
+)]
 pub fn meter(label: &str, used: f64, resets_at: Option<&str>) -> aipanel_proto::Meter {
     aipanel_proto::Meter {
         label: label.to_owned(),
         left: (100.0 - used).clamp(0.0, 100.0).round() as u8,
-        resets_at: resets_at.map(parse_iso_ms).unwrap_or(0),
+        resets_at: resets_at.map_or(0, parse_iso_ms),
     }
 }
 

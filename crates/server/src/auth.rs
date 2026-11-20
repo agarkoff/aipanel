@@ -53,7 +53,7 @@ pub(crate) fn origin_ok(headers: &HeaderMap) -> bool {
     let Some(origin) = header_str(headers, "origin") else {
         return true; // не браузер; cookie всё равно обязательна
     };
-    let origin_host = origin.split_once("://").map(|(_, h)| h).unwrap_or(origin);
+    let origin_host = origin.split_once("://").map_or(origin, |(_, h)| h);
     [
         header_str(headers, "host"),
         header_str(headers, "x-forwarded-host"),
@@ -94,14 +94,15 @@ pub(crate) fn session_cookie(user: &User, name: &str, issued: u64) -> String {
 pub(crate) fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_secs())
 }
 
 pub(crate) fn hex_encode(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
-        out.push_str(&format!("{b:02x}"));
+        // Запись в String не ошибается.
+        let _ = write!(out, "{b:02x}");
     }
     out
 }
@@ -197,7 +198,7 @@ pub(crate) async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Respo
             "user": user,
             "version": release_version(env!("CARGO_PKG_VERSION")),
             // Открытый ключ VAPID для подписки устройства; null — уведомления не настроены.
-            "push_key": app.vapid.as_ref().map(|v| v.public_key()),
+            "push_key": app.vapid.as_ref().map(super::push::Vapid::public_key),
         }))
         .into_response(),
         None => StatusCode::UNAUTHORIZED.into_response(),

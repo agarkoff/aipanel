@@ -88,11 +88,12 @@ fn halve(rgb: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u32) {
             }
             let at = (y * nw + x) * 3;
             for (c, s) in sum.iter().enumerate() {
-                out[at + c] = (s / n) as u8;
+                // Среднее четырёх байтов — тоже байт.
+                out[at + c] = u8::try_from(s / n).unwrap_or(u8::MAX);
             }
         }
     }
-    (out, nw as u32, nh as u32)
+    (out, width.div_ceil(2), height.div_ceil(2))
 }
 
 /// Кодирует снимок, уменьшая его, пока PNG не влезет в предел сообщения.
@@ -156,7 +157,7 @@ mod imp {
                 std::ptr::null_mut(),
                 std::ptr::null(),
                 Some(collect),
-                &mut monitors as *mut Vec<Monitor> as LPARAM,
+                &raw mut monitors as LPARAM,
             )
         };
         if ok == 0 || monitors.is_empty() {
@@ -165,10 +166,9 @@ mod imp {
         // Основной экран — первым: с него начинается просмотр.
         monitors.sort_by_key(|m| !m.primary);
 
-        let count = monitors.len() as u32;
+        let count = u32::try_from(monitors.len()).unwrap_or(u32::MAX);
         let mut shots = Vec::with_capacity(monitors.len());
-        for (i, monitor) in monitors.iter().enumerate() {
-            let index = i as u32;
+        for (index, monitor) in (0u32..).zip(&monitors) {
             let label = if monitor.primary {
                 format!("Экран {} · основной", index + 1)
             } else {
@@ -197,8 +197,8 @@ mod imp {
     ) -> i32 {
         let monitors = &mut *(data as *mut Vec<Monitor>);
         let mut info: MONITORINFOEXW = std::mem::zeroed();
-        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
-        if GetMonitorInfoW(hmonitor, &mut info.monitorInfo) == 0 {
+        info.monitorInfo.cbSize = crate::platform::win32_size::<MONITORINFOEXW>();
+        if GetMonitorInfoW(hmonitor, &raw mut info.monitorInfo) == 0 {
             return TRUE;
         }
         let device = String::from_utf16_lossy(&info.szDevice)
@@ -230,8 +230,8 @@ mod imp {
             if screen.is_null() {
                 return Err("нет доступа к экрану".into());
             }
-            let width = GetDeviceCaps(screen, HORZRES as i32);
-            let height = GetDeviceCaps(screen, VERTRES as i32);
+            let width = GetDeviceCaps(screen, HORZRES.cast_signed());
+            let height = GetDeviceCaps(screen, VERTRES.cast_signed());
             let mem = if width > 0 && height > 0 {
                 CreateCompatibleDC(screen)
             } else {
@@ -243,7 +243,7 @@ mod imp {
             }
 
             let mut info: BITMAPINFO = std::mem::zeroed();
-            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biSize = crate::platform::win32_size::<BITMAPINFOHEADER>();
             info.bmiHeader.biWidth = width;
             // Отрицательная высота — строки сверху вниз, как их ждёт PNG.
             info.bmiHeader.biHeight = -height;
@@ -254,9 +254,9 @@ mod imp {
             let mut bits: *mut c_void = std::ptr::null_mut();
             let dib = CreateDIBSection(
                 screen,
-                &info,
+                &raw const info,
                 DIB_RGB_COLORS,
-                &mut bits,
+                &raw mut bits,
                 std::ptr::null_mut(),
                 0,
             );
@@ -275,10 +275,12 @@ mod imp {
                 return Err("Windows не отдала изображение экрана".into());
             }
 
+            // Размеры уже проверены на положительность.
+            let (w, h) = (width.unsigned_abs(), height.unsigned_abs());
+            let pixels = w as usize * h as usize;
             // GDI отдаёт BGRA, а PNG без прозрачности ждёт RGB.
-            let bgra =
-                std::slice::from_raw_parts(bits as *const u8, width as usize * height as usize * 4);
-            let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+            let bgra = std::slice::from_raw_parts(bits as *const u8, pixels * 4);
+            let mut rgb = Vec::with_capacity(pixels * 3);
             for px in bgra.as_chunks::<4>().0 {
                 rgb.extend_from_slice(&[px[2], px[1], px[0]]);
             }
@@ -286,7 +288,7 @@ mod imp {
             DeleteObject(dib);
             DeleteDC(mem);
             DeleteDC(screen);
-            Ok((rgb, width as u32, height as u32))
+            Ok((rgb, w, h))
         }
     }
 }
@@ -319,7 +321,9 @@ mod tests {
 
     #[test]
     fn png_is_decodable() {
-        let rgb: Vec<u8> = (0..64 * 48 * 3).map(|i| (i % 251) as u8).collect();
+        let rgb: Vec<u8> = (0..64 * 48 * 3u32)
+            .map(|i| u8::try_from(i % 251).unwrap())
+            .collect();
         let png = encode_png(&rgb, 64, 48).unwrap();
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
         let decoder = png::Decoder::new(std::io::Cursor::new(&png));
@@ -332,7 +336,7 @@ mod tests {
 
     /// Снимает настоящий экран: в безголовой среде смысла нет, поэтому вручную.
     #[test]
-    #[ignore]
+    #[ignore = "снимает настоящий экран"]
     fn captures_a_screen() {
         let shots = capture().unwrap();
         assert!(!shots.is_empty());

@@ -196,7 +196,7 @@ mod tests {
                 .set_session(
                     &format!("claude:{i}"),
                     pos("", 0.0, i as f64),
-                    (i + 10) as i64,
+                    i64::try_from(i + 10).unwrap(),
                 )
                 .unwrap();
         }

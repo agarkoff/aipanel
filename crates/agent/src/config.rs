@@ -176,7 +176,7 @@ impl Config {
     /// Читает `--config <путь>`, иначе `agent.toml` рядом с программой или в текущем
     /// каталоге. Переменные AIPANEL_SERVER, AIPANEL_TOKEN, AIPANEL_NAME имеют приоритет.
     pub fn load(explicit: Option<PathBuf>) -> Result<Self, String> {
-        let path = explicit.clone().or_else(|| {
+        let path = explicit.or_else(|| {
             // Рядом с программой, в текущей папке, затем в каталоге данных (~/.aipanel):
             // последний вариант нужен, когда exe лежит в общей папке из PATH.
             let beside = std::env::current_exe().ok()?.parent()?.join("agent.toml");

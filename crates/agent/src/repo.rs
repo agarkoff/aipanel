@@ -25,7 +25,9 @@ pub fn info(cwd: &str) -> Option<RepoInfo> {
     if cwd.trim().is_empty() {
         return None;
     }
-    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let cache = guard.get_or_insert_with(HashMap::new);
     if let Some((at, v)) = cache.get(cwd) {
         if at.elapsed() < TTL {
@@ -55,8 +57,7 @@ fn detect(cwd: &Path) -> Option<RepoInfo> {
     let root = if common.file_name().is_some_and(|n| n == ".git") {
         common
             .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| common.clone())
+            .map_or_else(|| common.clone(), Path::to_path_buf)
     } else if worktree {
         common.clone()
     } else {

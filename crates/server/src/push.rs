@@ -130,7 +130,7 @@ fn encrypt(
     let mut body = Vec::with_capacity(16 + 4 + 1 + 65 + sealed.len());
     body.extend_from_slice(&salt);
     body.extend_from_slice(&RECORD_SIZE.to_be_bytes());
-    body.push(as_public.as_bytes().len() as u8);
+    body.push(u8::try_from(as_public.as_bytes().len()).map_err(|_| "server key too long")?);
     body.extend_from_slice(as_public.as_bytes());
     body.extend_from_slice(&sealed);
     Ok(body)
@@ -151,8 +151,7 @@ pub fn send(vapid: &Vapid, contact: &str, sub: &PushSub, payload: &[u8]) -> Resu
     let body = encrypt(sub, payload, &secret, salt).map_err(SendError::Other)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_secs());
     let result = ureq::post(&sub.endpoint)
         .timeout(Duration::from_secs(15))
         .set("TTL", &TTL_SECS.to_string())
@@ -307,7 +306,7 @@ pub fn dismiss(
                 // потока нет доступа к состоянию сервера.
                 Err(SendError::Gone) => eprintln!("push: subscription gone: {}", sub.endpoint),
                 Err(SendError::Other(e)) => {
-                    eprintln!("push: dismiss to {} failed: {e}", sub.endpoint)
+                    eprintln!("push: dismiss to {} failed: {e}", sub.endpoint);
                 }
             }
         }

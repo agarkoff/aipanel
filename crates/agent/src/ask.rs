@@ -238,15 +238,14 @@ pub fn keys(ask: &Ask, answer: &Value) -> Result<Vec<Key>, String> {
             if v.is_empty() {
                 return Err(format!("нет ответа на {name}"));
             }
-            match index(&v) {
-                Some(k) => out.push(digit(k)),
-                None => {
-                    out.push(digit(n));
-                    out.push(Key::Wait(300));
-                    out.push(Key::Text(v));
-                    out.push(Key::Wait(200));
-                    out.push(Key::Enter);
-                }
+            if let Some(k) = index(&v) {
+                out.push(digit(k));
+            } else {
+                out.push(digit(n));
+                out.push(Key::Wait(300));
+                out.push(Key::Text(v));
+                out.push(Key::Wait(200));
+                out.push(Key::Enter);
             }
         }
         // Следующий вопрос или экран проверки открываются не мгновенно.
@@ -264,7 +263,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn call_line(id: &str, questions: Value) -> String {
+    fn call_line(id: &str, questions: &Value) -> String {
         json!({"type":"assistant","message":{"role":"assistant","content":[
             {"type":"tool_use","id":id,"name":"AskUserQuestion","input":{"questions":questions}}]}})
         .to_string()
@@ -288,7 +287,7 @@ mod tests {
     #[test]
     fn tracks_pending_question() {
         let mut t = Tracker::default();
-        t.line(&call_line("toolu_1", two()));
+        t.line(&call_line("toolu_1", &two()));
         let ask = t.pending.clone().unwrap();
         assert_eq!(ask.id, "toolu_1");
         assert_eq!(ask.questions.len(), 2);
@@ -307,7 +306,7 @@ mod tests {
     #[test]
     fn new_prompt_clears_question() {
         let mut t = Tracker::default();
-        t.line(&call_line("toolu_1", two()));
+        t.line(&call_line("toolu_1", &two()));
         t.line(r#"{"type":"user","message":{"role":"user","content":"другое"}}"#);
         assert!(t.pending.is_none());
     }
@@ -315,7 +314,7 @@ mod tests {
     #[test]
     fn ignores_subagent_questions() {
         let mut t = Tracker::default();
-        let mut v: Value = serde_json::from_str(&call_line("toolu_1", two())).unwrap();
+        let mut v: Value = serde_json::from_str(&call_line("toolu_1", &two())).unwrap();
         v["isSidechain"] = json!(true);
         t.line(&v.to_string());
         assert!(t.pending.is_none());
@@ -324,7 +323,7 @@ mod tests {
     #[test]
     fn builds_form() {
         let mut t = Tracker::default();
-        t.line(&call_line("toolu_1", two()));
+        t.line(&call_line("toolu_1", &two()));
         let p = prompt(t.pending.as_ref().unwrap());
         assert_eq!(p.id, "toolu_1");
         assert_eq!(p.kind, "form");
@@ -351,7 +350,7 @@ mod tests {
     #[test]
     fn keys_for_options_and_review() {
         let mut t = Tracker::default();
-        t.line(&call_line("toolu_1", two()));
+        t.line(&call_line("toolu_1", &two()));
         let ask = t.pending.unwrap();
         let k = keys(&ask, &json!({"q0":"Синий","q1":["Слива","Яблоко"]})).unwrap();
         assert_eq!(texts(&k), ["2", "1", "3", "↓", "↓", "↓", "↓", "⏎", "1"]);
@@ -360,7 +359,7 @@ mod tests {
     #[test]
     fn keys_for_custom_answers() {
         let mut t = Tracker::default();
-        t.line(&call_line("toolu_1", two()));
+        t.line(&call_line("toolu_1", &two()));
         let ask = t.pending.unwrap();
         let k = keys(
             &ask,
@@ -388,7 +387,7 @@ mod tests {
     #[test]
     fn single_choice_question_submits_at_once() {
         let mut t = Tracker::default();
-        t.line(&call_line("toolu_1", json!([{"question":"Чай?","header":"Чай","options":[{"label":"Чёрный"},{"label":"Зелёный"}]}])));
+        t.line(&call_line("toolu_1", &json!([{"question":"Чай?","header":"Чай","options":[{"label":"Чёрный"},{"label":"Зелёный"}]}])));
         let ask = t.pending.unwrap();
         assert_eq!(texts(&keys(&ask, &json!({"q0":"Зелёный"})).unwrap()), ["2"]);
         assert!(keys(&ask, &json!({})).is_err());

@@ -114,7 +114,7 @@ impl Tracker {
             self.finish(id);
             return;
         }
-        let ts = v["timestamp"].as_str().map(parse_iso_ms).unwrap_or(0);
+        let ts = v["timestamp"].as_str().map_or(0, parse_iso_ms);
         for b in v["message"]["content"].as_array().into_iter().flatten() {
             if b["type"].as_str() != Some("tool_result") {
                 continue;

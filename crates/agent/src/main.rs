@@ -358,7 +358,7 @@ impl Agent {
                     let (result, queued) = match me.session(&session) {
                         Ok((backend, sid)) => {
                             let sent = backend.send(sid, &text, &me.out).await;
-                            let queued = sent.as_ref().ok().and_then(|item| item.clone());
+                            let queued = sent.as_ref().ok().cloned().flatten();
                             (sent.map(|_| None), queued)
                         }
                         Err(e) => (Err(e), None),
@@ -428,7 +428,7 @@ impl Agent {
                             util::log(&format!("launch: {e}"));
                         }
                     }
-                    me.finish(id, result.map(|_| None));
+                    me.finish(id, result.map(|()| None));
                 });
             }
             ServerMsg::Interrupt { id, session } => {
@@ -438,7 +438,7 @@ impl Agent {
                         Ok((backend, sid)) => backend.interrupt(sid).await,
                         Err(e) => Err(e),
                     };
-                    me.finish(id, result.map(|_| None));
+                    me.finish(id, result.map(|()| None));
                 });
             }
             ServerMsg::ToolModels { id, tool, cwd } => {
@@ -528,7 +528,7 @@ impl Agent {
                 let me = Arc::clone(self);
                 tokio::spawn(async move {
                     let result = me.cancel_queued(&session, &queue).await;
-                    me.finish(id, result.map(|_| None));
+                    me.finish(id, result.map(|()| None));
                 });
             }
             ServerMsg::Delete { id, session, close } => {
@@ -544,7 +544,7 @@ impl Agent {
                         me.drafts.lock().unwrap().remove_session(&session);
                         me.scroll.lock().unwrap().remove_session(&session);
                     }
-                    me.finish(id, result.map(|_| None));
+                    me.finish(id, result.map(|()| None));
                 });
             }
             ServerMsg::Close { id, session } => {
@@ -554,7 +554,7 @@ impl Agent {
                         Ok((backend, sid)) => backend.close(sid).await,
                         Err(e) => Err(e),
                     };
-                    me.finish(id, result.map(|_| None));
+                    me.finish(id, result.map(|()| None));
                 });
             }
             ServerMsg::Rename { id, session, title } => {
@@ -564,7 +564,7 @@ impl Agent {
                         Ok((backend, sid)) => backend.rename(sid, &title).await,
                         Err(e) => Err(e),
                     };
-                    me.finish(id, result.map(|_| None));
+                    me.finish(id, result.map(|()| None));
                 });
             }
             ServerMsg::Move { id, session, cwd } => {
@@ -579,7 +579,7 @@ impl Agent {
                             Err(e) => Err(e),
                         },
                     };
-                    me.finish(id, result.map(|_| None));
+                    me.finish(id, result.map(|()| None));
                 });
             }
             ServerMsg::PromptReply {
@@ -599,7 +599,7 @@ impl Agent {
                             &session, &prompt, &kind, &decision, &answer, &message, cancel,
                         )
                         .await;
-                    me.finish(id, result.map(|_| None));
+                    me.finish(id, result.map(|()| None));
                 });
             }
             ServerMsg::ReadImage { id, session, path } => {
@@ -690,7 +690,7 @@ impl Agent {
     fn tool(&self, tool: &str) -> Result<&dyn Backend, String> {
         self.backends
             .iter()
-            .map(|backend| backend.as_ref())
+            .map(AsRef::as_ref)
             .find(|backend| backend.tool() == tool)
             .ok_or_else(|| format!("неизвестный тип сессии: {tool}"))
     }
@@ -805,8 +805,8 @@ async fn scanner(agent: Arc<Agent>) {
             }
         }
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(2)) => {}
-            _ = agent.rescan.notified() => {}
+            () = tokio::time::sleep(Duration::from_secs(2)) => {}
+            () = agent.rescan.notified() => {}
         }
     }
 }
@@ -920,8 +920,8 @@ async fn limits_watcher(agent: Arc<Agent>) {
             }
         }
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(60)) => {}
-            _ = agent.limits_now.notified() => {}
+            () = tokio::time::sleep(Duration::from_secs(60)) => {}
+            () = agent.limits_now.notified() => {}
         }
     }
 }
@@ -1016,7 +1016,7 @@ async fn session(agent: &Arc<Agent>, ws: Ws, rx: &mut mpsc::UnboundedReceiver<Ag
                         Err(e) => util::log(&format!("bad message from server: {e}")),
                     }
                 }
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(Message::Close(_)) | Err(_)) | None => break,
                 Some(Ok(_)) => last_rx = Instant::now(),
             },
             m = rx.recv() => match m {

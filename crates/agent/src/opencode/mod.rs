@@ -67,8 +67,10 @@ impl Drop for AbortOnDrop {
 /// Файл в каталоге состояния opencode (`~/.local/state/opencode`).
 fn state_file(name: &str) -> PathBuf {
     std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| crate::util::home_dir().join(".local").join("state"))
+        .map_or_else(
+            || crate::util::home_dir().join(".local").join("state"),
+            PathBuf::from,
+        )
         .join("opencode")
         .join(name)
 }
@@ -210,7 +212,7 @@ fn set_sub_input(sub: &mut Subagent, input: Option<u64>) {
                 started_at: sub.started_at,
                 input,
                 output: 0,
-            })
+            });
         }
     }
 }
@@ -363,7 +365,7 @@ impl OpenCode {
 
     /// Сессии, открытые сейчас в окнах opencode, по отчётам плагина AiPanel
     /// (`~/.aipanel/opencode/<pid>.json`). Отчёты мёртвых процессов удаляются.
-    fn windowed_sessions(&self) -> HashSet<String> {
+    fn windowed_sessions() -> HashSet<String> {
         let mut out = HashSet::new();
         let now = crate::util::now_ms();
         for dir in crate::util::window_reports_dirs() {
@@ -382,14 +384,14 @@ impl OpenCode {
     /// а не опросом: остановленный намеренно сервис сам не оживает. Явный `url` в
     /// `agent.toml` — чужой сервис, его не запускаем.
     async fn ensure_service(&self) -> Result<(), String> {
+        // Одновременные запросы ждут один запуск, а не стартуют сервис по нескольку раз.
+        static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         if self.service_up().await {
             return Ok(());
         }
         if self.cfg.url.is_some() {
             return Err("сервис opencode по адресу из agent.toml не отвечает".into());
         }
-        // Одновременные запросы ждут один запуск, а не стартуют сервис по нескольку раз.
-        static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _guard = START.lock().await;
         if self.service_up().await {
             return Ok(());
@@ -422,7 +424,10 @@ impl OpenCode {
     }
 
     fn recently_launched(&self, id: &str) -> bool {
-        let mut map = self.launched.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self
+            .launched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         map.retain(|_, t| t.elapsed() < LAUNCH_GUARD);
         map.contains_key(id)
     }
@@ -605,7 +610,10 @@ impl OpenCode {
     /// страница была полной и сколько раз токены не посчитались.
     fn note_turn_cost(&self, bytes: usize, msgs: usize, beyond: bool, took: Duration) {
         const WINDOW: Duration = Duration::from_secs(10 * 60);
-        let mut c = self.turn_cost.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = self
+            .turn_cost
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let since = *c.since.get_or_insert_with(Instant::now);
         c.calls += 1;
         c.bytes += bytes as u64;
@@ -630,7 +638,7 @@ impl OpenCode {
             c.msgs / calls,
             c.max_msgs,
             c.full,
-            c.millis / calls as u128,
+            c.millis / u128::from(calls),
             c.max_millis,
             c.unknown
         ));
@@ -644,7 +652,7 @@ impl OpenCode {
         let mut map = self
             .turn_limit_logged
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if map.get(id).is_some_and(|t| t.elapsed() < EVERY) {
             return;
         }
@@ -664,7 +672,10 @@ impl OpenCode {
         for (i, sub) in subs.iter_mut().enumerate() {
             let stamp = stamps.get(&sub.id).copied().unwrap_or(0);
             let cached = {
-                let cache = self.sub_inputs.lock().unwrap_or_else(|e| e.into_inner());
+                let cache = self
+                    .sub_inputs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 cache
                     .get(&sub.id)
                     .filter(|(at, _)| *at == stamp)
@@ -691,13 +702,13 @@ impl OpenCode {
             let stamp = stamps.get(&id).copied().unwrap_or(0);
             self.sub_inputs
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(id, (stamp, input));
         }
         // Кеш живёт, пока подагент есть в списке сессии.
         self.sub_inputs
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|id, _| subs.iter().any(|s| &s.id == id));
     }
 
@@ -720,7 +731,7 @@ impl OpenCode {
         let waiting = self.waiting_sessions(&list, &active_ids).await;
         // Без окон отчёты плагина не нужны: открытость сессии ни на что не влияет.
         let windowed = if self.cfg.windows {
-            self.windowed_sessions()
+            Self::windowed_sessions()
         } else {
             HashSet::new()
         };
@@ -899,7 +910,7 @@ impl OpenCode {
                     if let Some(extra) = self
                         .optimistic
                         .lock()
-                        .unwrap_or_else(|e| e.into_inner())
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .remove(&id)
                     {
                         queued.extend(extra);
@@ -1058,13 +1069,16 @@ impl OpenCode {
     /// курсор первой страницы, а дальше — курсор каждой следующей.
     fn remember_page(&self, id: &str, cursor: Option<&str>) {
         let cursor = cursor.filter(|c| !c.is_empty()).map(str::to_owned);
-        self.pages.lock().unwrap_or_else(|e| e.into_inner()).insert(
-            id.to_owned(),
-            Page {
-                cursor,
-                loading: false,
-            },
-        );
+        self.pages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                id.to_owned(),
+                Page {
+                    cursor,
+                    loading: false,
+                },
+            );
     }
 
     /// Страница ранних сообщений ленты — следующая за уже показанной. `more` —
@@ -1076,7 +1090,10 @@ impl OpenCode {
     /// и панель не предлагает догрузку.
     pub async fn older(&self, id: &str) -> Result<(Vec<Item>, bool), String> {
         let cursor = {
-            let mut pages = self.pages.lock().unwrap_or_else(|e| e.into_inner());
+            let mut pages = self
+                .pages
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let page = pages.get_mut(id).ok_or("лента сессии ещё не загружена")?;
             // Второй запрос по тому же курсору вернул бы ту же страницу: пока
             // первая в пути, второй отвечает «пока ничего».
@@ -1100,7 +1117,10 @@ impl OpenCode {
                 None,
             )
             .await;
-        let mut pages = self.pages.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pages = self
+            .pages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let page = pages.entry(id.to_owned()).or_default();
         page.loading = false;
         let v = result?;
@@ -1213,7 +1233,7 @@ impl OpenCode {
             let bin = crate::util::resolve_exe(&self.cfg.bin);
             self.launched
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(id.clone(), Instant::now());
             let mut args = vec!["-s".to_owned(), id.clone()];
             // Форма `--prompt=<текст>` не даёт принять текст, начинающийся с «-», за параметр.
@@ -1223,7 +1243,7 @@ impl OpenCode {
             if let Err(e) = crate::platform::spawn_window(&bin, &args, cwd) {
                 self.launched
                     .lock()
-                    .unwrap_or_else(|e| e.into_inner())
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .remove(&id);
                 // Сессия, которую не удалось показать окном, пользователю не нужна.
                 let _ = self
@@ -1254,7 +1274,7 @@ impl OpenCode {
         if !cfg!(windows) || !self.cfg.windows || self.recently_launched(id) {
             return false;
         }
-        if active || self.windowed_sessions().contains(id) {
+        if active || Self::windowed_sessions().contains(id) {
             return false;
         }
         // Окна, открытые до установки плагина, видны только по командной строке.
@@ -1280,7 +1300,7 @@ impl OpenCode {
         }
         self.launched
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id.to_owned(), Instant::now());
         // Форма `--prompt=<текст>` не даёт принять текст, начинающийся с «-», за параметр.
         let args = vec!["-s".to_owned(), id.to_owned(), format!("--prompt={text}")];
@@ -1295,7 +1315,7 @@ impl OpenCode {
             .inspect_err(|_| {
                 self.launched
                     .lock()
-                    .unwrap_or_else(|e| e.into_inner())
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .remove(id);
             })
     }
@@ -1376,8 +1396,7 @@ impl OpenCode {
         let active = self
             .get("/api/session/active")
             .await
-            .ok()
-            .is_some_and(|v| v["data"].get(id).is_some());
+            .is_ok_and(|v| v["data"].get(id).is_some());
         // Модель меняется только у сессии, которая сейчас ничего не выполняет.
         if !active {
             self.apply_model(id).await;
@@ -1401,7 +1420,7 @@ impl OpenCode {
     pub fn note_optimistic(&self, id: &str, item: &str) {
         self.optimistic
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(id.to_owned())
             .or_default()
             .insert(item.to_owned());
@@ -1459,7 +1478,7 @@ impl OpenCode {
         if close {
             self.close(id).await?;
         }
-        if self.windowed_sessions().contains(id) || self.recently_launched(id) {
+        if Self::windowed_sessions().contains(id) || self.recently_launched(id) {
             return Err("сессия открыта в окне opencode — закройте её перед удалением".into());
         }
         if self.is_active(id).await {
@@ -1469,7 +1488,7 @@ impl OpenCode {
             .await?;
         self.pages
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(id);
         Ok(())
     }
@@ -1477,8 +1496,7 @@ impl OpenCode {
     async fn is_active(&self, id: &str) -> bool {
         self.get("/api/session/active")
             .await
-            .ok()
-            .is_some_and(|v| v["data"].get(id).is_some())
+            .is_ok_and(|v| v["data"].get(id).is_some())
     }
 
     /// Закрывает окна opencode с сессией `id` и прерывает её ход, затем ждёт,
@@ -1710,7 +1728,10 @@ fn each_window(dir: &Path, now: i64, mut f: impl FnMut(&str, u32)) {
         else {
             continue;
         };
-        let pid = v["pid"].as_u64().unwrap_or(0) as u32;
+        let pid = v["pid"]
+            .as_u64()
+            .and_then(|p| u32::try_from(p).ok())
+            .unwrap_or(0);
         if pid == 0 || !crate::platform::pid_alive(pid) {
             let _ = std::fs::remove_file(&path);
             continue;

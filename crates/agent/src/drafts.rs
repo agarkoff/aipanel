@@ -178,7 +178,11 @@ mod tests {
         // Больше MAX_DRAFTS сессий не хранится: вытесняются те, что правили раньше.
         for i in 0..MAX_DRAFTS + 5 {
             store
-                .set(&format!("claude:{i}"), "x".into(), (i + 10) as i64)
+                .set(
+                    &format!("claude:{i}"),
+                    "x".into(),
+                    i64::try_from(i + 10).unwrap(),
+                )
                 .unwrap();
         }
         assert_eq!(store.get("s"), "");

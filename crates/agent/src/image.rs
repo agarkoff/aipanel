@@ -123,25 +123,23 @@ fn resolve_with(
     // лежать на любом уровне (`docs/social-pdf/x.png`, `screen.png` в `docs/`).
     // Совпадение принимается, только если оно одно: при двух кандидатах лучше
     // ошибка, чем чужая картинка.
-    if !has_parent {
-        if let Some(tail) = clean_relative(&raw) {
-            for root in &trees {
-                match search_by_tail(root, &tail) {
-                    Found::One(path) => return Ok(path),
-                    Found::Many => {
-                        return Err(format!(
-                            "«{raw}»: несколько файлов с таким концом пути — укажите каталог"
-                        ))
-                    }
-                    Found::None => {}
-                }
-            }
-        }
-    } else {
+    if has_parent {
         for base in &trees {
             let candidate = base.join(rel);
             if candidate.is_file() {
-                return Ok(normalize(candidate));
+                return Ok(normalize(&candidate));
+            }
+        }
+    } else if let Some(tail) = clean_relative(&raw) {
+        for root in &trees {
+            match search_by_tail(root, &tail) {
+                Found::One(path) => return Ok(path),
+                Found::Many => {
+                    return Err(format!(
+                        "«{raw}»: несколько файлов с таким концом пути — укажите каталог"
+                    ))
+                }
+                Found::None => {}
             }
         }
     }
@@ -149,7 +147,7 @@ fn resolve_with(
     for base in &exact {
         let candidate = base.join(rel);
         if candidate.is_file() {
-            return Ok(normalize(candidate));
+            return Ok(normalize(&candidate));
         }
     }
 
@@ -187,7 +185,7 @@ enum Found {
 }
 
 /// Лексическая нормализация: убирает `.` и раскрывает `..` в уже склеенном пути.
-fn normalize(path: PathBuf) -> PathBuf {
+fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in path.components() {
         match c {
@@ -212,9 +210,8 @@ fn search_by_tail(root: &Path, rel: &str) -> Found {
     let mut stack = vec![(root.to_path_buf(), 0usize)];
     let mut seen = 0usize;
     while let Some((dir, depth)) = stack.pop() {
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(_) => continue,
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
         };
         for entry in entries.flatten() {
             seen += 1;
@@ -276,8 +273,7 @@ fn skip_dir(name: &std::ffi::OsStr) -> bool {
 fn has_image_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-        .unwrap_or(false)
+        .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 fn git_root(cwd: &Path) -> Option<PathBuf> {

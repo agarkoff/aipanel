@@ -576,8 +576,7 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
             if !m["error"].is_null() {
                 let text = m["error"]["message"]
                     .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| m["error"].to_string());
+                    .map_or_else(|| m["error"].to_string(), str::to_owned);
                 push(
                     "err".into(),
                     ts,

@@ -160,9 +160,7 @@ fn line_ts_bytes(line: &[u8]) -> i64 {
     let Some(end) = rest.iter().position(|&b| b == b'"') else {
         return 0;
     };
-    std::str::from_utf8(&rest[..end])
-        .map(parse_iso_ms)
-        .unwrap_or(0)
+    std::str::from_utf8(&rest[..end]).map_or(0, parse_iso_ms)
 }
 
 /// Название и каталог сессии из хвоста (и при необходимости начала) транскрипта.
@@ -173,7 +171,7 @@ pub(super) fn tail_meta(st: &mut St, path: &Path, mtime: SystemTime) -> TailMeta
         }
     }
     let mut meta = TailMeta::default();
-    let len = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let len = fs::metadata(path).map_or(0, |m| m.len());
     let start = len.saturating_sub(TAIL_META_BYTES);
     let tail = read_range(path, start, len);
     let text = String::from_utf8_lossy(&tail);
@@ -214,7 +212,7 @@ pub(super) fn turn_usage(st: &mut St, path: &Path, mtime: SystemTime) -> Option<
     if let Some(c) = st.turns.get(path).filter(|c| c.mtime == mtime) {
         return c.usage.clone();
     }
-    let len = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let len = fs::metadata(path).map_or(0, |m| m.len());
     let prev = st.turns.get(path).and_then(|c| c.at);
     let (at, usage) = read_turn(path, len, prev);
     st.turns.insert(
@@ -489,7 +487,7 @@ impl Queue {
                 self.pending.push_back((Some(id.clone()), content.clone()));
                 items.push(Item {
                     id,
-                    ts: v["timestamp"].as_str().map(parse_iso_ms).unwrap_or(0),
+                    ts: v["timestamp"].as_str().map_or(0, parse_iso_ms),
                     role: "user".into(),
                     kind: "queued".into(),
                     text: truncate(text, TEXT_LIMIT),
@@ -543,7 +541,7 @@ pub(super) fn read_feed(
                     for id in gone {
                         // Элемент из этого же куска просто не отдаём.
                         let before = lines.iter().map(|(_, l)| l.len()).sum::<usize>();
-                        for (_, l) in lines.iter_mut() {
+                        for (_, l) in &mut lines {
                             l.retain(|it| it.id != id);
                         }
                         lines.retain(|(_, l)| !l.is_empty());
@@ -567,7 +565,7 @@ pub(super) fn read_feed(
         cut += 1;
     }
     lines.drain(..cut);
-    let begin = lines.first().map(|(at, _)| *at).unwrap_or(start + consumed);
+    let begin = lines.first().map_or(start + consumed, |(at, _)| *at);
     (
         lines.into_iter().flat_map(|(_, items)| items).collect(),
         drop,
@@ -711,7 +709,7 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
         return;
     }
     let uuid = v["uuid"].as_str().unwrap_or_default();
-    let ts = v["timestamp"].as_str().map(parse_iso_ms).unwrap_or(0);
+    let ts = v["timestamp"].as_str().map_or(0, parse_iso_ms);
     // Правка файла: готовый патч лежит в toolUseResult строки с tool_result.
     if role == "user" {
         push_diff(&v, uuid, ts, out);
@@ -763,10 +761,10 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
             }
         }
         Value::String(s) if role == "user" && is_notice(&v, s) => {
-            push(0, "system", "notice", truncate(s, TEXT_LIMIT), None, None)
+            push(0, "system", "notice", truncate(s, TEXT_LIMIT), None, None);
         }
         Value::String(s) if !s.trim().is_empty() => {
-            push(0, role, "text", truncate(s, TEXT_LIMIT), None, None)
+            push(0, role, "text", truncate(s, TEXT_LIMIT), None, None);
         }
         Value::Array(blocks) => {
             for (i, b) in blocks.iter().enumerate() {
@@ -953,8 +951,7 @@ pub(super) fn parse_queued(line: &str, out: &mut Vec<Item>) {
     let ts = a["timestamp"]
         .as_str()
         .or_else(|| v["timestamp"].as_str())
-        .map(parse_iso_ms)
-        .unwrap_or(0);
+        .map_or(0, parse_iso_ms);
     out.push(Item {
         id: format!("{id}:queued"),
         ts,

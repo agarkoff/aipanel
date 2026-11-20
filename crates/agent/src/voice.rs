@@ -165,9 +165,7 @@ impl Voice {
             .await
             .map_err(|e| format!("модель не скачалась: {e}"))?;
         let terms = self.terms.clone();
-        let threads = std::thread::available_parallelism()
-            .map(|n| n.get().min(4))
-            .unwrap_or(1);
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
         let engine = tokio::task::spawn_blocking(move || {
             let engine =
                 Engine::load_with_pools_threads_variant(&path, Some(variant), 1, 1, 0, threads)
@@ -295,6 +293,7 @@ mod tests {
 
     /// Запись, в которой речи нет вовсе: пик нулевой, модель слушать нечего.
     #[test]
+    #[allow(clippy::float_cmp, reason = "у тишины ноль точный, а не приближённый")]
     fn level_of_silence_is_zero() {
         let level = level_of(&vec![0.0; SAMPLE_RATE]);
         assert_eq!(level.peak, 0.0);
@@ -321,7 +320,7 @@ mod tests {
     #[test]
     fn dead_microphone_is_caught_by_speech_ratio() {
         let secs = 2.5;
-        let mut samples = vec![0.0f32; (SAMPLE_RATE as f64 * secs) as usize];
+        let mut samples = vec![0.0f32; SAMPLE_RATE * 5 / 2];
         for sample in samples.iter_mut().take(SAMPLE_RATE / 10) {
             *sample = 0.4;
         }

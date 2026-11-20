@@ -36,8 +36,7 @@ const DEAD_AFTER: Duration = Duration::from_secs(90);
 fn unix_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 struct AgentEntry {
@@ -191,7 +190,7 @@ impl Inner {
 
     /// Разослать сообщение всем агентам пользователя в сети: состояние,
     /// которое хранится у них (место прокрутки списка), должно быть у каждого.
-    fn to_all_agents(&self, owner: &str, msg: ServerMsg) {
+    fn to_all_agents(&self, owner: &str, msg: &ServerMsg) {
         let names: Vec<String> = self
             .agents
             .iter()
@@ -302,7 +301,9 @@ struct App {
 
 impl App {
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Пользователь по cookie браузера.
@@ -379,7 +380,7 @@ fn healthcheck(bind: &str) -> bool {
 async fn main() {
     if std::env::args().nth(1).as_deref() == Some("healthcheck") {
         let bind = std::env::var("BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
-        std::process::exit(if healthcheck(&bind) { 0 } else { 1 });
+        std::process::exit(i32::from(!healthcheck(&bind)));
     }
     // `aipanel-server vapid-key` — новый ключ для PANEL_VAPID_KEY.
     if std::env::args().nth(1).as_deref() == Some("vapid-key") {
@@ -424,7 +425,7 @@ async fn main() {
                 eprintln!("server error: {e}");
             }
         }
-        _ = shutdown_signal() => {}
+        () = shutdown_signal() => {}
     }
 }
 
@@ -897,7 +898,7 @@ mod tests {
         assert_eq!(inner.push["alice"], [push_sub("phone")]);
         match rx.try_recv().unwrap() {
             ServerMsg::PushSub { sub, on } => {
-                assert!(!on && sub.endpoint == push_sub("old").endpoint)
+                assert!(!on && sub.endpoint == push_sub("old").endpoint);
             }
             other => panic!("{other:?}"),
         }
@@ -1194,7 +1195,7 @@ mod tests {
         on_browser_msg(&app, 1, part);
         match agent_rx.try_recv().unwrap() {
             ServerMsg::Favorite { of, text, .. } => {
-                assert_eq!((of.as_str(), text.as_str()), ("m1", "кусок"))
+                assert_eq!((of.as_str(), text.as_str()), ("m1", "кусок"));
             }
             other => panic!("агенту ушло не избранное: {other:?}"),
         }
@@ -1553,7 +1554,7 @@ mod tests {
                 assert_eq!(
                     (session.as_str(), cwd.as_str()),
                     ("opencode:s1", "C:\\work\\docs")
-                )
+                );
             }
             other => panic!("{other:?}"),
         }

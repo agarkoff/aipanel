@@ -3,9 +3,31 @@ resolver = "2"
 members = ["crates/proto", "crates/server", "crates/agent"]
 
 [workspace.package]
-version = "19.10.0"
+version = "19.11.0"
 edition = "2021"
 rust-version = "1.88"
+
+# Режим педантик: clippy::pedantic целиком, кроме правил, которые здесь
+# дают только шум. Это предупреждения, а не ошибки, — сборку они не ломают.
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Длинные функции — обработчики протокола и цикл агента; дробить их ради
+# счётчика строк не будем.
+too_many_lines = "allow"
+# Это бинарники, а не библиотека: #[must_use] на каждой функции ничего не даёт.
+must_use_candidate = "allow"
+# Пары имён вроде `tx`/`rx`, `cols`/`rows` — намеренные.
+similar_names = "allow"
+# Doc-комментарии написаны по-русски; backticks вокруг каждого имени не нужны.
+doc_markdown = "allow"
+# Предикаты serde `skip_serializing_if` обязаны принимать `&T`.
+trivially_copy_pass_by_ref = "allow"
+# `push_str(&format!(..))` читается проще, чем `write!` с игнорированием Result.
+format_push_string = "allow"
+# Срабатывает на `ends_with(".delta")` в именах событий opencode, а не файлов.
+case_sensitive_file_extension_comparisons = "allow"
+# `usize as f64` для длин записи и счётчиков: до 2^52 им далеко.
+cast_precision_loss = "allow"
 
 [profile.release]
 opt-level = "z"

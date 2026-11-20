@@ -249,7 +249,9 @@ impl Claude {
     }
 
     fn lock(&self) -> MutexGuard<'_, St> {
-        self.st.lock().unwrap_or_else(|e| e.into_inner())
+        self.st
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Работает ли процесс Claude Code этой сессии: открытое окно или
@@ -314,7 +316,9 @@ impl Claude {
                 let (Some(pid), Some(sid)) = (v["pid"].as_u64(), v["sessionId"].as_str()) else {
                     continue;
                 };
-                let pid = pid as u32;
+                let Ok(pid) = u32::try_from(pid) else {
+                    continue;
+                };
                 if !crate::platform::pid_alive(pid) {
                     continue;
                 }
@@ -504,11 +508,7 @@ impl Claude {
                     let Ok(v) = serde_json::from_str::<Value>(&text) else {
                         continue;
                     };
-                    let started_at = md
-                        .created()
-                        .or_else(|_| md.modified())
-                        .map(to_ms)
-                        .unwrap_or(0);
+                    let started_at = md.created().or_else(|_| md.modified()).map_or(0, to_ms);
                     let info = SubInfo {
                         info: Subagent {
                             id: id.to_owned(),
@@ -613,7 +613,7 @@ impl Claude {
             .map_err(|e| format!("не удалось открыть транскрипт: {e}"))?;
         // Название не должно склеиться с недописанной последней строкой.
         let mut prefix = "";
-        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let len = file.metadata().map_or(0, |m| m.len());
         if len > 0 {
             let mut last = [0u8; 1];
             let read_last =
@@ -976,25 +976,24 @@ impl Claude {
             .and_then(|k| k.path.clone())
             .or_else(|| self.find_path(sid))
             .ok_or("транскрипт сессии не найден")?;
-        let cwd = match known
+        let cwd = if let Some(cwd) = known
             .as_ref()
             .map(|k| k.cwd.clone())
             .filter(|c| !c.is_empty())
         {
-            Some(cwd) => cwd,
-            None => {
-                let mtime = fs::metadata(&path)
-                    .and_then(|m| m.modified())
-                    .unwrap_or(SystemTime::UNIX_EPOCH);
-                tail_meta(&mut self.lock(), &path, mtime)
-                    .cwd
-                    .unwrap_or_default()
-            }
+            cwd
+        } else {
+            let mtime = fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            tail_meta(&mut self.lock(), &path, mtime)
+                .cwd
+                .unwrap_or_default()
         };
         if cwd.is_empty() {
             return Err("каталог сессии неизвестен".into());
         }
-        let len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let len = fs::metadata(&path).map_or(0, |m| m.len());
         let start = len.saturating_sub(HANDOFF_BYTES);
         let (items, _, _) = read_items(
             &path,
@@ -1044,7 +1043,7 @@ impl Claude {
             .cloned();
         let entry = projects
             .entry(found.unwrap_or(key))
-            .or_insert_with(|| Value::Object(Default::default()));
+            .or_insert_with(|| Value::Object(serde_json::Map::default()));
         let Some(entry) = entry.as_object_mut() else {
             return Ok(());
         };
@@ -1138,15 +1137,12 @@ impl Claude {
             .known
             .get(sid)
             .is_some_and(|k| k.pid.is_some() && k.status == "waiting");
-        match pending.filter(|_| waiting && cfg!(windows)) {
-            Some(ask) => {
-                st.asks.insert(sid.to_owned(), ask.clone());
-                vec![crate::ask::prompt(ask)]
-            }
-            None => {
-                st.asks.remove(sid);
-                Vec::new()
-            }
+        if let Some(ask) = pending.filter(|_| waiting && cfg!(windows)) {
+            st.asks.insert(sid.to_owned(), ask.clone());
+            vec![crate::ask::prompt(ask)]
+        } else {
+            st.asks.remove(sid);
+            Vec::new()
         }
     }
 
@@ -1587,7 +1583,7 @@ fn front_matter(text: &str, key: &str) -> Option<String> {
         if !value.is_empty()
             && value != "|"
             && value != ">"
-            && !value.starts_with("|")
+            && !value.starts_with('|')
             && !value.starts_with('>')
         {
             return Some(value.to_owned());
@@ -1672,7 +1668,7 @@ impl Backend for Arc<Claude> {
     ) -> Fut<'a, Result<Option<Item>, String>> {
         // Claude Code показывает сообщение сам: в окне консоли или в транскрипте
         // фонового процесса. Панели показывать нечего.
-        Box::pin(async move { Claude::send(self, id, text, out).await.map(|_| None) })
+        Box::pin(async move { Claude::send(self, id, text, out).await.map(|()| None) })
     }
 
     fn commands<'a>(&'a self, id: &'a str) -> Fut<'a, Vec<Command>> {

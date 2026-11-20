@@ -117,10 +117,10 @@ fn platform_roots() -> Vec<DirEntry> {
     use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
 
     let mask = unsafe { GetLogicalDrives() };
-    let mut roots: Vec<DirEntry> = (0..26u32)
+    let mut roots: Vec<DirEntry> = (0..26u8)
         .filter(|bit| mask & (1 << bit) != 0)
         .map(|bit| {
-            let letter = (b'A' + bit as u8) as char;
+            let letter = char::from(b'A' + bit);
             let path = format!("{letter}:\\");
             let (kind, label) = drive_info(&path);
             let name = if label.is_empty() {
@@ -169,7 +169,7 @@ fn drive_info(root: &str) -> (&'static str, String) {
         GetVolumeInformationW(
             wide.as_ptr(),
             volume.as_mut_ptr(),
-            volume.len() as u32,
+            u32::try_from(volume.len()).expect("буфер на 261 символ"),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),

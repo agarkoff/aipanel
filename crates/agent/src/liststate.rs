@@ -77,7 +77,8 @@ impl Store {
     pub fn collapse(&mut self, project: &str, on: bool) -> Result<(), String> {
         let at = self.file.closed.iter().position(|p| p == project);
         match (on, at) {
-            (true, Some(_)) => return Ok(()),
+            // Уже в нужном состоянии — файл не трогаем.
+            (true, Some(_)) | (false, None) => return Ok(()),
             (true, None) => {
                 if self.file.closed.len() >= MAX_CLOSED_PROJECTS {
                     self.file.closed.remove(0);
@@ -87,7 +88,6 @@ impl Store {
             (false, Some(i)) => {
                 self.file.closed.remove(i);
             }
-            (false, None) => return Ok(()),
         }
         self.save()
     }

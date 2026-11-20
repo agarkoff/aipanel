@@ -116,7 +116,7 @@ mod tests {
     fn ignores_foreign_and_parent_sessions() {
         let active: Value = serde_json::json!({"data":{}});
         assert!(list(&sessions(), &active, "ses_none").is_empty());
-        assert!(list(&sessions(), &active, "ses_other_parent").len() == 1);
+        assert_eq!(list(&sessions(), &active, "ses_other_parent").len(), 1);
     }
 
     #[test]

@@ -53,7 +53,7 @@ pub fn running() -> Option<Status> {
 }
 
 fn human(ms: i64) -> String {
-    let s = ms.max(0) as u64 / 1000;
+    let s = u64::try_from(ms).unwrap_or(0) / 1000;
     match s {
         0..=59 => format!("{s} с"),
         60..=3599 => format!("{} мин", s / 60),
@@ -153,20 +153,17 @@ pub fn cmd_status(start: bool, config: Option<&str>, home: Option<&str>) -> i32 
             return 1;
         }
     }
-    match running() {
-        Some(status) => {
-            print(&status);
-            println!("  Лог:        {}", log.display());
-            2
-        }
-        None => {
-            eprintln!(
-                "Агент не ответил за 12 секунд. Лог {}:\n{}",
-                log.display(),
-                log_tail(&log)
-            );
-            1
-        }
+    if let Some(status) = running() {
+        print(&status);
+        println!("  Лог:        {}", log.display());
+        2
+    } else {
+        eprintln!(
+            "Агент не ответил за 12 секунд. Лог {}:\n{}",
+            log.display(),
+            log_tail(&log)
+        );
+        1
     }
 }
 

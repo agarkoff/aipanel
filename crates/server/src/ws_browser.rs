@@ -309,7 +309,7 @@ pub(crate) async fn browser_conn(app: Arc<App>, owner: String, socket: WebSocket
                         on_browser_msg(&app, id, msg);
                     }
                 }
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(Message::Close(_)) | Err(_)) | None => break,
                 Some(Ok(_)) => last_rx = Instant::now(),
             },
             m = rx.recv() => match m {
@@ -888,7 +888,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 None => now,
             };
             inner.list_scroll.insert(owner.clone(), (ts, pos.clone()));
-            inner.to_all_agents(&owner, ServerMsg::ListScroll { pos, ts });
+            inner.to_all_agents(&owner, &ServerMsg::ListScroll { pos, ts });
         }
         BrowserMsg::PinSession { agent, session, on } => {
             if !inner.browser_owns(browser, &agent) {
@@ -980,7 +980,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 reply(&inner, browser, &id, "ответ формы должен быть объектом");
                 return;
             }
-            if serde_json::to_string(&answer).map(|s| s.len()).unwrap_or(0) > MAX_ANSWER {
+            if serde_json::to_string(&answer).map_or(0, |s| s.len()) > MAX_ANSWER {
                 reply(&inner, browser, &id, "слишком большой ответ формы");
                 return;
             }

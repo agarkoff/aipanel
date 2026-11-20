@@ -780,14 +780,14 @@ pub mod b64url {
             return None;
         }
         let val = |c: u8| -> Option<u32> {
-            Some(match c {
+            Some(u32::from(match c {
                 b'A'..=b'Z' => c - b'A',
                 b'a'..=b'z' => c - b'a' + 26,
                 b'0'..=b'9' => c - b'0' + 52,
                 b'-' | b'+' => 62,
                 b'_' | b'/' => 63,
                 _ => return None,
-            } as u32)
+            }))
         };
         let mut out = Vec::with_capacity(s.len() * 3 / 4);
         for q in s.chunks(4) {
@@ -795,9 +795,9 @@ pub mod b64url {
             for &c in q {
                 n = (n << 6) | val(c)?;
             }
-            n <<= 6 * (4 - q.len()) as u32;
-            let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
-            out.extend_from_slice(&bytes[..q.len() - 1]);
+            n <<= 6 * (4 - q.len());
+            // Три байта группы — младшие три из четырёх `u32`.
+            out.extend_from_slice(&n.to_be_bytes()[1..q.len()]);
         }
         Some(out)
     }
@@ -808,8 +808,10 @@ pub mod b64url {
 
         #[test]
         fn round_trip() {
-            for len in 0..40 {
-                let data: Vec<u8> = (0..len).map(|i| (i * 53 + 7) as u8).collect();
+            for len in 0..40u8 {
+                let data: Vec<u8> = (0..len)
+                    .map(|i| i.wrapping_mul(53).wrapping_add(7))
+                    .collect();
                 assert_eq!(
                     decode(&encode(&data)).as_deref(),
                     Some(&data[..]),
@@ -944,11 +946,9 @@ mod tasks_tests {
             );
             let back: ServerMsg = serde_json::from_str(&text).unwrap();
             match (msg, back) {
-                (ServerMsg::WatchSub { sub: a, .. }, ServerMsg::WatchSub { sub: b, .. }) => {
-                    assert_eq!(a, b)
-                }
-                (ServerMsg::UnwatchSub { sub: a, .. }, ServerMsg::UnwatchSub { sub: b, .. }) => {
-                    assert_eq!(a, b)
+                (ServerMsg::WatchSub { sub: a, .. }, ServerMsg::WatchSub { sub: b, .. })
+                | (ServerMsg::UnwatchSub { sub: a, .. }, ServerMsg::UnwatchSub { sub: b, .. }) => {
+                    assert_eq!(a, b);
                 }
                 _ => panic!("не тот вариант"),
             }
@@ -1002,14 +1002,14 @@ pub mod b64 {
             return None;
         }
         let val = |c: u8| -> Option<u32> {
-            Some(match c {
+            Some(u32::from(match c {
                 b'A'..=b'Z' => c - b'A',
                 b'a'..=b'z' => c - b'a' + 26,
                 b'0'..=b'9' => c - b'0' + 52,
                 b'+' => 62,
                 b'/' => 63,
                 _ => return None,
-            } as u32)
+            }))
         };
         let mut out = Vec::with_capacity(s.len() / 4 * 3);
         for (k, q) in s.chunks(4).enumerate() {
@@ -1022,9 +1022,9 @@ pub mod b64 {
             for &c in &q[..4 - pad] {
                 n = (n << 6) | val(c)?;
             }
-            n <<= 6 * pad as u32;
-            let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
-            out.extend_from_slice(&bytes[..3 - pad]);
+            n <<= 6 * pad;
+            // Три байта группы — младшие три из четырёх `u32`.
+            out.extend_from_slice(&n.to_be_bytes()[1..4 - pad]);
         }
         Some(out)
     }
@@ -1035,8 +1035,10 @@ pub mod b64 {
 
         #[test]
         fn round_trip() {
-            for len in 0..40 {
-                let data: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
+            for len in 0..40u8 {
+                let data: Vec<u8> = (0..len)
+                    .map(|i| i.wrapping_mul(37).wrapping_add(11))
+                    .collect();
                 assert_eq!(
                     decode(&encode(&data)).as_deref(),
                     Some(&data[..]),
