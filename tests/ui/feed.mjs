@@ -127,6 +127,11 @@ const stub = `
   const claudeModels = ${JSON.stringify(claudeModels)};
   const dirs = ${JSON.stringify(dirs)};
   window.__sent = [];
+  // Вложения: что пришло от панели и какой путь вернуть. Так же, как у ленты,
+  // панель ждёт ответ именно по id команды.
+  window.__attach = [];
+  window.__attachPath = '.aipanel-uploads/план.txt';
+  window.__attachError = '';
   // Отвечать ли на «send» результатом агента: доставку проверяем отдельно,
   // остальным проверкам лишняя подсказка не нужна.
   window.__sendReply = false;
@@ -205,6 +210,13 @@ const stub = `
       } else if (msg.t === 'send') {
         window.__sent.push(msg);
         if (window.__sendReply) setTimeout(() => this.emit({ t: 'result', id: msg.id, ok: true }), 0);
+      } else if (msg.t === 'attach') {
+        window.__attach.push(msg);
+        setTimeout(() => this.emit({
+          t: 'attached', id: msg.id,
+          path: window.__attachError ? '' : window.__attachPath,
+          error: window.__attachError || null,
+        }), 0);
       } else if (msg.t === 'set_model') {
         window.__setModels.push(msg);
         setTimeout(() => this.emit({ t: 'result', id: msg.id, ok: true }), 0);
@@ -1245,6 +1257,80 @@ try {
   const escaped = await slashState();
   check('Escape закрывает список', !escaped.open && escaped.text === '/i', escaped);
 
+  // ------------------------------------------------------------ вложения
+  // Скрепка слева в поле ввода: файл сохраняет агент в каталоге проекта, а в
+  // поле встаёт путь — как будто его набрали руками. Сообщение при этом не
+  // отправляется: путь уйдёт вместе с вопросом.
+
+  await evaluate(`(() => {
+    const t = document.getElementById('text');
+    t.value = 'посмотри';
+    t.setSelectionRange(t.value.length, t.value.length);
+    t.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  const attachBox = await evaluate(`(() => {
+    const field = document.getElementById('text').getBoundingClientRect();
+    const clip = document.getElementById('attach').getBoundingClientRect();
+    return {
+      clip: { left: clip.left, right: clip.right, top: clip.top, bottom: clip.bottom },
+      field: { left: field.left, right: field.right, top: field.top, bottom: field.bottom },
+      label: document.getElementById('attach').getAttribute('aria-label'),
+      hidden: document.getElementById('attach').hidden,
+    };
+  })()`);
+  check(
+    'скрепка слева внутри поля ввода',
+    !attachBox.hidden &&
+      attachBox.clip.left >= attachBox.field.left &&
+      attachBox.clip.right <= attachBox.field.right &&
+      attachBox.clip.top >= attachBox.field.top &&
+      attachBox.clip.bottom <= attachBox.field.bottom &&
+      attachBox.clip.left - attachBox.field.left < 12,
+    attachBox,
+  );
+
+  const attachedSentBefore = await evaluate(`window.__sent.length`);
+  await evaluate(`(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['привет'], 'план.txt', { type: 'text/plain' }));
+    const input = document.getElementById('attach-file');
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  const attachOk = await waitFor(
+    `document.getElementById('text').value === 'посмотри .aipanel-uploads/план.txt'`,
+  );
+  const attachMsg = await evaluate(`window.__attach.map((m) => ({
+    name: m.name,
+    text: new TextDecoder().decode(Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0))),
+  }))`);
+  check(
+    'скрепка отдаёт файл агенту',
+    attachMsg.length === 1 && attachMsg[0].name === 'план.txt' && attachMsg[0].text === 'привет',
+    attachMsg,
+  );
+  check(
+    'путь вложения встаёт в поле на место каретки',
+    attachOk,
+    await evaluate(`document.getElementById('text').value`),
+  );
+  check('вложение не отправляет сообщение', (await evaluate(`window.__sent.length`)) === attachedSentBefore);
+  const attachHint = await evaluate(`document.getElementById('hint').textContent`);
+  check('после вложения подсказка очищается', attachHint === '', attachHint);
+
+  // Ошибку сохранения панель показывает подсказкой, а не молчит.
+  await evaluate(`(() => {
+    window.__attachError = 'каталог сессии недоступен';
+    const dt = new DataTransfer();
+    dt.items.add(new File(['x'], 'битый.txt', { type: 'text/plain' }));
+    const input = document.getElementById('attach-file');
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  const attachError = await waitFor(`document.getElementById('hint').textContent.includes('каталог сессии недоступен')`);
+  check('ошибка вложения видна подсказкой', attachError, await evaluate(`document.getElementById('hint').textContent`));
+  await evaluate(`window.__attachError = ''`);
+
   // ------------------------------------------------------------ выбор модели
   // `/models` — действие панели: не подставляется в текст, а открывает окно
   // со списком моделей opencode.
@@ -1571,6 +1657,23 @@ try {
     return { width: innerWidth, boxes, overflow: boxes.some((b) => b.right > innerWidth + 1 || b.left < -1) };
   })()`);
   check('на телефоне шапка со звездой избранного помещается в экран', !narrowHeader.overflow && narrowHeader.boxes.length >= 4, narrowHeader);
+  const narrowAttach = await evaluate(`(() => {
+    const field = document.getElementById('text').getBoundingClientRect();
+    const clip = document.getElementById('attach').getBoundingClientRect();
+    return {
+      clip: { left: clip.left, right: clip.right, top: clip.top, bottom: clip.bottom },
+      field: { left: field.left, right: field.right, top: field.top, bottom: field.bottom },
+    };
+  })()`);
+  check(
+    'на телефоне скрепка тоже внутри поля слева',
+    narrowAttach.clip.left >= narrowAttach.field.left &&
+      narrowAttach.clip.right <= narrowAttach.field.right &&
+      narrowAttach.clip.top >= narrowAttach.field.top &&
+      narrowAttach.clip.bottom <= narrowAttach.field.bottom &&
+      narrowAttach.clip.left - narrowAttach.field.left < 12,
+    narrowAttach,
+  );
   await typeSlash('/');
   await waitFor(`(() => { const l = document.querySelector('#composer .sg-list'); return l && !l.hidden && l.querySelectorAll('.sg-item').length > 0; })()`);
   const narrow = await evaluate(`(() => {

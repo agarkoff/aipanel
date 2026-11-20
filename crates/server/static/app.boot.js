@@ -220,12 +220,18 @@ function onMessage(msg) {
     else if (voiceWait && msg.id === voiceWait.id) {
       endVoiceWait(`Голосовой ввод: ${msg.error || 'агент не ответил'}`, true);
     }
+    else if (attachWait && msg.id === attachWait.id) {
+      attachQueue = [];
+      endAttachWait(`Вложение: ${msg.error || 'агент не ответил'}`, true);
+    }
     else if (sendIds.has(msg.id)) onSendResult(msg);
     // Остальные ответы никто не ждёт: так приходит тихая подписка на push,
     // которую панель повторяет при каждом запуске. Подсказку на них не
     // показываем — раньше здесь стояло «Доставлено агенту.», и на телефоне
     // оно всплывало внизу списка сессий при старте.
     else onDirsError(msg.id, msg.error);
+  } else if (msg.t === 'attached') {
+    onAttached(msg);
   } else if (msg.t === 'transcript') {
     onTranscript(msg);
   } else if (msg.t === 'screen') {

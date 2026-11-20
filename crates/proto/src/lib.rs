@@ -465,6 +465,18 @@ pub enum AgentMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Ответ на `Attach`: путь сохранённого вложения относительно каталога
+    /// сессии. Панель вставляет его в поле ввода — как будто путь набрали
+    /// руками, — и сообщение уходит агенту вместе с вопросом. `error` — почему
+    /// сохранить не удалось (нет сессии, каталог недоступен, файл слишком
+    /// большой).
+    Attached {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// Ответ на `Transcribe`: распознанный текст записи. `error` — почему
     /// распознать не удалось (нет модели, не скачалась, битая запись).
     Transcript {
@@ -546,6 +558,12 @@ pub const MAX_AUDIO_BYTES: usize = 1_200_000;
 /// вырастает на треть, и сообщение WebSocket (8 МБ) должно остаться целым:
 /// агент уменьшает снимок, пока PNG не влезет в этот предел.
 pub const MAX_SCREEN_BYTES: usize = 4 << 20;
+
+/// Наибольший размер вложения (`ServerMsg::Attach`). В base64 файл вырастает на
+/// треть, поэтому 5 МБ — это около 7 МБ строки: сообщение WebSocket (8 МБ) должно
+/// остаться целым. Больше — уже не записка агенту, а передача файла, для которой
+/// нужен отдельный поток, а не сообщение протокола.
+pub const MAX_ATTACH_BYTES: u64 = 5 << 20;
 
 /// Сколько сессий хранят своё место чтения. Давно не тронутые вытесняются: иначе
 /// файл рос бы вместе со всеми сессиями, которые когда-либо открывали.
@@ -960,6 +978,37 @@ mod tasks_tests {
     }
 }
 
+#[cfg(test)]
+mod attach_tests {
+    use super::*;
+
+    #[test]
+    fn attach_round_trip() {
+        let msg = ServerMsg::Attach {
+            id: "1".into(),
+            session: "claude:x".into(),
+            name: "план.pdf".into(),
+            data: "TWFu".into(),
+        };
+        let text = serde_json::to_string(&msg).unwrap();
+        assert!(text.starts_with("{\"t\":\"attach\""), "{text}");
+        let back: ServerMsg = serde_json::from_str(&text).unwrap();
+        assert!(
+            matches!(back, ServerMsg::Attach { name, data, .. } if name == "план.pdf" && data == "TWFu")
+        );
+
+        let msg = AgentMsg::Attached {
+            id: "1".into(),
+            path: ".aipanel-uploads/план.pdf".into(),
+            error: None,
+        };
+        let text = serde_json::to_string(&msg).unwrap();
+        assert!(text.starts_with("{\"t\":\"attached\""), "{text}");
+        let back: AgentMsg = serde_json::from_str(&text).unwrap();
+        assert!(matches!(back, AgentMsg::Attached { path, .. } if path.ends_with("план.pdf")));
+    }
+}
+
 /// Наибольшая длина названия сессии в символах. Предел общий для панели,
 /// сервера и агента: имя уходит и в заголовок окна, и в транскрипт.
 pub const MAX_TITLE: usize = 200;
@@ -1185,6 +1234,17 @@ pub enum ServerMsg {
         id: String,
         session: String,
         path: String,
+    },
+    /// Сохранить вложение в каталог сессии `session`: файл `name` с содержимым
+    /// `data` (base64). Агент кладёт его в `.aipanel-uploads` внутри проекта —
+    /// там, откуда сессия читает файлы, — и отвечает `AgentMsg::Attached` с
+    /// относительным путём для поля ввода. Каталог вложений сам себя игнорирует
+    /// в git (`.gitignore` со звёздочкой), чтобы файлы не попадали в коммиты.
+    Attach {
+        id: String,
+        session: String,
+        name: String,
+        data: String,
     },
     /// Распознать запись `audio` (base64, формат браузера: Opus в WebM/Ogg или
     /// AAC в MP4). Распознаёт агент на своей машине, поэтому запись не уходит

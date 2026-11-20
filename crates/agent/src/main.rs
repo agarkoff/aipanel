@@ -2,6 +2,7 @@
 //! сообщает о сессиях Claude Code и opencode и выполняет команды из панели.
 
 mod ask;
+mod attach;
 mod backend;
 mod claude;
 mod config;
@@ -623,6 +624,43 @@ impl Agent {
                                 error: Some(e),
                             }
                         }
+                    };
+                    let _ = out.send(msg);
+                });
+            }
+            ServerMsg::Attach {
+                id,
+                session,
+                name,
+                data,
+            } => {
+                // Каталог известен по последнему сканированию: по нему же
+                // считаются пути картинок. Запись файла — работа с диском,
+                // поэтому она уходит из цикла сообщений.
+                let cwd = self.cwds.lock().unwrap().get(&session).cloned();
+                let out = self.out.clone();
+                tokio::task::spawn_blocking(move || {
+                    let msg = match aipanel_proto::b64::decode(&data) {
+                        Some(bytes) => match attach::save(cwd.as_deref(), &name, &bytes) {
+                            Ok(path) => AgentMsg::Attached {
+                                id,
+                                path,
+                                error: None,
+                            },
+                            Err(e) => {
+                                util::log(&format!("attach: {e}"));
+                                AgentMsg::Attached {
+                                    id,
+                                    path: String::new(),
+                                    error: Some(e),
+                                }
+                            }
+                        },
+                        None => AgentMsg::Attached {
+                            id,
+                            path: String::new(),
+                            error: Some("повреждённые данные файла".into()),
+                        },
                     };
                     let _ = out.send(msg);
                 });

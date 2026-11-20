@@ -1754,6 +1754,76 @@ mod tests {
         );
     }
 
+    /// Путь сохранённого вложения — ответ на команду одного браузера: другой
+    /// агент его не пересылает и ожидание не снимает. Иначе путь от чужого
+    /// файла встал бы в поле ввода другого человека.
+    #[test]
+    fn attach_path_reaches_only_the_browser_that_asked() {
+        let (tx, mut rx) = mpsc::channel::<String>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.pending.insert(
+            "srv:8".into(),
+            Pending {
+                browser: 1,
+                id: "a".into(),
+                owner: "alice".into(),
+                agent: "pc".into(),
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        // Та же машина, но чужой владелец: путь не пересылается.
+        on_agent_msg(
+            &app,
+            "bob",
+            "pc",
+            AgentMsg::Attached {
+                id: "srv:8".into(),
+                path: ".aipanel-uploads/план.txt".into(),
+                error: None,
+            },
+        );
+        assert!(rx.try_recv().is_err(), "путь принял чужой владелец");
+        assert_eq!(
+            app.lock().pending.len(),
+            1,
+            "ответ чужого владельца снял ожидание"
+        );
+
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Attached {
+                id: "srv:8".into(),
+                path: ".aipanel-uploads/план.txt".into(),
+                error: None,
+            },
+        );
+        let sent = rx.try_recv().unwrap();
+        assert!(sent.contains("\"t\":\"attached\""), "{sent}");
+        assert!(sent.contains("\"id\":\"a\""), "{sent}");
+        assert!(sent.contains(".aipanel-uploads/план.txt"), "{sent}");
+        assert!(
+            app.lock().pending.is_empty(),
+            "ожидание снято ответом агента"
+        );
+    }
+
     /// Параметры окна «Новая сессия» — тоже ответ на команду одного браузера:
     /// другой агент их не пересылает и ожидание не снимает.
     #[test]

@@ -298,18 +298,6 @@ async function voiceStopped(st, chunks) {
   }
 }
 
-function blobToBase64(blob) {
-  return new Promise((done) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result || '');
-      done(url.slice(url.indexOf(',') + 1));
-    };
-    reader.onerror = () => done('');
-    reader.readAsDataURL(blob);
-  });
-}
-
 function startVoiceWait(agent, session) {
   endVoiceWait();
   voiceWait = { id: String(++cmdSeq), agent, session, timers: [] };
@@ -370,29 +358,10 @@ function onTranscript(msg) {
   setHint('');
 }
 
-// Текст встаёт туда, где стояла каретка. Пробелы по краям — чтобы слова не
-// склеивались, если каретка была посреди фразы.
+// Текст встаёт туда, где стояла каретка (см. `insertAtCaret` в app.composer.js):
+// распознанная речь ведёт себя как набранная руками.
 function insertVoiceText(text) {
-  const area = $('text');
-  const start = area.selectionStart ?? area.value.length;
-  const end = area.selectionEnd ?? area.value.length;
-  const before = area.value.slice(0, start);
-  const after = area.value.slice(end);
-  const lead = before && !/\s$/.test(before) ? ' ' : '';
-  const tail = after && !/^\s/.test(after) ? ' ' : '';
-  const inserted = lead + text + tail;
-  area.value = before + inserted + after;
-  const caret = start + inserted.length;
-  area.setSelectionRange(caret, caret);
-  resetHistoryNav();
-  autoGrow();
-  // Подсказка команд открыта по `/` в начале поля: вставленный текст её меняет.
-  if (slash.isOpen()) slash.refresh();
-  updateSendButton();
-  // Распознанный текст — такой же черновик, как набранный руками: он должен
-  // дойти до других устройств и пережить перезапуск панели.
-  saveDraft();
-  if (!touchInput) area.focus();
+  insertAtCaret(text);
 }
 
 // Кнопка показывает то, что сейчас уместно: микрофон — когда поле пустое,

@@ -153,7 +153,9 @@ function renderHeader() {
   // подагенту, поэтому на время панели оно скрыто. Вернуться к письму — «К сессии».
   $('composer').hidden = Boolean(subDrawer);
   $('text').disabled = !canSend;
-  $('composer').querySelector('button').disabled = !canSend;
+  $('send').disabled = !canSend;
+  // Скрепка сохраняет файл на машине агента, поэтому без отправки она не нужна.
+  $('attach').disabled = !canSend;
   if (!$('hint').dataset.sticky) {
     $('hint').className = 'hint';
     $('hint').textContent = !agent.online

@@ -1324,6 +1324,8 @@ input, textarea, select {
   border-top: 1px solid var(--line);
   background: var(--panel);
   align-items: flex-end;
+  /* Скрепка висит поверх поля слева: форма — её система координат. */
+  position: relative;
 }
 /* Кнопка у поля одна на всё, как в Telegram: пустое поле показывает микрофон,
    набранный текст — отправку, идёт запись — остановку. Значок у всех состояний
@@ -1339,6 +1341,28 @@ input, textarea, select {
 .composer .send.recording .ico-mic { display: none; }
 .composer .send.recording .ico-stop { display: block; }
 .composer textarea { resize: vertical; max-height: 40vh; }
+/* Скрепка — слева в поле ввода, как в мессенджерах. Она висит поверх поля, а
+   не занимает место в его строке: иначе поле сужалось бы на её ширину, а
+   многострочный черновик — терял бы строку. Текст начинается правее значка. */
+.composer .attach {
+  position: absolute;
+  left: 21px;
+  bottom: 15px;
+  z-index: 1;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.composer .attach:active { background: var(--tool); color: var(--text); }
+.composer textarea { padding-left: 42px; }
 .hint { margin: 0; padding: 0 16px 8px; background: var(--panel); color: var(--muted); font-size: 12px; min-height: 0; }
 .hint.error { color: var(--wait); }
 /* Вторая копия подсказки — для экрана списка сессий на телефоне (см. медиазапрос ниже). */
@@ -1673,7 +1697,10 @@ button .icon { display: none; }
   /* Подсказка стоит над полем ввода; линия сверху рисуется у верхнего из двух блоков. */
   .composer:not(:has(+ .hint:not(:empty))) { border-top: 1px solid var(--line); }
   .hint:not(:empty) { border-top: 1px solid var(--line); }
-  .composer textarea { resize: none; padding: 9px 12px; border-radius: 18px; }
+  .composer textarea { resize: none; padding: 9px 12px 9px 42px; border-radius: 18px; }
+  /* Скрепка у края поля: отступ формы на телефоне меньше, а над домашней
+     полосой iPhone он ещё и растёт — поле поднимается вместе с ним. */
+  .composer .attach { left: 15px; bottom: calc(13px + env(safe-area-inset-bottom)); }
 
   /* Лента на телефоне скрыта, пока не выбрана сессия, и подсказка из неё не видна.
      Сообщения о запуске новой сессии и ошибки показываем внизу списка сессий. */

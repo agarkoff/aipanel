@@ -4,8 +4,8 @@
 use std::{sync::Arc, time::Instant};
 
 use aipanel_proto::{
-    PushSub, ScrollPos, ServerMsg, MAX_AUDIO_BYTES, MAX_DRAFT_TEXT, MAX_FAVORITE_TEXT, MAX_ITEM_ID,
-    MAX_PROJECT_KEY, MAX_PUSH_SUBS,
+    PushSub, ScrollPos, ServerMsg, MAX_ATTACH_BYTES, MAX_AUDIO_BYTES, MAX_DRAFT_TEXT,
+    MAX_FAVORITE_TEXT, MAX_ITEM_ID, MAX_PROJECT_KEY, MAX_PUSH_SUBS,
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
@@ -31,6 +31,9 @@ pub(crate) const MAX_COMMANDS: usize = 200;
 pub(crate) const MAX_MODELS: usize = 600;
 pub(crate) const MAX_DIRS: usize = 2000;
 pub(crate) const MAX_ANSWER: usize = 64_000;
+/// Наибольшая длина имени вложения: имя файла в системе и так короче, а путь
+/// агент всё равно строит сам по безопасным символам.
+pub(crate) const MAX_ATTACH_NAME: usize = 255;
 // ---------------------------------------------------------------- браузер
 
 #[derive(Deserialize)]
@@ -256,6 +259,16 @@ pub(crate) enum BrowserMsg {
         agent: String,
         audio: String,
     },
+    /// Сохранить вложение в каталог сессии `session`: файл `name` с содержимым
+    /// `data` (base64). Сохраняет агент на машине сессии, а панель получает
+    /// обратно относительный путь и вставляет его в поле ввода.
+    Attach {
+        id: String,
+        agent: String,
+        session: String,
+        name: String,
+        data: String,
+    },
 }
 
 pub(crate) async fn browser_ws(
@@ -275,10 +288,10 @@ pub(crate) async fn browser_ws(
     {
         app.lock().origin = Some(origin.to_owned());
     }
-    // Голосовая запись приходит в base64: 1,2 МБ звука — это 1,6 МБ строки,
-    // плюс обёртка сообщения. Остальные команды браузера много меньше, свой
-    // предел у каждой из них есть в обработчике.
-    ws.max_message_size(2 << 20)
+    // Голосовая запись и вложения приходят в base64: 1,2 МБ звука — это 1,6 МБ
+    // строки, 5 МБ файла — около 7 МБ, плюс обёртка сообщения. Остальные команды
+    // браузера много меньше, свой предел у каждой из них есть в обработчике.
+    ws.max_message_size(8 << 20)
         .on_upgrade(move |socket| browser_conn(app, owner, socket))
 }
 
@@ -1029,6 +1042,49 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 &agent,
                 cmd.clone(),
                 ServerMsg::Transcribe { id: cmd, audio },
+            );
+        }
+        BrowserMsg::Attach {
+            id,
+            agent,
+            session,
+            name,
+            data,
+        } => {
+            // Имя из браузера — только имя файла: путь агент строит сам в
+            // каталоге сессии, поэтому разделители и управляющие символы сюда
+            // не проходят.
+            if name.is_empty()
+                || name.chars().count() > MAX_ATTACH_NAME
+                || name.chars().any(char::is_control)
+                || name.contains(['/', '\\'])
+            {
+                reply(&inner, browser, &id, "некорректное имя файла");
+                return;
+            }
+            if data.is_empty() {
+                reply(&inner, browser, &id, "пустой файл");
+                return;
+            }
+            // В base64 файл вырастает на треть: больше предела — это уже не
+            // вложение, а то, чего агент не ждёт.
+            if data.len() as u64 > MAX_ATTACH_BYTES * 4 / 3 + 8 {
+                reply(&inner, browser, &id, "файл слишком большой");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Attach {
+                    id: cmd,
+                    session,
+                    name,
+                    data,
+                },
             );
         }
         BrowserMsg::PushSubscribe { id, sub } => {

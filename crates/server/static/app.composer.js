@@ -191,6 +191,142 @@ function onSendResult(msg) {
   setHint(`Ошибка: ${msg.error || 'неизвестная'}`, true);
 }
 
+// ------------------------------------------------------------ вставка текста
+
+// Файл в base64: сервер и агент принимают вложение строкой, как голосовую
+// запись. Один помощник на двоих — вложения и распознавание речи.
+function blobToBase64(blob) {
+  return new Promise((done) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result || '');
+      done(url.slice(url.indexOf(',') + 1));
+    };
+    reader.onerror = () => done('');
+    reader.readAsDataURL(blob);
+  });
+}
+
+// Текст встаёт туда, где стояла каретка. Пробелы по краям — чтобы слова не
+// склеивались, если каретка была посреди фразы. Так же вставляется
+// распознанная речь и путь сохранённого вложения.
+function insertAtCaret(text) {
+  const area = $('text');
+  const start = area.selectionStart ?? area.value.length;
+  const end = area.selectionEnd ?? area.value.length;
+  const before = area.value.slice(0, start);
+  const after = area.value.slice(end);
+  const lead = before && !/\s$/.test(before) ? ' ' : '';
+  const tail = after && !/^\s/.test(after) ? ' ' : '';
+  const inserted = lead + text + tail;
+  area.value = before + inserted + after;
+  const caret = start + inserted.length;
+  area.setSelectionRange(caret, caret);
+  resetHistoryNav();
+  autoGrow();
+  // Подсказка команд открыта по `/` в начале поля: вставленный текст её меняет.
+  if (slash.isOpen()) slash.refresh();
+  updateSendButton();
+  // Вставленный текст — такой же черновик, как набранный руками: он должен
+  // дойти до других устройств и пережить перезапуск панели.
+  saveDraft();
+  if (!touchInput) area.focus();
+}
+
+// ------------------------------------------------------------ вложения
+
+// Предел файла — как у сервера и агента (`MAX_ATTACH_BYTES` в протоколе).
+// В base64 файл вырастает на треть и должен поместиться в сообщение WebSocket.
+const ATTACH_MAX_BYTES = 5 * 1024 * 1024;
+// Сколько ждём ответа агента. Старая версия команду не знает и молчит вовсе:
+// лучше сказать об этом раньше, чем человек будет ждать путь, которого не будет.
+const ATTACH_WAIT_MS = 60000;
+
+// Файл сохраняет агент на машине сессии — там же, где работает инструмент.
+// Панель получает относительный путь и вставляет его в поле ввода, как будто
+// путь набрали руками: дальше он уходит в консоль вместе с вопросом.
+let attachWait = null; // { id, name, agent, session, timer }
+// Файлы, ожидающие отправки: выбранные пачкой уходят по одному, чтобы пути
+// вставали в поле в том же порядке, в каком выбраны файлы.
+let attachQueue = [];
+
+$('attach').addEventListener('mousedown', (e) => e.preventDefault());
+$('attach').addEventListener('click', () => {
+  if (!selected || $('attach').disabled) return;
+  $('attach-file').click();
+});
+
+$('attach-file').addEventListener('change', () => {
+  const files = [...($('attach-file').files || [])];
+  // Поле очищается сразу: иначе повторный выбор того же файла не даст события.
+  $('attach-file').value = '';
+  if (!selected) return;
+  for (const file of files) {
+    if (!file.size) {
+      setHint(`Вложение: «${file.name}» пустой.`, true);
+    } else if (file.size > ATTACH_MAX_BYTES) {
+      setHint(`Вложение: «${file.name}» больше ${ATTACH_MAX_BYTES >> 20} МБ.`, true);
+    } else {
+      attachQueue.push({ file, agent: selected.agent, session: selected.session });
+    }
+  }
+  sendNextAttach();
+});
+
+async function sendNextAttach() {
+  if (attachWait) return;
+  const next = attachQueue.shift();
+  if (!next) return;
+  const data = await blobToBase64(next.file);
+  if (!data) {
+    setHint(`Вложение: не удалось прочитать «${next.file.name}».`, true);
+    sendNextAttach();
+    return;
+  }
+  const id = String(++cmdSeq);
+  const wait = { id, name: next.file.name, agent: next.agent, session: next.session, timer: 0 };
+  attachWait = wait;
+  wait.timer = setTimeout(() => {
+    attachQueue = [];
+    endAttachWait('Вложение: агент не ответил. Возможно, он версии без вложений — проверьте, что он обновлён.', true);
+  }, ATTACH_WAIT_MS);
+  const left = attachQueue.length ? `, ещё ${attachQueue.length}` : '';
+  setHint(`Сохраняю «${next.file.name}»${left}…`);
+  if (!send({ t: 'attach', id, agent: next.agent, session: next.session, name: next.file.name, data })) {
+    attachQueue = [];
+    endAttachWait('Вложение: нет соединения с сервером.', true);
+  }
+}
+
+// Ответ агента: он сохранил файл в каталог проекта и вернул путь. Ошибку
+// показывает подсказка, а следующий файл из пачки отправляется в любом случае.
+function onAttached(msg) {
+  if (!attachWait || msg.id !== attachWait.id) return;
+  const { name, agent, session } = attachWait;
+  endAttachWait();
+  if (msg.error) {
+    setHint(`Вложение «${name}»: ${msg.error}`, true);
+  } else if (!msg.path) {
+    setHint(`Вложение «${name}»: агент не вернул путь.`, true);
+  } else if (!selected || selected.agent !== agent || selected.session !== session) {
+    // Пока файл сохранялся, открыли другую сессию: вставлять путь некуда, но и
+    // терять его молча нельзя.
+    setHint(`Вложение сохранено: ${msg.path} — открыта другая сессия, путь не вставлен.`, true);
+  } else {
+    insertAtCaret(msg.path);
+    setHint('');
+  }
+  sendNextAttach();
+}
+
+function endAttachWait(error, isError) {
+  if (attachWait) {
+    clearTimeout(attachWait.timer);
+    attachWait = null;
+  }
+  if (error) setHint(error, Boolean(isError));
+}
+
 // Поле ввода растёт вместе с текстом, до 40% высоты экрана.
 function autoGrow() {
   const text = $('text');

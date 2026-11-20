@@ -170,6 +170,15 @@
     </details>
     <div id="prompts" class="prompts" role="region" aria-label="Запросы opencode" aria-live="polite"></div>
     <form id="composer" class="composer" hidden>
+      <!-- Вложение: файл сохраняется в каталог проекта на машине агента, а в
+           поле ввода возвращается его путь — как будто его набрали руками.
+           Поле выбора файла скрыто: его открывает скрепка. -->
+      <input id="attach-file" type="file" multiple hidden>
+      <button id="attach" class="attach" type="button" aria-label="Прикрепить файл" title="Прикрепить файл">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21.4 11.1 12.2 20.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"></path>
+        </svg>
+      </button>
       <textarea id="text" rows="1" placeholder="Сообщение в сессию"></textarea>
       <!-- Одна кнопка на всё поле, как в Telegram: пустое поле — микрофон,
            набранный текст — отправка, идёт запись — остановка. -->

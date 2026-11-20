@@ -31,6 +31,9 @@ pub(crate) const MAX_SESSIONS_PER_AGENT: usize = 500;
 /// Предел длины распознанного текста: диктовка в поле ввода не бывает длиннее,
 /// а разросшийся ответ агента не должен занимать сообщение WebSocket целиком.
 pub(crate) const MAX_TRANSCRIPT: usize = 20_000;
+/// Предел длины пути вложения: путь строится агентом в каталоге сессии и короче,
+/// но панель вставляет его в поле ввода — длиннее ей не нужно.
+pub(crate) const MAX_ATTACH_PATH: usize = 4096;
 // ---------------------------------------------------------------- агент
 
 pub(crate) async fn agent_ws(
@@ -591,6 +594,26 @@ pub(crate) fn on_agent_msg(
                 },
             };
             let _ = wait.tx.send(result);
+        }
+        AgentMsg::Attached { id, path, error } => {
+            // Путь — только тому браузеру, который прикрепил файл, и только от
+            // того агента, которому команда была отправлена.
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if !allowed {
+                return None;
+            }
+            if let Some(p) = inner.pending.remove(&id) {
+                if let Some(b) = inner.browsers.get(&p.browser) {
+                    let path = truncate(path, MAX_ATTACH_PATH);
+                    let _ = b.tx.try_send(
+                        json!({ "t": "attached", "id": p.id, "path": path, "error": error })
+                            .to_string(),
+                    );
+                }
+            }
         }
         AgentMsg::Transcript { id, text, error } => {
             // Текст — только тому браузеру, который попросил распознать, и только
