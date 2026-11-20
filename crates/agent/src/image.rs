@@ -13,11 +13,21 @@ use std::path::{Path, PathBuf};
 
 use aipanel_proto::MAX_IMAGE_BYTES;
 
-const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "svg"];
+const EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "svg",
+];
 
 /// Каталоги, в которые поиск по дереву не заходит: там картинок из ленты нет.
-const SKIP_DIRS: &[&str] =
-    &[".git", "node_modules", "target", ".venv", "venv", "__pycache__", ".gradle", ".idea"];
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".gradle",
+    ".idea",
+];
 
 const MAX_SEARCH_DEPTH: usize = 8;
 const MAX_SEARCH_ENTRIES: usize = 100_000;
@@ -39,14 +49,16 @@ fn read_file(path: &Path) -> Result<(&'static str, Vec<u8>), String> {
     if !EXTENSIONS.contains(&ext.as_str()) {
         return Err("это не файл картинки".into());
     }
-    let meta = std::fs::metadata(path).map_err(|e| format!("файл {} недоступен: {e}", path.display()))?;
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("файл {} недоступен: {e}", path.display()))?;
     if !meta.is_file() {
         return Err(format!("{} — не файл", path.display()));
     }
     if meta.len() > MAX_IMAGE_BYTES {
         return Err(format!("картинка больше {} МБ", MAX_IMAGE_BYTES >> 20));
     }
-    let data = std::fs::read(path).map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?;
+    let data =
+        std::fs::read(path).map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?;
     let mime = sniff(&data, &ext).ok_or("содержимое файла не похоже на картинку")?;
     Ok((mime, data))
 }
@@ -66,7 +78,10 @@ fn resolve_with(
     if raw.is_empty() || raw.len() > 4096 || raw.chars().any(char::is_control) {
         return Err("некорректный путь".into());
     }
-    let raw = raw.strip_prefix("file:///").or_else(|| raw.strip_prefix("file://")).unwrap_or(raw);
+    let raw = raw
+        .strip_prefix("file:///")
+        .or_else(|| raw.strip_prefix("file://"))
+        .unwrap_or(raw);
     let raw = git_bash_drive(raw).unwrap_or_else(|| raw.to_owned());
     if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
         let home = home.ok_or("не найден домашний каталог")?;
@@ -89,7 +104,9 @@ fn resolve_with(
     if let Some(cwd) = cwd.filter(|c| !c.is_empty()) {
         trees.push(PathBuf::from(cwd));
     }
-    let git = cwd.filter(|c| !c.is_empty()).and_then(|c| git_root(Path::new(c)));
+    let git = cwd
+        .filter(|c| !c.is_empty())
+        .and_then(|c| git_root(Path::new(c)));
     if let Some(git) = git {
         if Some(git.as_path()) != cwd.map(Path::new) {
             trees.push(git);
@@ -204,7 +221,9 @@ fn search_by_tail(root: &Path, rel: &str) -> Found {
             if seen > MAX_SEARCH_ENTRIES {
                 return Found::None;
             }
-            let Ok(kind) = entry.file_type() else { continue };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             let path = entry.path();
             if kind.is_dir() {
                 if depth < MAX_SEARCH_DEPTH && !skip_dir(&entry.file_name()) {
@@ -231,7 +250,10 @@ fn search_by_tail(root: &Path, rel: &str) -> Found {
 }
 
 fn tail_matches(path: &Path, want: &[String]) -> bool {
-    let parts: Vec<String> = path.components().map(|c| component(&c.as_os_str().to_string_lossy())).collect();
+    let parts: Vec<String> = path
+        .components()
+        .map(|c| component(&c.as_os_str().to_string_lossy()))
+        .collect();
     if parts.len() < want.len() {
         return false;
     }
@@ -259,7 +281,9 @@ fn has_image_extension(path: &Path) -> bool {
 }
 
 fn git_root(cwd: &Path) -> Option<PathBuf> {
-    cwd.ancestors().find(|p| p.join(".git").exists()).map(Path::to_path_buf)
+    cwd.ancestors()
+        .find(|p| p.join(".git").exists())
+        .map(Path::to_path_buf)
 }
 
 fn temp_dir() -> Option<PathBuf> {
@@ -351,15 +375,27 @@ mod tests {
     #[test]
     fn refuses_non_images() {
         let txt = tmp("secret.txt", b"password");
-        assert!(read(None, txt.to_str().unwrap()).is_err(), "не картинка по расширению");
+        assert!(
+            read(None, txt.to_str().unwrap()).is_err(),
+            "не картинка по расширению"
+        );
         let fake = tmp("fake.png", b"password");
-        assert!(read(None, fake.to_str().unwrap()).is_err(), "не картинка по содержимому");
-        assert!(read(None, "relative.png").is_err(), "относительный путь без каталога");
+        assert!(
+            read(None, fake.to_str().unwrap()).is_err(),
+            "не картинка по содержимому"
+        );
+        assert!(
+            read(None, "relative.png").is_err(),
+            "относительный путь без каталога"
+        );
     }
 
     #[test]
     fn svg_needs_svg_tag() {
-        let ok = tmp("pic.svg", b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+        let ok = tmp(
+            "pic.svg",
+            b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        );
         assert_eq!(read(None, ok.to_str().unwrap()).unwrap().0, "image/svg+xml");
         let bad = tmp("bad.svg", b"just text");
         assert!(read(None, bad.to_str().unwrap()).is_err());
@@ -368,7 +404,10 @@ mod tests {
     #[test]
     fn git_bash_paths() {
         if cfg!(windows) {
-            assert_eq!(git_bash_drive("/d/Projects/x.png").as_deref(), Some("D:/Projects/x.png"));
+            assert_eq!(
+                git_bash_drive("/d/Projects/x.png").as_deref(),
+                Some("D:/Projects/x.png")
+            );
         }
         assert_eq!(git_bash_drive("/tmp/x.png").filter(|_| cfg!(windows)), None);
     }
@@ -385,7 +424,13 @@ mod tests {
         png(&temp.join("aipanel-sessions.png"));
         let cwd = base.join("project");
         std::fs::create_dir_all(&cwd).unwrap();
-        let p = resolve_with(cwd.to_str(), "aipanel-sessions.png", Some(temp.clone()), None).unwrap();
+        let p = resolve_with(
+            cwd.to_str(),
+            "aipanel-sessions.png",
+            Some(temp.clone()),
+            None,
+        )
+        .unwrap();
         assert_eq!(p, temp.join("aipanel-sessions.png"));
     }
 
@@ -426,7 +471,10 @@ mod tests {
         png(&base.join("shot.png"));
         png(&base.join("docs").join("shot.png"));
         let err = resolve_with(base.to_str(), "shot.png", None, None).unwrap_err();
-        assert!(err.contains("несколько файлов"), "точное совпадение не должно скрывать второе: {err}");
+        assert!(
+            err.contains("несколько файлов"),
+            "точное совпадение не должно скрывать второе: {err}"
+        );
     }
 
     #[test]

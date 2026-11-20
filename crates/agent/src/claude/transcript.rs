@@ -13,9 +13,13 @@ use std::{
 use aipanel_proto::{Item, TurnUsage};
 use serde_json::Value;
 
-use crate::util::{create_diff, edit_diff, is_subagent_tool, parse_iso_ms, to_ms, tool_text, truncate, DIFF_LIMIT};
+use crate::util::{
+    create_diff, edit_diff, is_subagent_tool, parse_iso_ms, to_ms, tool_text, truncate, DIFF_LIMIT,
+};
 
-use super::{HEAD_META_BYTES, St, TAIL_META_BYTES, RESULT_LIMIT, TEXT_LIMIT, TURN_CHUNK, TURN_MAX_BYTES};
+use super::{
+    St, HEAD_META_BYTES, RESULT_LIMIT, TAIL_META_BYTES, TEXT_LIMIT, TURN_CHUNK, TURN_MAX_BYTES,
+};
 
 #[derive(Clone, Default)]
 pub(super) struct TailMeta {
@@ -60,7 +64,9 @@ pub(super) struct SubTurn {
 /// Токены и границы подагента: его прогон — это весь транскрипт `agent-<id>.jsonl`.
 /// Вход — контекст последнего ответа, выход — сумма по всем ответам.
 pub(super) fn sub_turn(st: &mut St, path: &Path) -> (Option<TurnUsage>, SubTimes) {
-    let Ok(md) = fs::metadata(path) else { return (None, SubTimes::default()) };
+    let Ok(md) = fs::metadata(path) else {
+        return (None, SubTimes::default());
+    };
     let mtime = md.modified().unwrap_or(SystemTime::UNIX_EPOCH);
     let len = md.len();
     let cache = st.sub_turns.entry(path.to_owned()).or_default();
@@ -69,14 +75,24 @@ pub(super) fn sub_turn(st: &mut St, path: &Path) -> (Option<TurnUsage>, SubTimes
     }
     // Файл читается байтами, а строки дописываются целиком: недописанную
     // строку оставляем до следующего раза, иначе смещение разъедется.
-    let from = if cache.mtime.is_some() && cache.len <= len { cache.len } else { 0 };
+    let from = if cache.mtime.is_some() && cache.len <= len {
+        cache.len
+    } else {
+        0
+    };
     if from == 0 {
         cache.outputs.clear();
         cache.usage = None;
         cache.times = SubTimes::default();
     }
     let data = read_range(path, from, len);
-    cache.len = from + usage_lines(&data, &mut cache.usage, &mut cache.outputs, &mut cache.times);
+    cache.len = from
+        + usage_lines(
+            &data,
+            &mut cache.usage,
+            &mut cache.outputs,
+            &mut cache.times,
+        );
     cache.mtime = Some(mtime);
     (cache.usage.clone(), cache.times)
 }
@@ -106,12 +122,23 @@ pub(super) fn usage_lines(
         if !has(line, b"\"type\":\"assistant\"") {
             continue;
         }
-        let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
+        let Ok(v) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
         let u = &v["message"]["usage"];
-        let (Some(id), Some(out)) = (v["message"]["id"].as_str(), u["output_tokens"].as_u64()) else { continue };
+        let (Some(id), Some(out)) = (v["message"]["id"].as_str(), u["output_tokens"].as_u64())
+        else {
+            continue;
+        };
         let count = |key: &str| u[key].as_u64().unwrap_or(0);
-        let turn = usage.get_or_insert_with(|| TurnUsage { started_at: ts, input: 0, output: 0 });
-        turn.input = count("input_tokens") + count("cache_read_input_tokens") + count("cache_creation_input_tokens");
+        let turn = usage.get_or_insert_with(|| TurnUsage {
+            started_at: ts,
+            input: 0,
+            output: 0,
+        });
+        turn.input = count("input_tokens")
+            + count("cache_read_input_tokens")
+            + count("cache_creation_input_tokens");
         let slot = outputs.entry(id.to_owned()).or_insert(0);
         if out > *slot {
             // Ответ пишется несколькими строками с одинаковым usage: выход
@@ -126,10 +153,16 @@ pub(super) fn usage_lines(
 /// Метка времени строки транскрипта без выделения памяти.
 fn line_ts_bytes(line: &[u8]) -> i64 {
     const KEY: &[u8] = b"\"timestamp\":\"";
-    let Some(idx) = line.windows(KEY.len()).position(|w| w == KEY) else { return 0 };
+    let Some(idx) = line.windows(KEY.len()).position(|w| w == KEY) else {
+        return 0;
+    };
     let rest = &line[idx + KEY.len()..];
-    let Some(end) = rest.iter().position(|&b| b == b'"') else { return 0 };
-    std::str::from_utf8(&rest[..end]).map(parse_iso_ms).unwrap_or(0)
+    let Some(end) = rest.iter().position(|&b| b == b'"') else {
+        return 0;
+    };
+    std::str::from_utf8(&rest[..end])
+        .map(parse_iso_ms)
+        .unwrap_or(0)
 }
 
 /// Название и каталог сессии из хвоста (и при необходимости начала) транскрипта.
@@ -184,11 +217,22 @@ pub(super) fn turn_usage(st: &mut St, path: &Path, mtime: SystemTime) -> Option<
     let len = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let prev = st.turns.get(path).and_then(|c| c.at);
     let (at, usage) = read_turn(path, len, prev);
-    st.turns.insert(path.to_owned(), TurnCache { at, mtime, usage: usage.clone() });
+    st.turns.insert(
+        path.to_owned(),
+        TurnCache {
+            at,
+            mtime,
+            usage: usage.clone(),
+        },
+    );
     usage
 }
 
-pub(super) fn read_turn(path: &Path, len: u64, prev: Option<u64>) -> (Option<u64>, Option<TurnUsage>) {
+pub(super) fn read_turn(
+    path: &Path,
+    len: u64,
+    prev: Option<u64>,
+) -> (Option<u64>, Option<TurnUsage>) {
     // Запомненный запрос годится, пока на его месте всё ещё лежит запрос: файл
     // могли переписать или обрезать.
     if let Some(from) = prev.filter(|&p| p < len) {
@@ -196,7 +240,9 @@ pub(super) fn read_turn(path: &Path, len: u64, prev: Option<u64>) -> (Option<u64
             return (Some(at), Some(usage));
         }
     }
-    let Some(from) = find_prompt(path, len) else { return (None, None) };
+    let Some(from) = find_prompt(path, len) else {
+        return (None, None);
+    };
     match sum_turn(&read_range(path, from, len), from) {
         Some((at, usage)) => (Some(at), Some(usage)),
         None => (None, None),
@@ -271,7 +317,11 @@ pub(super) fn sum_turn(data: &[u8], base: u64) -> Option<(u64, TurnUsage)> {
         }
         if is_prompt(line) {
             at = base + offset as u64;
-            usage = Some(TurnUsage { started_at: line_ts(&String::from_utf8_lossy(line)), input: 0, output: 0 });
+            usage = Some(TurnUsage {
+                started_at: line_ts(&String::from_utf8_lossy(line)),
+                input: 0,
+                output: 0,
+            });
             outputs.clear();
             continue;
         }
@@ -279,11 +329,18 @@ pub(super) fn sum_turn(data: &[u8], base: u64) -> Option<(u64, TurnUsage)> {
         if !has(line, b"\"type\":\"assistant\"") || has(line, b"\"isSidechain\":true") {
             continue;
         }
-        let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
+        let Ok(v) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
         let u = &v["message"]["usage"];
-        let (Some(id), Some(out)) = (v["message"]["id"].as_str(), u["output_tokens"].as_u64()) else { continue };
+        let (Some(id), Some(out)) = (v["message"]["id"].as_str(), u["output_tokens"].as_u64())
+        else {
+            continue;
+        };
         let count = |key: &str| u[key].as_u64().unwrap_or(0);
-        turn.input = count("input_tokens") + count("cache_read_input_tokens") + count("cache_creation_input_tokens");
+        turn.input = count("input_tokens")
+            + count("cache_read_input_tokens")
+            + count("cache_creation_input_tokens");
         let slot = outputs.entry(id.to_owned()).or_insert(0);
         *slot = (*slot).max(out);
         turn.output = outputs.values().sum();
@@ -324,14 +381,20 @@ pub(super) fn line_model(line: &str) -> Option<String> {
 }
 
 pub(super) fn scan_meta(line: &str, meta: &mut TailMeta) {
-    let titled = meta.title.is_none() && (line.contains("\"type\":\"ai-title\"") || line.contains("\"type\":\"custom-title\""));
+    let titled = meta.title.is_none()
+        && (line.contains("\"type\":\"ai-title\"") || line.contains("\"type\":\"custom-title\""));
     let has_cwd = meta.cwd.is_none() && line.len() < 30_000 && line.contains("\"cwd\":\"");
     if !titled && !has_cwd {
         return;
     }
-    let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return;
+    };
     if titled {
-        meta.title = v["customTitle"].as_str().or(v["aiTitle"].as_str()).map(str::to_owned);
+        meta.title = v["customTitle"]
+            .as_str()
+            .or(v["aiTitle"].as_str())
+            .map(str::to_owned);
     }
     if has_cwd {
         meta.cwd = v["cwd"].as_str().map(str::to_owned);
@@ -379,7 +442,8 @@ pub(super) fn read_items(
     max_items: usize,
     mut opts: ParseOpts,
 ) -> (Vec<Item>, u64, u64) {
-    let (items, _, consumed, begin) = read_feed(path, start, end, skip_first, max_items, None, &mut opts);
+    let (items, _, consumed, begin) =
+        read_feed(path, start, end, skip_first, max_items, None, &mut opts);
     (items, consumed, begin)
 }
 
@@ -406,7 +470,9 @@ impl Queue {
     /// Разбирает строку `queue-operation`: новый элемент «в очереди» и/или
     /// идентификаторы элементов, покинувших очередь.
     fn apply(&mut self, line: &str, at: u64, items: &mut Vec<Item>, gone: &mut Vec<String>) {
-        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
         if v["type"].as_str() != Some("queue-operation") {
             return;
         }
@@ -502,7 +568,12 @@ pub(super) fn read_feed(
     }
     lines.drain(..cut);
     let begin = lines.first().map(|(at, _)| *at).unwrap_or(start + consumed);
-    (lines.into_iter().flat_map(|(_, items)| items).collect(), drop, consumed, begin)
+    (
+        lines.into_iter().flat_map(|(_, items)| items).collect(),
+        drop,
+        consumed,
+        begin,
+    )
 }
 
 /// Запрос пользователя, который на деле прислал сам Claude Code: у таких строк
@@ -523,18 +594,32 @@ pub(super) fn is_compact(v: &Value) -> bool {
 /// Прогоняет завершённые строки `[start, end)` через слежение за вопросом
 /// (см. [`crate::ask::Tracker`]). Кусок тот же, что только что ушёл в ленту:
 /// новые строки короткие, а большой первый кусок читается один раз.
-pub(super) fn scan_ask(path: &Path, start: u64, end: u64, skip_first: bool, ask: &mut crate::ask::Tracker) {
+pub(super) fn scan_ask(
+    path: &Path,
+    start: u64,
+    end: u64,
+    skip_first: bool,
+    ask: &mut crate::ask::Tracker,
+) {
     scan_lines(path, start, end, skip_first, |l| ask.line(l));
 }
 
 /// То же для фоновых задач (см. [`crate::tasks::Tracker`]).
-pub(super) fn scan_tasks(path: &Path, start: u64, end: u64, skip_first: bool, tasks: &mut crate::tasks::Tracker) {
+pub(super) fn scan_tasks(
+    path: &Path,
+    start: u64,
+    end: u64,
+    skip_first: bool,
+    tasks: &mut crate::tasks::Tracker,
+) {
     scan_lines(path, start, end, skip_first, |l| tasks.line(l));
 }
 
 fn scan_lines(path: &Path, start: u64, end: u64, skip_first: bool, mut f: impl FnMut(&str)) {
     let buf = read_range(path, start, end);
-    let Some(last_nl) = buf.iter().rposition(|b| *b == b'\n') else { return };
+    let Some(last_nl) = buf.iter().rposition(|b| *b == b'\n') else {
+        return;
+    };
     for (i, line) in buf[..last_nl].split(|b| *b == b'\n').enumerate() {
         if i == 0 && skip_first {
             continue;
@@ -549,7 +634,9 @@ fn scan_lines(path: &Path, start: u64, end: u64, skip_first: bool, mut f: impl F
 /// `structuredPatch`, а для нового файла — его содержимое.
 pub(super) fn push_diff(v: &Value, uuid: &str, ts: i64, out: &mut Vec<Item>) {
     let r = &v["toolUseResult"];
-    let Some(file) = r["filePath"].as_str().filter(|p| !p.is_empty()) else { return };
+    let Some(file) = r["filePath"].as_str().filter(|p| !p.is_empty()) else {
+        return;
+    };
     let file = file.replace('\\', "/");
     let mut text = String::new();
     if let Some(hunks) = r["structuredPatch"].as_array().filter(|h| !h.is_empty()) {
@@ -559,7 +646,9 @@ pub(super) fn push_diff(v: &Value, uuid: &str, ts: i64, out: &mut Vec<Item>) {
             let old_lines = h["oldLines"].as_i64().unwrap_or(0);
             let new_start = h["newStart"].as_i64().unwrap_or(0);
             let new_lines = h["newLines"].as_i64().unwrap_or(0);
-            text.push_str(&format!("@@ -{old_start},{old_lines} +{new_start},{new_lines} @@\n"));
+            text.push_str(&format!(
+                "@@ -{old_start},{old_lines} +{new_start},{new_lines} @@\n"
+            ));
             for line in h["lines"].as_array().into_iter().flatten() {
                 if let Some(line) = line.as_str() {
                     text.push_str(line);
@@ -606,7 +695,9 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
     if !(line.contains("\"type\":\"user\"") || line.contains("\"type\":\"assistant\"")) {
         return;
     }
-    let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return;
+    };
     let role = match v["type"].as_str() {
         Some("user") => "user",
         Some("assistant") => "assistant",
@@ -614,7 +705,9 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
     };
     // Записи подагента лежат и в его собственном транскрипте, и отдельными
     // строками с `isSidechain` в основном. В ленте сессии вторые не нужны.
-    if v["isMeta"].as_bool() == Some(true) || (!opts.sidechain && v["isSidechain"].as_bool() == Some(true)) {
+    if v["isMeta"].as_bool() == Some(true)
+        || (!opts.sidechain && v["isSidechain"].as_bool() == Some(true))
+    {
         return;
     }
     let uuid = v["uuid"].as_str().unwrap_or_default();
@@ -644,19 +737,37 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
         // а не человек: в ленте это служебная строка, а не своё сообщение.
         // Сводка, которой Claude Code продолжает сессию после сжатия контекста:
         // запрос от имени пользователя, но писал его не человек.
-        Value::String(s) if role == "user" && is_compact(&v) => {
-            push(0, "system", "notice", truncate(s, TEXT_LIMIT), Some("compact".into()), None)
-        }
+        Value::String(s) if role == "user" && is_compact(&v) => push(
+            0,
+            "system",
+            "notice",
+            truncate(s, TEXT_LIMIT),
+            Some("compact".into()),
+            None,
+        ),
         Value::Array(blocks) if role == "user" && is_compact(&v) => {
-            let text = blocks.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n");
+            let text = blocks
+                .iter()
+                .filter_map(|b| b["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
             if !text.trim().is_empty() {
-                push(0, "system", "notice", truncate(&text, TEXT_LIMIT), Some("compact".into()), None);
+                push(
+                    0,
+                    "system",
+                    "notice",
+                    truncate(&text, TEXT_LIMIT),
+                    Some("compact".into()),
+                    None,
+                );
             }
         }
         Value::String(s) if role == "user" && is_notice(&v, s) => {
             push(0, "system", "notice", truncate(s, TEXT_LIMIT), None, None)
         }
-        Value::String(s) if !s.trim().is_empty() => push(0, role, "text", truncate(s, TEXT_LIMIT), None, None),
+        Value::String(s) if !s.trim().is_empty() => {
+            push(0, role, "text", truncate(s, TEXT_LIMIT), None, None)
+        }
         Value::Array(blocks) => {
             for (i, b) in blocks.iter().enumerate() {
                 match b["type"].as_str() {
@@ -716,9 +827,10 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
                                 match name {
                                     // Панель разбирает вопросы из JSON: обрезка по пределу
                                     // аргументов (4000) сломала бы его на длинных вопросах.
-                                    Some("AskUserQuestion") => {
-                                        truncate(&serde_json::to_string(&b["input"]).unwrap_or_default(), TEXT_LIMIT)
-                                    }
+                                    Some("AskUserQuestion") => truncate(
+                                        &serde_json::to_string(&b["input"]).unwrap_or_default(),
+                                        TEXT_LIMIT,
+                                    ),
                                     name => tool_text(name, &b["input"]),
                                 },
                                 name.map(str::to_owned),
@@ -733,7 +845,8 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
                         } else {
                             opts.subs.and_then(|subs| subs.get(use_id)).cloned()
                         };
-                        let subagent = !use_id.is_empty() && (linked.is_some() || opts.seen.contains(use_id));
+                        let subagent =
+                            !use_id.is_empty() && (linked.is_some() || opts.seen.contains(use_id));
                         let text = match &b["content"] {
                             Value::String(s) => s.clone(),
                             Value::Array(parts) => parts
@@ -748,10 +861,24 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
                             // а отметка о запуске (`backgroundTaskId`): её место
                             // занимает карточка, а итог придёт уведомлением.
                             if v["toolUseResult"]["backgroundTaskId"].as_str().is_none() {
-                                push(i, "tool", "subagent_result", truncate(&text, RESULT_LIMIT), None, linked);
+                                push(
+                                    i,
+                                    "tool",
+                                    "subagent_result",
+                                    truncate(&text, RESULT_LIMIT),
+                                    None,
+                                    linked,
+                                );
                             }
                         } else {
-                            push(i, "tool", "tool_result", truncate(&text, RESULT_LIMIT), None, None);
+                            push(
+                                i,
+                                "tool",
+                                "tool_result",
+                                truncate(&text, RESULT_LIMIT),
+                                None,
+                                None,
+                            );
                         }
                     }
                     _ => {}
@@ -797,7 +924,9 @@ pub(super) fn push_cwd_switch(v: &Value, uuid: &str, ts: i64, out: &mut Vec<Item
 /// хода (`origin.kind` = `task-notification`): это не сообщение человека,
 /// а плашка `notice`, как и у уведомления отдельной строкой.
 pub(super) fn parse_queued(line: &str, out: &mut Vec<Item>) {
-    let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return;
+    };
     if v["type"].as_str() != Some("attachment") {
         return;
     }
@@ -817,7 +946,10 @@ pub(super) fn parse_queued(line: &str, out: &mut Vec<Item>) {
     if text.trim().is_empty() {
         return;
     }
-    let id = v["uuid"].as_str().or_else(|| a["source_uuid"].as_str()).unwrap_or_default();
+    let id = v["uuid"]
+        .as_str()
+        .or_else(|| a["source_uuid"].as_str())
+        .unwrap_or_default();
     let ts = a["timestamp"]
         .as_str()
         .or_else(|| v["timestamp"].as_str())

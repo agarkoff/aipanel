@@ -28,8 +28,9 @@ use crate::{
 };
 
 use convert::{
-    convert, form_prompt, last_context, models_from, older_page, permission_prompt, prompt_session_ids, prompts_hash,
-    queued_from_prompt, queued_items, session_model, split_model, text_hash, turn_from_messages,
+    convert, form_prompt, last_context, models_from, older_page, permission_prompt,
+    prompt_session_ids, prompts_hash, queued_from_prompt, queued_items, session_model, split_model,
+    text_hash, turn_from_messages,
 };
 
 const TEXT_LIMIT: usize = 20_000;
@@ -74,14 +75,23 @@ fn state_file(name: &str) -> PathBuf {
 
 fn endpoint(cfg: &OpenCodeCfg) -> Result<Endpoint, String> {
     if let (Some(url), Some(password)) = (&cfg.url, &cfg.password) {
-        return Ok(Endpoint { url: url.trim_end_matches('/').to_owned(), password: password.clone() });
+        return Ok(Endpoint {
+            url: url.trim_end_matches('/').to_owned(),
+            password: password.clone(),
+        });
     }
     let path = state_file("service.json");
-    let text = std::fs::read_to_string(&path).map_err(|_| "сервис opencode не запущен".to_owned())?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|_| "сервис opencode не запущен".to_owned())?;
     let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     match (v["url"].as_str(), v["password"].as_str()) {
         (Some(url), Some(password)) => Ok(Endpoint {
-            url: cfg.url.as_deref().unwrap_or(url).trim_end_matches('/').to_owned(),
+            url: cfg
+                .url
+                .as_deref()
+                .unwrap_or(url)
+                .trim_end_matches('/')
+                .to_owned(),
             password: cfg.password.clone().unwrap_or_else(|| password.to_owned()),
         }),
         _ => Err("в service.json opencode нет url или password".into()),
@@ -121,7 +131,9 @@ impl Feed {
             return None;
         };
         let data = &ev["data"];
-        let message = data["assistantMessageID"].as_str().filter(|m| !m.is_empty())?;
+        let message = data["assistantMessageID"]
+            .as_str()
+            .filter(|m| !m.is_empty())?;
         let ordinal = data["ordinal"].as_i64().unwrap_or(0);
         let key = (message.to_owned(), ordinal);
         let text = if kind.ends_with(".ended") {
@@ -162,7 +174,10 @@ fn send_tasks(
 ) {
     let now = tasks.running();
     if shown.as_ref() != Some(&now) {
-        let _ = out.send(AgentMsg::Tasks { session: key.to_owned(), tasks: now.clone() });
+        let _ = out.send(AgentMsg::Tasks {
+            session: key.to_owned(),
+            tasks: now.clone(),
+        });
         *shown = Some(now);
     }
 }
@@ -175,7 +190,10 @@ fn send_subagents(
     shown: &mut Option<Vec<Subagent>>,
 ) {
     if shown.as_ref() != Some(&now) {
-        let _ = out.send(AgentMsg::Subagents { session: key.to_owned(), subagents: now.clone() });
+        let _ = out.send(AgentMsg::Subagents {
+            session: key.to_owned(),
+            subagents: now.clone(),
+        });
         *shown = Some(now);
     }
 }
@@ -187,7 +205,13 @@ fn set_sub_input(sub: &mut Subagent, input: Option<u64>) {
     let Some(input) = input else { return };
     match &mut sub.turn {
         Some(turn) => turn.input = input,
-        None => sub.turn = Some(TurnUsage { started_at: sub.started_at, input, output: 0 }),
+        None => {
+            sub.turn = Some(TurnUsage {
+                started_at: sub.started_at,
+                input,
+                output: 0,
+            })
+        }
     }
 }
 
@@ -208,15 +232,21 @@ async fn watch_events(
                 if resp.status().is_success() {
                     let mut buf = Vec::new();
                     while let Some(line) = next_line(&mut resp, &mut buf).await {
-                        let Some(data) = line.strip_prefix("data:") else { continue };
-                        let Ok(v) = serde_json::from_str::<Value>(data.trim()) else { continue };
+                        let Some(data) = line.strip_prefix("data:") else {
+                            continue;
+                        };
+                        let Ok(v) = serde_json::from_str::<Value>(data.trim()) else {
+                            continue;
+                        };
                         let kind = v["type"].as_str().unwrap_or_default();
                         // Концы фоновых команд: по ним задача уходит из списка.
                         // Запуск берётся из сообщений, поэтому `shell.created` тут
                         // не нужен — по нему не отличить фоновую команду от обычной.
                         let ended = kind == "shell.exited" || kind == "shell.deleted";
                         if !ended {
-                            if !(kind.starts_with("session.reasoning.") || kind.starts_with("session.text.")) {
+                            if !(kind.starts_with("session.reasoning.")
+                                || kind.starts_with("session.text."))
+                            {
                                 continue;
                             }
                             if !(kind.ends_with(".delta") || kind.ends_with(".ended")) {
@@ -374,7 +404,11 @@ impl OpenCode {
         crate::platform::no_window(&mut cmd);
         match tokio::time::timeout(Duration::from_secs(30), cmd.status()).await {
             Ok(Ok(s)) if s.success() => {}
-            Ok(Ok(s)) => return Err(format!("сервис opencode не запустился: {bin} service start вернул {s}")),
+            Ok(Ok(s)) => {
+                return Err(format!(
+                    "сервис opencode не запустился: {bin} service start вернул {s}"
+                ))
+            }
             Ok(Err(e)) => return Err(format!("сервис opencode не запустился: {bin}: {e}")),
             Err(_) => return Err("сервис opencode не запустился за 30 секунд".into()),
         }
@@ -397,7 +431,12 @@ impl OpenCode {
         endpoint(&self.cfg)
     }
 
-    async fn call(&self, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, String> {
+    async fn call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, String> {
         self.call_with(method, path, &[], body).await
     }
 
@@ -410,7 +449,9 @@ impl OpenCode {
         query: &[(&str, &str)],
         body: Option<Value>,
     ) -> Result<Value, String> {
-        self.call_text(method, path, query, body).await.map(|(v, _)| v)
+        self.call_text(method, path, query, body)
+            .await
+            .map(|(v, _)| v)
     }
 
     /// То же, но с размером ответа в байтах: по нему видно, насколько тяжёл
@@ -457,8 +498,15 @@ impl OpenCode {
         let cwd = self.session_dir(id).await;
         // Каталог сессии уточняет список (команды проекта), но без него opencode
         // отдаёт хотя бы пользовательские команды.
-        let query: &[(&str, &str)] = if cwd.is_empty() { &[] } else { &[("location[directory]", cwd.as_str())] };
-        let Ok(v) = self.call_with(reqwest::Method::GET, "/api/command", query, None).await else {
+        let query: &[(&str, &str)] = if cwd.is_empty() {
+            &[]
+        } else {
+            &[("location[directory]", cwd.as_str())]
+        };
+        let Ok(v) = self
+            .call_with(reqwest::Method::GET, "/api/command", query, None)
+            .await
+        else {
             return Vec::new();
         };
         v["data"]
@@ -469,7 +517,12 @@ impl OpenCode {
                 let name = c["name"].as_str().filter(|n| !n.is_empty())?;
                 Some(Command {
                     name: name.to_owned(),
-                    description: c["description"].as_str().unwrap_or_default().chars().take(200).collect(),
+                    description: c["description"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(200)
+                        .collect(),
                 })
             })
             .collect()
@@ -486,8 +539,15 @@ impl OpenCode {
     /// уходят только провайдер, id и название.
     pub async fn models_at(&self, cwd: &str) -> Vec<ModelInfo> {
         let cwd = cwd.trim();
-        let query: &[(&str, &str)] = if cwd.is_empty() { &[] } else { &[("location[directory]", cwd)] };
-        let Ok(v) = self.call_with(reqwest::Method::GET, "/api/model", query, None).await else {
+        let query: &[(&str, &str)] = if cwd.is_empty() {
+            &[]
+        } else {
+            &[("location[directory]", cwd)]
+        };
+        let Ok(v) = self
+            .call_with(reqwest::Method::GET, "/api/model", query, None)
+            .await
+        else {
             return Vec::new();
         };
         models_from(&v)
@@ -500,14 +560,22 @@ impl OpenCode {
             return Err("некорректная модель".into());
         }
         let body = json!({ "model": { "providerID": provider, "id": model } });
-        self.call(reqwest::Method::POST, &format!("/api/session/{id}/model"), Some(body)).await?;
+        self.call(
+            reqwest::Method::POST,
+            &format!("/api/session/{id}/model"),
+            Some(body),
+        )
+        .await?;
         remember_model(provider, model);
         Ok(())
     }
 
     /// Каталог сессии: от него зависят и команды, и список моделей opencode.
     async fn session_dir(&self, id: &str) -> String {
-        let info = self.get(&format!("/api/session/{id}")).await.unwrap_or(Value::Null);
+        let info = self
+            .get(&format!("/api/session/{id}"))
+            .await
+            .unwrap_or(Value::Null);
         info["data"]["location"]["directory"]
             .as_str()
             .or(info["location"]["directory"].as_str())
@@ -520,7 +588,9 @@ impl OpenCode {
     async fn turn(&self, id: &str) -> Option<TurnUsage> {
         let started = Instant::now();
         let path = format!("/api/session/{id}/message?limit={TURN_PAGE}&order=desc");
-        let Ok((v, bytes)) = self.get_sized(&path).await else { return None };
+        let Ok((v, bytes)) = self.get_sized(&path).await else {
+            return None;
+        };
         let msgs = v["data"].as_array()?;
         let read = turn_from_messages(msgs);
         if read.beyond_page {
@@ -571,7 +641,10 @@ impl OpenCode {
     /// на сессию: по этим строкам видно, насколько предел `TURN_PAGE` мешает в жизни.
     fn note_turn_limit(&self, id: &str) {
         const EVERY: Duration = Duration::from_secs(60 * 60);
-        let mut map = self.turn_limit_logged.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self
+            .turn_limit_logged
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if map.get(id).is_some_and(|t| t.elapsed() < EVERY) {
             return;
         }
@@ -592,19 +665,27 @@ impl OpenCode {
             let stamp = stamps.get(&sub.id).copied().unwrap_or(0);
             let cached = {
                 let cache = self.sub_inputs.lock().unwrap_or_else(|e| e.into_inner());
-                cache.get(&sub.id).filter(|(at, _)| *at == stamp).map(|(_, input)| *input)
+                cache
+                    .get(&sub.id)
+                    .filter(|(at, _)| *at == stamp)
+                    .map(|(_, input)| *input)
             };
             match cached {
                 Some(input) => set_sub_input(sub, input),
                 None => missing.push((i, sub.id.clone())),
             }
         }
-        let loaded = futures_util::future::join_all(missing.into_iter().map(|(i, id)| async move {
-            let path = format!("/api/session/{id}/message?limit={SUB_CONTEXT_PAGE}&order=desc");
-            let input = self.get(&path).await.ok().and_then(|v| last_context(v["data"].as_array()?));
-            (i, id, input)
-        }))
-        .await;
+        let loaded =
+            futures_util::future::join_all(missing.into_iter().map(|(i, id)| async move {
+                let path = format!("/api/session/{id}/message?limit={SUB_CONTEXT_PAGE}&order=desc");
+                let input = self
+                    .get(&path)
+                    .await
+                    .ok()
+                    .and_then(|v| last_context(v["data"].as_array()?));
+                (i, id, input)
+            }))
+            .await;
         for (i, id, input) in loaded {
             set_sub_input(&mut subs[i], input);
             let stamp = stamps.get(&id).copied().unwrap_or(0);
@@ -621,7 +702,10 @@ impl OpenCode {
     }
 
     pub async fn scan(&self) -> Vec<SessionInfo> {
-        let Ok(list) = self.get(&format!("/api/session?limit={}", self.cfg.max_sessions)).await else {
+        let Ok(list) = self
+            .get(&format!("/api/session?limit={}", self.cfg.max_sessions))
+            .await
+        else {
             return Vec::new();
         };
         // Пустой список активных — не то же самое, что неполученный: без него
@@ -635,7 +719,11 @@ impl OpenCode {
         let active_ids = active.clone().unwrap_or_default();
         let waiting = self.waiting_sessions(&list, &active_ids).await;
         // Без окон отчёты плагина не нужны: открытость сессии ни на что не влияет.
-        let windowed = if self.cfg.windows { self.windowed_sessions() } else { HashSet::new() };
+        let windowed = if self.cfg.windows {
+            self.windowed_sessions()
+        } else {
+            HashSet::new()
+        };
         let mut out = Vec::new();
         for s in list["data"].as_array().into_iter().flatten() {
             let Some(id) = s["id"].as_str() else { continue };
@@ -645,15 +733,24 @@ impl OpenCode {
                 continue;
             }
             let cwd = s["location"]["directory"].as_str().unwrap_or_default();
-            let title = s["title"].as_str().filter(|t| !t.is_empty()).unwrap_or_else(|| basename(cwd));
+            let title = s["title"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| basename(cwd));
             let status = session_status(
                 waiting.contains(id),
-                active.as_ref().map(|a| a.contains(id) || self.recently_launched(id)),
+                active
+                    .as_ref()
+                    .map(|a| a.contains(id) || self.recently_launched(id)),
                 windowed.contains(id),
                 self.cfg.windows,
                 &s["time"],
             );
-            let turn = if matches!(status, "busy" | "stalled") { self.turn(id).await } else { None };
+            let turn = if matches!(status, "busy" | "stalled") {
+                self.turn(id).await
+            } else {
+                None
+            };
             out.push(SessionInfo {
                 key: format!("opencode:{id}"),
                 tool: "opencode".into(),
@@ -702,7 +799,12 @@ impl OpenCode {
         for dir in dirs {
             let query = [("location[directory]", dir)];
             let (perms, forms) = tokio::join!(
-                self.call_with(reqwest::Method::GET, "/api/permission/request", &query, None),
+                self.call_with(
+                    reqwest::Method::GET,
+                    "/api/permission/request",
+                    &query,
+                    None
+                ),
                 self.call_with(reqwest::Method::GET, "/api/form", &query, None),
             );
             for v in [perms, forms].into_iter().flatten() {
@@ -905,7 +1007,13 @@ impl OpenCode {
     /// Следит за лентой подагента `sub` — дочерней сессии opencode: её сообщения
     /// лежат по тому же адресу, что и у обычной сессии. Очередь, задачи и
     /// запросы подагента панели не нужны, поэтому здесь только сама лента.
-    pub async fn watch_sub(&self, key: String, _id: String, sub: String, out: UnboundedSender<AgentMsg>) {
+    pub async fn watch_sub(
+        &self,
+        key: String,
+        _id: String,
+        sub: String,
+        out: UnboundedSender<AgentMsg>,
+    ) {
         let mut feed = Feed::default();
         let mut first = true;
         // Ошибку сервиса повторяем, только когда она меняется: иначе подсказка
@@ -915,7 +1023,12 @@ impl OpenCode {
         loop {
             tick.tick().await;
             let mut items = Vec::new();
-            let error = match self.get(&format!("/api/session/{sub}/message?limit={PAGE}&order=desc")).await {
+            let error = match self
+                .get(&format!(
+                    "/api/session/{sub}/message?limit={PAGE}&order=desc"
+                ))
+                .await
+            {
                 Ok(v) => {
                     for m in v["data"].as_array().into_iter().flatten().rev() {
                         convert(m, &mut items);
@@ -945,10 +1058,13 @@ impl OpenCode {
     /// курсор первой страницы, а дальше — курсор каждой следующей.
     fn remember_page(&self, id: &str, cursor: Option<&str>) {
         let cursor = cursor.filter(|c| !c.is_empty()).map(str::to_owned);
-        self.pages
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id.to_owned(), Page { cursor, loading: false });
+        self.pages.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            id.to_owned(),
+            Page {
+                cursor,
+                loading: false,
+            },
+        );
     }
 
     /// Страница ранних сообщений ленты — следующая за уже показанной. `more` —
@@ -990,7 +1106,14 @@ impl OpenCode {
         let v = result?;
         let (items, more) = older_page(&v);
         // Дальше ведёт курсор этой страницы; если она последняя, он уже не нужен.
-        page.cursor = if more { v["cursor"]["next"].as_str().filter(|c| !c.is_empty()).map(str::to_owned) } else { None };
+        page.cursor = if more {
+            v["cursor"]["next"]
+                .as_str()
+                .filter(|c| !c.is_empty())
+                .map(str::to_owned)
+        } else {
+            None
+        };
         Ok((items, more))
     }
 
@@ -1005,7 +1128,9 @@ impl OpenCode {
         if cwd.is_empty() {
             return Err("каталог сессии неизвестен".into());
         }
-        let v = self.get(&format!("/api/session/{id}/message?limit=100&order=desc")).await?;
+        let v = self
+            .get(&format!("/api/session/{id}/message?limit=100&order=desc"))
+            .await?;
         let mut messages: Vec<(String, String)> = Vec::new();
         for m in v["data"].as_array().into_iter().flatten().rev() {
             match m["type"].as_str() {
@@ -1052,7 +1177,10 @@ impl OpenCode {
         self.ensure_service().await?;
         if let Some(text) = prompt {
             // Ограничение командной строки нужно только окну: через API уходит сам текст.
-            if cfg!(windows) && self.cfg.windows && text.encode_utf16().count() > crate::claude::MAX_ARG_UTF16 {
+            if cfg!(windows)
+                && self.cfg.windows
+                && text.encode_utf16().count() > crate::claude::MAX_ARG_UTF16
+            {
                 return Err(format!(
                     "сообщение слишком длинное для запуска окна (до {} символов)",
                     crate::claude::MAX_ARG_UTF16
@@ -1075,22 +1203,32 @@ impl OpenCode {
         // Модель ставим до окна: оно показывает сессию уже с выбранной моделью.
         if let Some((provider, model)) = chosen {
             if let Err(e) = self.set_model(&id, provider, model).await {
-                let _ = self.call(reqwest::Method::DELETE, &format!("/api/session/{id}"), None).await;
+                let _ = self
+                    .call(reqwest::Method::DELETE, &format!("/api/session/{id}"), None)
+                    .await;
                 return Err(e);
             }
         }
         if cfg!(windows) && self.cfg.windows {
             let bin = crate::util::resolve_exe(&self.cfg.bin);
-            self.launched.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Instant::now());
+            self.launched
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(id.clone(), Instant::now());
             let mut args = vec!["-s".to_owned(), id.clone()];
             // Форма `--prompt=<текст>` не даёт принять текст, начинающийся с «-», за параметр.
             if let Some(text) = prompt {
                 args.push(format!("--prompt={text}"));
             }
             if let Err(e) = crate::platform::spawn_window(&bin, &args, cwd) {
-                self.launched.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                self.launched
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&id);
                 // Сессия, которую не удалось показать окном, пользователю не нужна.
-                let _ = self.call(reqwest::Method::DELETE, &format!("/api/session/{id}"), None).await;
+                let _ = self
+                    .call(reqwest::Method::DELETE, &format!("/api/session/{id}"), None)
+                    .await;
                 return Err(e);
             }
         } else if let Some(text) = prompt {
@@ -1098,8 +1236,12 @@ impl OpenCode {
             if chosen.is_none() {
                 self.apply_model(&id).await;
             }
-            self.call(reqwest::Method::POST, &format!("/api/session/{id}/prompt"), Some(json!({ "text": text })))
-                .await?;
+            self.call(
+                reqwest::Method::POST,
+                &format!("/api/session/{id}/prompt"),
+                Some(json!({ "text": text })),
+            )
+            .await?;
         }
         Ok(Some(format!("opencode:{id}")))
     }
@@ -1136,7 +1278,10 @@ impl OpenCode {
         if cwd.is_empty() || !Path::new(&cwd).is_dir() {
             return Err(format!("каталог сессии недоступен: {cwd}"));
         }
-        self.launched.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), Instant::now());
+        self.launched
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_owned(), Instant::now());
         // Форма `--prompt=<текст>` не даёт принять текст, начинающийся с «-», за параметр.
         let args = vec!["-s".to_owned(), id.to_owned(), format!("--prompt={text}")];
         let bin = crate::util::resolve_exe(&self.cfg.bin);
@@ -1148,7 +1293,10 @@ impl OpenCode {
             .map_err(|e| format!("окно сессии не открылось: {e}"))?
             .map(|_| ())
             .inspect_err(|_| {
-                self.launched.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+                self.launched
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(id);
             })
     }
 
@@ -1164,24 +1312,46 @@ impl OpenCode {
                 let text = std::fs::read_to_string(state_file("model.json")).ok()?;
                 let v: Value = serde_json::from_str(&text).ok()?;
                 let first = v["recent"].as_array()?.first()?;
-                Some((first["providerID"].as_str()?.to_owned(), first["modelID"].as_str()?.to_owned()))
+                Some((
+                    first["providerID"].as_str()?.to_owned(),
+                    first["modelID"].as_str()?.to_owned(),
+                ))
             }
-            explicit => explicit.split_once('/').map(|(p, m)| (p.to_owned(), m.to_owned())),
+            explicit => explicit
+                .split_once('/')
+                .map(|(p, m)| (p.to_owned(), m.to_owned())),
         }
     }
 
     /// Переключает сессию на целевую модель. Сообщение, отправленное без этого, уходит на
     /// модель, сохранённую в сессии (или на умолчание сервера), а не на ту, что видна в окне.
     async fn apply_model(&self, id: &str) {
-        let Some((provider, model)) = self.target_model() else { return };
-        let Ok(info) = self.get(&format!("/api/session/{id}")).await else { return };
-        let cur = if info["data"].is_object() { &info["data"]["model"] } else { &info["model"] };
+        let Some((provider, model)) = self.target_model() else {
+            return;
+        };
+        let Ok(info) = self.get(&format!("/api/session/{id}")).await else {
+            return;
+        };
+        let cur = if info["data"].is_object() {
+            &info["data"]["model"]
+        } else {
+            &info["model"]
+        };
         if cur["providerID"].as_str() == Some(&provider) && cur["id"].as_str() == Some(&model) {
             return;
         }
         let body = json!({ "model": { "providerID": provider, "id": model } });
-        if let Err(e) = self.call(reqwest::Method::POST, &format!("/api/session/{id}/model"), Some(body)).await {
-            crate::util::log(&format!("opencode: не удалось переключить модель {provider}/{model}: {e}"));
+        if let Err(e) = self
+            .call(
+                reqwest::Method::POST,
+                &format!("/api/session/{id}/model"),
+                Some(body),
+            )
+            .await
+        {
+            crate::util::log(&format!(
+                "opencode: не удалось переключить модель {provider}/{model}: {e}"
+            ));
         }
     }
 
@@ -1239,9 +1409,13 @@ impl OpenCode {
 
     /// Убирает сообщение из очереди, пока opencode его не отправил.
     pub async fn cancel_queued(&self, id: &str, queue: &str) -> Result<(), String> {
-        self.call(reqwest::Method::DELETE, &format!("/api/session/{id}/inbox/{queue}"), None)
-            .await
-            .map(|_| ())
+        self.call(
+            reqwest::Method::DELETE,
+            &format!("/api/session/{id}/inbox/{queue}"),
+            None,
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Переименовывает сессию: заголовок в списке сессий opencode меняется через
@@ -1254,9 +1428,13 @@ impl OpenCode {
         if title.chars().any(char::is_control) {
             return Err("в названии есть управляющие символы".into());
         }
-        self.call(reqwest::Method::PATCH, &format!("/api/session/{id}"), Some(json!({ "title": title })))
-            .await
-            .map(|_| ())
+        self.call(
+            reqwest::Method::PATCH,
+            &format!("/api/session/{id}"),
+            Some(json!({ "title": title })),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Перемещает сессию в другой каталог: opencode меняет её `location`, и
@@ -1265,9 +1443,13 @@ impl OpenCode {
     /// переезд происходит сразу (с `queue` он ждал бы следующего сообщения).
     pub async fn move_to(&self, id: &str, cwd: &str) -> Result<(), String> {
         let body = json!({ "directory": cwd, "delivery": "steer" });
-        self.call(reqwest::Method::POST, &format!("/api/session/{id}/move"), Some(body))
-            .await
-            .map(|_| ())
+        self.call(
+            reqwest::Method::POST,
+            &format!("/api/session/{id}/move"),
+            Some(body),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Удаляет сессию через API opencode. Занятую или открытую в окне сессию
@@ -1283,8 +1465,12 @@ impl OpenCode {
         if self.is_active(id).await {
             return Err("сессия выполняется — дождитесь завершения или прервите её".into());
         }
-        self.call(reqwest::Method::DELETE, &format!("/api/session/{id}"), None).await?;
-        self.pages.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        self.call(reqwest::Method::DELETE, &format!("/api/session/{id}"), None)
+            .await?;
+        self.pages
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
         Ok(())
     }
 
@@ -1313,7 +1499,12 @@ impl OpenCode {
                 return Ok(());
             }
             if std::time::Instant::now() >= deadline {
-                return Err(if alive { "не удалось закрыть окно opencode" } else { "сессия не прервалась" }.into());
+                return Err(if alive {
+                    "не удалось закрыть окно opencode"
+                } else {
+                    "сессия не прервалась"
+                }
+                .into());
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
@@ -1334,7 +1525,10 @@ impl OpenCode {
             .http
             .get("https://opencode.ai/zen/go/v1/usage")
             .bearer_auth(key)
-            .header("user-agent", format!("aipanel-agent/{}", env!("CARGO_PKG_VERSION")))
+            .header(
+                "user-agent",
+                format!("aipanel-agent/{}", env!("CARGO_PKG_VERSION")),
+            )
             .send()
             .await
             .ok()?;
@@ -1343,8 +1537,14 @@ impl OpenCode {
         }
         let v: Value = resp.json().await.ok()?;
         let mut meters = Vec::new();
-        for (key, label) in [("rolling", "5 ч"), ("weekly", "неделя"), ("monthly", "месяц")] {
-            let Some(used) = v["usage"][key]["percent"].as_f64() else { continue };
+        for (key, label) in [
+            ("rolling", "5 ч"),
+            ("weekly", "неделя"),
+            ("monthly", "месяц"),
+        ] {
+            let Some(used) = v["usage"][key]["percent"].as_f64() else {
+                continue;
+            };
             let mut m = meter(label, used, v["usage"][key]["resetsAt"].as_str());
             // Исчерпанный лимит API помечает отдельно: процент мог остаться прежним.
             if v["usage"][key]["status"].as_str() == Some("rate-limited") {
@@ -1355,7 +1555,12 @@ impl OpenCode {
         if meters.is_empty() {
             return None;
         }
-        Some(Limits { tool: "opencode".into(), title: "OpenCode Go".into(), meters, updated_at: crate::util::now_ms() })
+        Some(Limits {
+            tool: "opencode".into(),
+            title: "OpenCode Go".into(),
+            meters,
+            updated_at: crate::util::now_ms(),
+        })
     }
 
     /// Отвечает на запрос разрешения или на форму с вариантами.
@@ -1390,7 +1595,11 @@ impl OpenCode {
             "form" => {
                 if cancel {
                     return self
-                        .call(reqwest::Method::DELETE, &format!("/api/session/{id}/form/{prompt}"), None)
+                        .call(
+                            reqwest::Method::DELETE,
+                            &format!("/api/session/{id}/form/{prompt}"),
+                            None,
+                        )
                         .await
                         .map(|_| ());
                 }
@@ -1416,7 +1625,9 @@ impl OpenCode {
     /// принято, но выполнение ещё не запущено, и обычный interrupt ничего не делает.
     pub async fn interrupt(&self, id: &str) -> Result<(), String> {
         let path = format!("/api/session/{id}/interrupt");
-        if self.call(reqwest::Method::POST, &path, None).await?["interrupted"].as_bool() == Some(true) {
+        if self.call(reqwest::Method::POST, &path, None).await?["interrupted"].as_bool()
+            == Some(true)
+        {
             return Ok(());
         }
         self.call(reqwest::Method::POST, &format!("{path}?resume=true"), None)
@@ -1493,7 +1704,9 @@ fn each_window(dir: &Path, now: i64, mut f: impl FnMut(&str, u32)) {
         if path.extension().is_none_or(|e| e != "json") {
             continue;
         }
-        let Some(v) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        let Some(v) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         else {
             continue;
         };
@@ -1522,7 +1735,9 @@ fn remember_model(provider: &str, model: &str) {
         .unwrap_or_else(|| json!({ "recent": [] }));
     insert_recent(&mut v, provider, model);
     if let Err(e) = write_json(&path, &v) {
-        crate::util::log(&format!("opencode: не удалось запомнить модель {provider}/{model}: {e}"));
+        crate::util::log(&format!(
+            "opencode: не удалось запомнить модель {provider}/{model}: {e}"
+        ));
     }
 }
 
@@ -1530,7 +1745,9 @@ fn remember_model(provider: &str, model: &str) {
 /// файла opencode (избранное, варианты) не трогаем.
 fn insert_recent(v: &mut Value, provider: &str, model: &str) {
     let mut recent: Vec<Value> = v["recent"].as_array().cloned().unwrap_or_default();
-    recent.retain(|m| !(m["providerID"].as_str() == Some(provider) && m["modelID"].as_str() == Some(model)));
+    recent.retain(|m| {
+        !(m["providerID"].as_str() == Some(provider) && m["modelID"].as_str() == Some(model))
+    });
     recent.insert(0, json!({ "providerID": provider, "modelID": model }));
     recent.truncate(10);
     v["recent"] = Value::Array(recent);
@@ -1571,7 +1788,13 @@ impl Backend for Arc<OpenCode> {
         Box::pin(async move { OpenCode::watch(self, key, id, out).await })
     }
 
-    fn watch_sub(&self, key: String, id: String, sub: String, out: UnboundedSender<AgentMsg>) -> Fut<'_, ()> {
+    fn watch_sub(
+        &self,
+        key: String,
+        id: String,
+        sub: String,
+        out: UnboundedSender<AgentMsg>,
+    ) -> Fut<'_, ()> {
         Box::pin(async move { OpenCode::watch_sub(self, key, id, sub, out).await })
     }
 
@@ -1602,7 +1825,12 @@ impl Backend for Arc<OpenCode> {
         Box::pin(async move { OpenCode::models_at(self, cwd).await })
     }
 
-    fn set_model<'a>(&'a self, id: &'a str, provider: &'a str, model: &'a str) -> Fut<'a, Result<(), String>> {
+    fn set_model<'a>(
+        &'a self,
+        id: &'a str,
+        provider: &'a str,
+        model: &'a str,
+    ) -> Fut<'a, Result<(), String>> {
         Box::pin(async move { OpenCode::set_model(self, id, provider, model).await })
     }
 
@@ -1626,7 +1854,11 @@ impl Backend for Arc<OpenCode> {
         Box::pin(async move { OpenCode::close(self, id).await })
     }
 
-    fn start<'a>(&'a self, cwd: &'a str, model: &'a str) -> Fut<'a, Result<Option<String>, String>> {
+    fn start<'a>(
+        &'a self,
+        cwd: &'a str,
+        model: &'a str,
+    ) -> Fut<'a, Result<Option<String>, String>> {
         Box::pin(async move { OpenCode::start(self, cwd, model).await })
     }
 
@@ -1679,12 +1911,19 @@ mod tests {
             {"providerID": "opencode-go", "id": "deepseek", "name": "DeepSeek"},
             {"providerID": "broken"},
         ]});
-        let got: Vec<_> = models_from(&v).into_iter().map(|m| (m.provider, m.id, m.name)).collect();
+        let got: Vec<_> = models_from(&v)
+            .into_iter()
+            .map(|m| (m.provider, m.id, m.name))
+            .collect();
         assert_eq!(
             got,
             [
                 ("openai".to_owned(), "gpt-6".to_owned(), "GPT 6".to_owned()),
-                ("opencode-go".to_owned(), "deepseek".to_owned(), "DeepSeek".to_owned()),
+                (
+                    "opencode-go".to_owned(),
+                    "deepseek".to_owned(),
+                    "DeepSeek".to_owned()
+                ),
             ]
         );
 
@@ -1708,7 +1947,10 @@ mod tests {
             split_model(" opencode-go/deepseek-v4.1-flash "),
             Ok(Some(("opencode-go", "deepseek-v4.1-flash")))
         );
-        assert_eq!(split_model("openrouter/deepseek/x"), Ok(Some(("openrouter", "deepseek/x"))));
+        assert_eq!(
+            split_model("openrouter/deepseek/x"),
+            Ok(Some(("openrouter", "deepseek/x")))
+        );
         assert!(split_model("deepseek").is_err());
         assert!(split_model("/x").is_err());
         assert!(split_model("a/b c").is_err());
@@ -1716,7 +1958,10 @@ mod tests {
 
     #[test]
     fn formats_session_model() {
-        assert_eq!(session_model(&json!({"id":"m","providerID":"p","variant":"default"})), "p/m");
+        assert_eq!(
+            session_model(&json!({"id":"m","providerID":"p","variant":"default"})),
+            "p/m"
+        );
         assert_eq!(session_model(&json!({"id":"m"})), "m");
         assert_eq!(session_model(&Value::Null), "");
     }
@@ -1730,14 +1975,27 @@ mod tests {
                 "previous":{"location":{"directory":"D:\\Projects\\demo"}}}),
             &mut items,
         );
-        let got: Vec<_> = items.iter().map(|i| (i.id.as_str(), i.role.as_str(), i.kind.as_str(), i.text.as_str())).collect();
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| {
+                (
+                    i.id.as_str(),
+                    i.role.as_str(),
+                    i.kind.as_str(),
+                    i.text.as_str(),
+                )
+            })
+            .collect();
         assert_eq!(got, [("m9:0", "system", "cwd", "C:\\wt\\refactor-split")]);
     }
 
     #[test]
     fn converts_messages() {
         let mut items = Vec::new();
-        convert(&json!({"id":"m1","type":"user","time":{"created":5},"text":"hi"}), &mut items);
+        convert(
+            &json!({"id":"m1","type":"user","time":{"created":5},"text":"hi"}),
+            &mut items,
+        );
         convert(
             &json!({"id":"m2","type":"assistant","time":{"created":6},"content":[
                 {"type":"reasoning","text":"hm"},
@@ -1746,8 +2004,14 @@ mod tests {
             ]}),
             &mut items,
         );
-        convert(&json!({"id":"m3","type":"idle","time":{"created":7},"outcome":"succeeded"}), &mut items);
-        let got: Vec<_> = items.iter().map(|i| (i.id.as_str(), i.kind.as_str(), i.text.as_str())).collect();
+        convert(
+            &json!({"id":"m3","type":"idle","time":{"created":7},"outcome":"succeeded"}),
+            &mut items,
+        );
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i.id.as_str(), i.kind.as_str(), i.text.as_str()))
+            .collect();
         assert_eq!(
             got,
             [
@@ -1774,13 +2038,33 @@ mod tests {
         );
         let got: Vec<_> = items
             .iter()
-            .map(|i| (i.id.as_str(), i.kind.as_str(), i.text.as_str(), i.tool.as_deref(), i.sub.as_deref()))
+            .map(|i| {
+                (
+                    i.id.as_str(),
+                    i.kind.as_str(),
+                    i.text.as_str(),
+                    i.tool.as_deref(),
+                    i.sub.as_deref(),
+                )
+            })
             .collect();
         assert_eq!(
             got,
             [
-                ("m1:0", "subagent", "Найти причину", Some("explore"), Some("ses_child")),
-                ("m1:0:r", "subagent_result", "готово", None, Some("ses_child")),
+                (
+                    "m1:0",
+                    "subagent",
+                    "Найти причину",
+                    Some("explore"),
+                    Some("ses_child")
+                ),
+                (
+                    "m1:0:r",
+                    "subagent_result",
+                    "готово",
+                    None,
+                    Some("ses_child")
+                ),
             ]
         );
 
@@ -1793,8 +2077,14 @@ mod tests {
             &mut items,
         );
         assert_eq!(items.len(), 2);
-        assert_eq!((items[0].kind.as_str(), items[0].sub.as_deref()), ("subagent", None));
-        assert_eq!((items[1].kind.as_str(), items[1].text.as_str()), ("subagent_result", "итог"));
+        assert_eq!(
+            (items[0].kind.as_str(), items[0].sub.as_deref()),
+            ("subagent", None)
+        );
+        assert_eq!(
+            (items[1].kind.as_str(), items[1].text.as_str()),
+            ("subagent_result", "итог")
+        );
 
         // Фоновый вызов: его ответ приходит отдельным synthetic-сообщением, а
         // содержимое самого вызова — не итог.
@@ -1819,7 +2109,11 @@ mod tests {
         );
         assert_eq!(items.len(), 1);
         assert_eq!(
-            (items[0].kind.as_str(), items[0].text.as_str(), items[0].sub.as_deref()),
+            (
+                items[0].kind.as_str(),
+                items[0].text.as_str(),
+                items[0].sub.as_deref()
+            ),
             ("subagent_result", "итог", Some("ses_child"))
         );
     }
@@ -1915,13 +2209,21 @@ mod tests {
     #[test]
     fn turn_unknown_without_prompt_or_beyond_page() {
         // Ход только начался: запрос есть, завершённых шагов нет.
-        let fresh = vec![json!({"type":"user","time":{"created":7}}), json!({"type":"idle","time":{"created":1}})];
+        let fresh = vec![
+            json!({"type":"user","time":{"created":7}}),
+            json!({"type":"idle","time":{"created":1}}),
+        ];
         let read = turn_from_messages(&fresh);
         let turn = read.usage.unwrap();
         assert_eq!((turn.started_at, turn.input, turn.output), (7, 0, 0));
         assert!(!read.beyond_page);
         // Отметка конца хода есть, а запроса после неё нет.
-        assert!(turn_from_messages(&[step(1, 1, 0, 0), json!({"type":"idle","time":{"created":1}})]).usage.is_none());
+        assert!(turn_from_messages(&[
+            step(1, 1, 0, 0),
+            json!({"type":"idle","time":{"created":1}})
+        ])
+        .usage
+        .is_none());
         // Страница заполнена, и конца прошлого хода в ней не видно.
         let long: Vec<Value> = (0..TURN_PAGE).map(|_| step(1, 1, 0, 0)).collect();
         let read = turn_from_messages(&long);
@@ -1938,11 +2240,23 @@ mod tests {
         let report = |pid: u32, sid: &str, updated: i64| {
             serde_json::json!({"pid": pid, "sessionID": sid, "updated": updated}).to_string()
         };
-        std::fs::write(dir.join("live.json"), report(std::process::id(), "ses_live", now)).unwrap();
+        std::fs::write(
+            dir.join("live.json"),
+            report(std::process::id(), "ses_live", now),
+        )
+        .unwrap();
         // Просроченный отчёт: окно молчит дольше минуты.
-        std::fs::write(dir.join("stale.json"), report(std::process::id(), "ses_stale", now - 120_000)).unwrap();
+        std::fs::write(
+            dir.join("stale.json"),
+            report(std::process::id(), "ses_stale", now - 120_000),
+        )
+        .unwrap();
         // Отчёт убитого процесса.
-        std::fs::write(dir.join("dead.json"), report(4_294_967_295, "ses_dead", now)).unwrap();
+        std::fs::write(
+            dir.join("dead.json"),
+            report(4_294_967_295, "ses_dead", now),
+        )
+        .unwrap();
         std::fs::write(dir.join("not-a-report.txt"), "{}").unwrap();
 
         let mut out = HashSet::new();
@@ -1955,22 +2269,49 @@ mod tests {
     fn marks_accepted_but_not_running_session() {
         // Ход принят в 200, простой был в 100: сессия занята, но не выполняется.
         let accepted = serde_json::json!({"busy": 200, "idle": 100});
-        assert_eq!(session_status(false, Some(false), true, true, &accepted), "stalled");
-        assert_eq!(session_status(false, Some(true), true, true, &accepted), "busy");
-        assert_eq!(session_status(true, Some(false), true, true, &accepted), "waiting");
+        assert_eq!(
+            session_status(false, Some(false), true, true, &accepted),
+            "stalled"
+        );
+        assert_eq!(
+            session_status(false, Some(true), true, true, &accepted),
+            "busy"
+        );
+        assert_eq!(
+            session_status(true, Some(false), true, true, &accepted),
+            "waiting"
+        );
         // Списка активных сессий нет: принятая считается занятой, а не зависшей —
         // она может работать, и объявлять её зависшей нечем.
         assert_eq!(session_status(false, None, true, true, &accepted), "busy");
         // Ход завершён: простой новее занятости.
         let finished = serde_json::json!({"busy": 100, "idle": 200});
-        assert_eq!(session_status(false, Some(false), true, true, &finished), "idle");
-        assert_eq!(session_status(false, Some(false), false, true, &finished), "ready");
+        assert_eq!(
+            session_status(false, Some(false), true, true, &finished),
+            "idle"
+        );
+        assert_eq!(
+            session_status(false, Some(false), false, true, &finished),
+            "ready"
+        );
         assert_eq!(session_status(false, None, false, true, &finished), "ready");
         // Без окон «не активна» не бывает: свободная сессия готова принять сообщение.
-        assert_eq!(session_status(false, Some(false), false, false, &finished), "idle");
-        assert_eq!(session_status(true, Some(true), false, false, &accepted), "waiting");
-        assert_eq!(session_status(false, Some(true), false, false, &accepted), "busy");
-        assert_eq!(session_status(false, Some(false), false, false, &accepted), "stalled");
+        assert_eq!(
+            session_status(false, Some(false), false, false, &finished),
+            "idle"
+        );
+        assert_eq!(
+            session_status(true, Some(true), false, false, &accepted),
+            "waiting"
+        );
+        assert_eq!(
+            session_status(false, Some(true), false, false, &accepted),
+            "busy"
+        );
+        assert_eq!(
+            session_status(false, Some(false), false, false, &accepted),
+            "stalled"
+        );
     }
 
     #[test]
@@ -1985,7 +2326,10 @@ mod tests {
                 {"id": "per_3"},
             ],
         });
-        assert_eq!(prompt_session_ids(&v).collect::<Vec<_>>(), ["ses_a", "ses_b"]);
+        assert_eq!(
+            prompt_session_ids(&v).collect::<Vec<_>>(),
+            ["ses_a", "ses_b"]
+        );
         // Пустой список и ответ без данных — не ошибка, просто никто не ждёт.
         assert_eq!(prompt_session_ids(&json!({"data": []})).count(), 0);
         assert_eq!(prompt_session_ids(&json!({})).count(), 0);
@@ -2005,14 +2349,25 @@ mod tests {
             ]}),
             &mut items,
         );
-        let got: Vec<_> = items.iter().map(|i| (i.id.as_str(), i.kind.as_str(), i.text.as_str())).collect();
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i.id.as_str(), i.kind.as_str(), i.text.as_str()))
+            .collect();
         assert_eq!(
             got,
             [
                 ("m4:0", "tool_use", "C:\\p\\a.rs"),
-                ("m4:0:diff0", "diff", "--- a/C:/p/a.rs\n+++ b/C:/p/a.rs\n@@ -1 +1 @@\n-old\n+new\n"),
+                (
+                    "m4:0:diff0",
+                    "diff",
+                    "--- a/C:/p/a.rs\n+++ b/C:/p/a.rs\n@@ -1 +1 @@\n-old\n+new\n"
+                ),
                 ("m4:1", "tool_use", "C:\\p\\b.txt"),
-                ("m4:1:diff", "diff", "--- /dev/null\n+++ b/C:/p/b.txt\n@@ -0,0 +1,2 @@\n+x\n+y\n"),
+                (
+                    "m4:1:diff",
+                    "diff",
+                    "--- /dev/null\n+++ b/C:/p/b.txt\n@@ -0,0 +1,2 @@\n+x\n+y\n"
+                ),
             ]
         );
     }
@@ -2073,7 +2428,10 @@ mod tests {
         let mut delivered = HashSet::new();
         delivered.insert(text_hash("раз"));
         let items = queued_items(&inbox, &delivered);
-        let got: Vec<_> = items.iter().map(|i| (i.id.as_str(), i.kind.as_str(), i.text.as_str())).collect();
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i.id.as_str(), i.kind.as_str(), i.text.as_str()))
+            .collect();
         assert_eq!(got, [("queue:q2", "queued", "два")]);
     }
 
@@ -2090,7 +2448,8 @@ mod tests {
         assert_eq!(p.save, ["*.env"]);
         assert!(p.fields.is_empty());
         // Несколько ресурсов — списком.
-        let p = permission_prompt(&json!({"id":"per_2","action":"bash","resources":["a","b"]})).unwrap();
+        let p = permission_prompt(&json!({"id":"per_2","action":"bash","resources":["a","b"]}))
+            .unwrap();
         assert_eq!(p.text, "Выполнить команду:\n• a\n• b");
         assert!(p.save.is_empty());
     }
@@ -2150,8 +2509,18 @@ mod tests {
             "cursor": {"next": "cur", "previous": null},
         });
         let (items, more) = older_page(&v);
-        let got: Vec<_> = items.iter().map(|i| (i.id.as_str(), i.text.as_str())).collect();
-        assert_eq!(got, [("m1:0", "первый"), ("m2:text:0", "ответ"), ("m3:0", "третий")]);
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i.id.as_str(), i.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("m1:0", "первый"),
+                ("m2:text:0", "ответ"),
+                ("m3:0", "третий")
+            ]
+        );
         assert!(!more, "страница короче предела — ранних больше нет");
 
         // Полная страница: opencode мог отдать ровно столько, сколько просили.
@@ -2165,6 +2534,4 @@ mod tests {
         // Старый opencode курсоров не знает — догрузку не предлагаем.
         assert!(!older_page(&json!({"data": []})).1);
     }
-
 }
-

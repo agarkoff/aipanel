@@ -28,7 +28,12 @@ pub fn iso_utc(ms: i64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
 }
 
 /// Предел размера лога: при превышении старое содержимое удаляется, лог начинается заново.
@@ -46,7 +51,11 @@ pub fn log(message: &str) {
     }
     // Файл прежней схемы ротации больше не нужен.
     let _ = std::fs::remove_file(dir.join("agent.log.1"));
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
         let _ = writeln!(file, "{} {message}", iso_utc(now_ms()));
     }
 }
@@ -56,7 +65,9 @@ pub fn aipanel_dir() -> PathBuf {
     if let Some(dir) = HOME_OVERRIDE.get() {
         return dir.clone();
     }
-    std::env::var_os("AIPANEL_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".aipanel"))
+    std::env::var_os("AIPANEL_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".aipanel"))
 }
 
 static HOME_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
@@ -98,7 +109,10 @@ pub fn resolve_exe(bin: &str) -> String {
             }
         }
     }
-    let fallback = home_dir().join(".opencode").join("bin").join(format!("{bin}.exe"));
+    let fallback = home_dir()
+        .join(".opencode")
+        .join("bin")
+        .join(format!("{bin}.exe"));
     if fallback.is_file() {
         return fallback.to_string_lossy().into_owned();
     }
@@ -131,31 +145,49 @@ pub fn session_dir_with(cwd: &str, create: bool) -> Result<&Path, String> {
         if !create {
             return Err(format!("{DIR_MISSING}{cwd}"));
         }
-        std::fs::create_dir_all(dir).map_err(|e| format!("не удалось создать каталог {cwd}: {e}"))?;
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("не удалось создать каталог {cwd}: {e}"))?;
     }
     Ok(dir)
 }
 
 pub fn to_ms(t: SystemTime) -> i64 {
-    t.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    t.duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 /// Обрезает строку до `max` символов, не разрывая символ UTF-8.
 pub fn truncate(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
-        Some((idx, _)) => format!("{}…\n[обрезано, всего {} симв.]", &s[..idx], s.chars().count()),
+        Some((idx, _)) => format!(
+            "{}…\n[обрезано, всего {} симв.]",
+            &s[..idx],
+            s.chars().count()
+        ),
         None => s.to_owned(),
     }
 }
 
 /// Последний компонент пути с любым разделителем.
 pub fn basename(path: &str) -> &str {
-    path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(path)
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
 }
 
 /// Короткое описание входа инструмента: команда или путь, иначе JSON.
 pub fn tool_input(input: &Value) -> String {
-    for key in ["command", "file_path", "path", "pattern", "url", "query", "prompt"] {
+    for key in [
+        "command",
+        "file_path",
+        "path",
+        "pattern",
+        "url",
+        "query",
+        "prompt",
+    ] {
         if let Some(s) = input.get(key).and_then(Value::as_str) {
             let rest = input.as_object().map(|o| o.len()).unwrap_or(1);
             if rest == 1 || key == "command" {
@@ -164,7 +196,10 @@ pub fn tool_input(input: &Value) -> String {
             break;
         }
     }
-    truncate(&serde_json::to_string_pretty(input).unwrap_or_default(), 4000)
+    truncate(
+        &serde_json::to_string_pretty(input).unwrap_or_default(),
+        4000,
+    )
 }
 
 /// Предел размера диффа в ленте: большие правки не должны раздувать сообщение.
@@ -186,13 +221,19 @@ pub fn is_subagent_tool(name: &str) -> bool {
 }
 
 pub fn tool_path(input: &Value) -> Option<&str> {
-    input.get("file_path").or_else(|| input.get("path")).and_then(Value::as_str)
+    input
+        .get("file_path")
+        .or_else(|| input.get("path"))
+        .and_then(Value::as_str)
 }
 
 /// Текст вызова инструмента: для правок файлов достаточно пути, содержимое
 /// приходит отдельным элементом ленты с диффом.
 pub fn tool_text(name: Option<&str>, input: &Value) -> String {
-    match name.filter(|n| is_edit_tool(n)).and_then(|_| tool_path(input)) {
+    match name
+        .filter(|n| is_edit_tool(n))
+        .and_then(|_| tool_path(input))
+    {
         Some(path) => truncate(path, 4000),
         None => tool_input(input),
     }
@@ -216,7 +257,11 @@ pub fn edit_diff(path: &str, old: &str, new: &str) -> String {
     }
 
     let path = slash_path(path);
-    let mut out = format!("--- a/{path}\n+++ b/{path}\n@@ -1,{} +1,{} @@\n", old.len(), new.len());
+    let mut out = format!(
+        "--- a/{path}\n+++ b/{path}\n@@ -1,{} +1,{} @@\n",
+        old.len(),
+        new.len()
+    );
     for line in &old[..prefix] {
         push_line(&mut out, ' ', line);
     }
@@ -235,7 +280,11 @@ pub fn edit_diff(path: &str, old: &str, new: &str) -> String {
 /// Дифф нового файла: все строки добавленные.
 pub fn create_diff(path: &str, content: &str) -> String {
     let lines = lines(content);
-    let mut out = format!("--- /dev/null\n+++ b/{}\n@@ -0,0 +1,{} @@\n", slash_path(path), lines.len());
+    let mut out = format!(
+        "--- /dev/null\n+++ b/{}\n@@ -0,0 +1,{} @@\n",
+        slash_path(path),
+        lines.len()
+    );
     for line in &lines {
         push_line(&mut out, '+', line);
     }
@@ -270,12 +319,21 @@ pub fn parse_iso_ms(s: &str) -> i64 {
         return 0;
     }
     let num = |from: usize, to: usize| s.get(from..to).and_then(|p| p.parse::<i64>().ok());
-    let (Some(y), Some(mo), Some(d), Some(h), Some(mi), Some(sec)) =
-        (num(0, 4), num(5, 7), num(8, 10), num(11, 13), num(14, 16), num(17, 19))
-    else {
+    let (Some(y), Some(mo), Some(d), Some(h), Some(mi), Some(sec)) = (
+        num(0, 4),
+        num(5, 7),
+        num(8, 10),
+        num(11, 13),
+        num(14, 16),
+        num(17, 19),
+    ) else {
         return 0;
     };
-    let ms = if b.get(19) == Some(&b'.') { num(20, 23).unwrap_or(0) } else { 0 };
+    let ms = if b.get(19) == Some(&b'.') {
+        num(20, 23).unwrap_or(0)
+    } else {
+        0
+    };
     // Алгоритм days_from_civil (Howard Hinnant).
     let y = if mo <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -324,14 +382,20 @@ mod tests {
     fn iso_output() {
         assert_eq!(iso_utc(0), "1970-01-01 00:00:00Z");
         assert_eq!(iso_utc(1_793_873_182_084), "2026-11-05 10:06:22Z");
-        assert_eq!(iso_utc(parse_iso_ms("2024-02-29T23:59:59.000Z")), "2024-02-29 23:59:59Z");
+        assert_eq!(
+            iso_utc(parse_iso_ms("2024-02-29T23:59:59.000Z")),
+            "2024-02-29 23:59:59Z"
+        );
     }
 
     #[test]
     fn names() {
         assert_eq!(basename("D:\\Projects\\demo"), "demo");
         assert_eq!(basename("/home/u/proj/"), "proj");
-        assert_eq!(truncate("привет", 3).chars().take(3).collect::<String>(), "при");
+        assert_eq!(
+            truncate("привет", 3).chars().take(3).collect::<String>(),
+            "при"
+        );
         assert_eq!(truncate("abc", 3), "abc");
     }
 
@@ -374,7 +438,10 @@ mod tests {
     fn slash_commands() {
         assert_eq!(slash_command("/init"), Some(("init", "")));
         assert_eq!(slash_command("/review main"), Some(("review", "main")));
-        assert_eq!(slash_command("  /rea:trace_crash файл"), Some(("rea:trace_crash", "файл")));
+        assert_eq!(
+            slash_command("  /rea:trace_crash файл"),
+            Some(("rea:trace_crash", "файл"))
+        );
         assert_eq!(slash_command("/init\nчто-то"), Some(("init", "что-то")));
         // Путь или обычный текст командой не считается.
         assert_eq!(slash_command("/home/user/файл"), None);
@@ -388,10 +455,14 @@ mod tests {
         assert!(is_edit_tool("Edit"));
         assert!(is_edit_tool("write"));
         assert!(!is_edit_tool("Read"));
-        let input = serde_json::json!({"file_path":"D:\\p\\a.rs","old_string":"a","new_string":"b"});
+        let input =
+            serde_json::json!({"file_path":"D:\\p\\a.rs","old_string":"a","new_string":"b"});
         assert_eq!(tool_text(Some("Edit"), &input), "D:\\p\\a.rs");
         assert_eq!(
-            tool_text(Some("Read"), &serde_json::json!({"file_path":"D:\\p\\a.rs"})),
+            tool_text(
+                Some("Read"),
+                &serde_json::json!({"file_path":"D:\\p\\a.rs"})
+            ),
             "D:\\p\\a.rs"
         );
     }

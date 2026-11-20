@@ -41,7 +41,11 @@ pub fn info(cwd: &str) -> Option<RepoInfo> {
 fn detect(cwd: &Path) -> Option<RepoInfo> {
     let (work, git) = find_git(cwd)?;
     // Свой каталог git: у основной копии это `.git`, у worktree — `.git/worktrees/<имя>`.
-    let gitdir = if git.is_dir() { git.clone() } else { read_gitdir(&git, &work)? };
+    let gitdir = if git.is_dir() {
+        git.clone()
+    } else {
+        read_gitdir(&git, &work)?
+    };
     let common = match fs::read_to_string(gitdir.join("commondir")) {
         Ok(s) => resolve(&gitdir, s.trim()),
         Err(_) => gitdir.clone(),
@@ -49,19 +53,37 @@ fn detect(cwd: &Path) -> Option<RepoInfo> {
     let worktree = !same_path(&gitdir, &common);
     // Основная копия — каталог над общим `.git`; у голого репозитория — сам он.
     let root = if common.file_name().is_some_and(|n| n == ".git") {
-        common.parent().map(Path::to_path_buf).unwrap_or_else(|| common.clone())
+        common
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| common.clone())
     } else if worktree {
         common.clone()
     } else {
         work.clone()
     };
-    let url = fs::read_to_string(common.join("config")).ok().and_then(|c| remote_url(&c)).map(|u| short_url(&u)).unwrap_or_default();
+    let url = fs::read_to_string(common.join("config"))
+        .ok()
+        .and_then(|c| remote_url(&c))
+        .map(|u| short_url(&u))
+        .unwrap_or_default();
     let name = match url.rsplit('/').next().filter(|s| !s.is_empty()) {
         Some(last) => last.to_owned(),
-        None => root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        None => root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
     };
-    let branch = fs::read_to_string(gitdir.join("HEAD")).map(|h| head_branch(&h)).unwrap_or_default();
-    Some(RepoInfo { name, url, branch, worktree, root: display(&root) })
+    let branch = fs::read_to_string(gitdir.join("HEAD"))
+        .map(|h| head_branch(&h))
+        .unwrap_or_default();
+    Some(RepoInfo {
+        name,
+        url,
+        branch,
+        worktree,
+        root: display(&root),
+    })
 }
 
 /// Ближайший вверх каталог с `.git` (каталогом или файлом-ссылкой worktree).
@@ -91,9 +113,15 @@ fn read_gitdir(file: &Path, work: &Path) -> Option<PathBuf> {
 
 fn resolve(base: &Path, p: &str) -> PathBuf {
     let path = PathBuf::from(p);
-    let joined = if path.is_absolute() { path } else { base.join(path) };
+    let joined = if path.is_absolute() {
+        path
+    } else {
+        base.join(path)
+    };
     // Канонизация убирает `..` из относительных ссылок; `\\?\` в начале не нужен.
-    fs::canonicalize(&joined).map(|c| strip_verbatim(&c)).unwrap_or(joined)
+    fs::canonicalize(&joined)
+        .map(|c| strip_verbatim(&c))
+        .unwrap_or(joined)
 }
 
 fn strip_verbatim(p: &Path) -> PathBuf {
@@ -105,7 +133,12 @@ fn strip_verbatim(p: &Path) -> PathBuf {
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase();
+    let norm = |p: &Path| {
+        p.to_string_lossy()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase()
+    };
     norm(a) == norm(b)
 }
 
@@ -133,7 +166,9 @@ pub(crate) fn remote_url(config: &str) -> Option<String> {
             continue;
         }
         let Some(name) = &section else { continue };
-        let Some((key, value)) = line.split_once('=') else { continue };
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
         if key.trim() != "url" {
             continue;
         }
@@ -192,10 +227,22 @@ mod tests {
 
     #[test]
     fn short_url_drops_scheme_credentials_and_suffix() {
-        assert_eq!(short_url("https://git.example.ru/root/ai-panel.git"), "git.example.ru/root/ai-panel");
-        assert_eq!(short_url("https://user:secret@host.ru/a/b.git"), "host.ru/a/b");
-        assert_eq!(short_url("git@github.com:owner/repo.git"), "github.com/owner/repo");
-        assert_eq!(short_url("ssh://git@host:2222/owner/repo.git"), "host:2222/owner/repo");
+        assert_eq!(
+            short_url("https://git.example.ru/root/ai-panel.git"),
+            "git.example.ru/root/ai-panel"
+        );
+        assert_eq!(
+            short_url("https://user:secret@host.ru/a/b.git"),
+            "host.ru/a/b"
+        );
+        assert_eq!(
+            short_url("git@github.com:owner/repo.git"),
+            "github.com/owner/repo"
+        );
+        assert_eq!(
+            short_url("ssh://git@host:2222/owner/repo.git"),
+            "host:2222/owner/repo"
+        );
         assert_eq!(short_url("D:\\repos\\thing.git"), "D:/repos/thing");
     }
 
@@ -203,13 +250,19 @@ mod tests {
     fn remote_prefers_origin() {
         let cfg = "[core]\n\tbare = false\n[remote \"upstream\"]\n\turl = https://a/up.git\n[remote \"origin\"]\n\turl = https://a/me.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n";
         assert_eq!(remote_url(cfg).as_deref(), Some("https://a/me.git"));
-        assert_eq!(remote_url("[remote \"up\"]\nurl = x\n").as_deref(), Some("x"));
+        assert_eq!(
+            remote_url("[remote \"up\"]\nurl = x\n").as_deref(),
+            Some("x")
+        );
         assert_eq!(remote_url("[core]\n"), None);
     }
 
     #[test]
     fn head_branch_and_detached() {
-        assert_eq!(head_branch("ref: refs/heads/refactor-master\n"), "refactor-master");
+        assert_eq!(
+            head_branch("ref: refs/heads/refactor-master\n"),
+            "refactor-master"
+        );
         assert_eq!(head_branch("9f442cd0123456789\n"), "9f442cd");
     }
 
@@ -221,11 +274,23 @@ mod tests {
         let git = main.join(".git");
         fs::create_dir_all(git.join("worktrees").join("wt1")).unwrap();
         fs::write(git.join("HEAD"), "ref: refs/heads/master\n").unwrap();
-        fs::write(git.join("config"), "[remote \"origin\"]\n\turl = https://u:p@host/o/proj.git\n").unwrap();
+        fs::write(
+            git.join("config"),
+            "[remote \"origin\"]\n\turl = https://u:p@host/o/proj.git\n",
+        )
+        .unwrap();
         fs::create_dir_all(main.join("sub")).unwrap();
 
         let r = detect(&main.join("sub")).unwrap();
-        assert_eq!((r.name.as_str(), r.url.as_str(), r.branch.as_str(), r.worktree), ("proj", "host/o/proj", "master", false));
+        assert_eq!(
+            (
+                r.name.as_str(),
+                r.url.as_str(),
+                r.branch.as_str(),
+                r.worktree
+            ),
+            ("proj", "host/o/proj", "master", false)
+        );
 
         let wt = tmp.join("elsewhere").join("wt1");
         fs::create_dir_all(&wt).unwrap();
@@ -234,8 +299,14 @@ mod tests {
         fs::write(wgit.join("commondir"), "../..\n").unwrap();
         fs::write(wgit.join("HEAD"), "ref: refs/heads/feature\n").unwrap();
         let r = detect(&wt).unwrap();
-        assert_eq!((r.name.as_str(), r.branch.as_str(), r.worktree), ("proj", "feature", true));
-        assert!(same_path(Path::new(&r.root), &fs::canonicalize(&main).map(|p| strip_verbatim(&p)).unwrap()));
+        assert_eq!(
+            (r.name.as_str(), r.branch.as_str(), r.worktree),
+            ("proj", "feature", true)
+        );
+        assert!(same_path(
+            Path::new(&r.root),
+            &fs::canonicalize(&main).map(|p| strip_verbatim(&p)).unwrap()
+        ));
 
         let plain = tmp.join("plain");
         fs::create_dir_all(&plain).unwrap();

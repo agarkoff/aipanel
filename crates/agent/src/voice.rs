@@ -113,9 +113,14 @@ impl Voice {
             if secs >= 1.0 && level.secs < secs * VOICE_MIN_SPEECH_RATIO {
                 return Err("микрофон почти всю запись молчал — нечего распознавать".to_string());
             }
-            let mut guard = engine.pool.checkout_blocking().map_err(|e| format!("движок занят: {e}"))?;
+            let mut guard = engine
+                .pool
+                .checkout_blocking()
+                .map_err(|e| format!("движок занят: {e}"))?;
             let request = TranscribeRequest::new(TranscribeSource::Samples(&samples));
-            let result = engine.transcribe_request(request, &mut guard).map_err(|e| e.to_string())?;
+            let result = engine
+                .transcribe_request(request, &mut guard)
+                .map_err(|e| e.to_string())?;
             Ok::<String, String>(result.text)
         })
         .await
@@ -143,7 +148,8 @@ impl Voice {
             return Ok(Arc::clone(engine));
         }
         let dir = self.dir.clone();
-        std::fs::create_dir_all(&dir).map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
         let path = dir.to_string_lossy().into_owned();
         // Проверка перед скачиванием: первый раз это сотни мегабайт, и человек
         // в панели должен видеть, чего он ждёт (подсказку показывает браузер,
@@ -159,18 +165,28 @@ impl Voice {
             .await
             .map_err(|e| format!("модель не скачалась: {e}"))?;
         let terms = self.terms.clone();
-        let threads = std::thread::available_parallelism().map(|n| n.get().min(4)).unwrap_or(1);
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get().min(4))
+            .unwrap_or(1);
         let engine = tokio::task::spawn_blocking(move || {
-            let engine = Engine::load_with_pools_threads_variant(&path, Some(variant), 1, 1, 0, threads)
-                .map_err(|e| format!("модель не загрузилась: {e}"))?;
+            let engine =
+                Engine::load_with_pools_threads_variant(&path, Some(variant), 1, 1, 0, threads)
+                    .map_err(|e| format!("модель не загрузилась: {e}"))?;
             // Смещение декодера к латинице: иначе `cargo` выходит «карго».
             let phrases: Vec<(String, f32)> = terms.into_iter().map(|t| (t, 1.0)).collect();
-            let engine = if phrases.is_empty() { engine } else { engine.with_hotwords(&phrases, 2.0) };
+            let engine = if phrases.is_empty() {
+                engine
+            } else {
+                engine.with_hotwords(&phrases, 2.0)
+            };
             Ok::<Engine, String>(engine)
         })
         .await
         .map_err(|e| format!("загрузка модели прервана: {e}"))??;
-        util::log(&format!("voice: модель {} готова", variant_name(self.variant)));
+        util::log(&format!(
+            "voice: модель {} готова",
+            variant_name(self.variant)
+        ));
         let engine = Arc::new(engine);
         *slot = Some(Arc::clone(&engine));
         Ok(engine)
@@ -197,7 +213,10 @@ fn level_of(samples: &[f32]) -> Level {
             loud += 1;
         }
     }
-    Level { peak, secs: loud as f64 / SAMPLE_RATE as f64 }
+    Level {
+        peak,
+        secs: loud as f64 / SAMPLE_RATE as f64,
+    }
 }
 
 /// Контейнер записи по первым байтам — только для лога.
@@ -263,7 +282,10 @@ mod tests {
 
     #[test]
     fn keeps_text_when_nothing_matches() {
-        assert_eq!(replace_ignore_case("просто текст", "карго", "cargo"), "просто текст");
+        assert_eq!(
+            replace_ignore_case("просто текст", "карго", "cargo"),
+            "просто текст"
+        );
     }
 
     #[test]
@@ -323,7 +345,10 @@ mod tests {
         let mut cfg = crate::config::VoiceCfg::default();
         cfg.fix.insert("карго".into(), "cargo".into());
         let voice = Voice::new(&cfg);
-        assert_eq!(voice.postprocess("  запусти   Карго  тест "), "запусти cargo тест");
+        assert_eq!(
+            voice.postprocess("  запусти   Карго  тест "),
+            "запусти cargo тест"
+        );
     }
 
     /// Замены по умолчанию закрывают то, что видно в живом прогоне: модель

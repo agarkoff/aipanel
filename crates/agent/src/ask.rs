@@ -41,7 +41,9 @@ pub struct Ask {
 
 /// Вызов `AskUserQuestion` из блока `tool_use`.
 fn parse_call(block: &Value) -> Option<Ask> {
-    if block["type"].as_str() != Some("tool_use") || block["name"].as_str() != Some("AskUserQuestion") {
+    if block["type"].as_str() != Some("tool_use")
+        || block["name"].as_str() != Some("AskUserQuestion")
+    {
         return None;
     }
     let id = block["id"].as_str().filter(|i| !i.is_empty())?;
@@ -66,10 +68,17 @@ fn parse_call(block: &Value) -> Option<Ask> {
         })
         .collect();
     // Цифрой выбираются пункты 1–9: варианты и «свой ответ» после них.
-    if questions.is_empty() || questions.iter().any(|q| q.options.is_empty() || q.options.len() > 8) {
+    if questions.is_empty()
+        || questions
+            .iter()
+            .any(|q| q.options.is_empty() || q.options.len() > 8)
+    {
         return None;
     }
-    Some(Ask { id: id.to_owned(), questions })
+    Some(Ask {
+        id: id.to_owned(),
+        questions,
+    })
 }
 
 /// Следит по строкам транскрипта, ждёт ли сессия ответа на вопрос.
@@ -87,16 +96,18 @@ impl Tracker {
         if !call && !user {
             return;
         }
-        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
         if v["isSidechain"].as_bool() == Some(true) {
             return;
         }
         let content = &v["message"]["content"];
         let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
         if let Some(id) = self.pending.as_ref().map(|a| a.id.clone()) {
-            let answered = blocks
-                .iter()
-                .any(|b| b["type"].as_str() == Some("tool_result") && b["tool_use_id"].as_str() == Some(&id));
+            let answered = blocks.iter().any(|b| {
+                b["type"].as_str() == Some("tool_result") && b["tool_use_id"].as_str() == Some(&id)
+            });
             // Новый запрос человека: вопрос уже не ждёт ответа, как бы он ни закончился.
             let prompt = v["type"].as_str() == Some("user")
                 && v["isMeta"].as_bool() != Some(true)
@@ -124,7 +135,11 @@ pub fn prompt(ask: &Ask) -> Prompt {
         .map(|(i, q)| PromptField {
             key: field_key(i),
             kind: if q.multi { "multiselect" } else { "string" }.into(),
-            title: if q.text.is_empty() { q.header.clone() } else { q.text.clone() },
+            title: if q.text.is_empty() {
+                q.header.clone()
+            } else {
+                q.text.clone()
+            },
             description: String::new(),
             required: true,
             hidden: false,
@@ -156,7 +171,14 @@ pub fn prompt(ask: &Ask) -> Prompt {
         [q] if !q.header.is_empty() => format!("Claude спрашивает: {}", q.header),
         _ => "Claude спрашивает".into(),
     };
-    Prompt { id: ask.id.clone(), kind: "form".into(), title, text: String::new(), fields, save: Vec::new() }
+    Prompt {
+        id: ask.id.clone(),
+        kind: "form".into(),
+        title,
+        text: String::new(),
+        fields,
+        save: Vec::new(),
+    }
 }
 
 /// Свой ответ в одну строку: поле в окне однострочное.
@@ -172,19 +194,32 @@ fn digit(i: usize) -> Key {
 pub fn keys(ask: &Ask, answer: &Value) -> Result<Vec<Key>, String> {
     let mut out = Vec::new();
     for (i, q) in ask.questions.iter().enumerate() {
-        let name = if q.header.is_empty() { format!("вопрос {}", i + 1) } else { format!("«{}»", q.header) };
+        let name = if q.header.is_empty() {
+            format!("вопрос {}", i + 1)
+        } else {
+            format!("«{}»", q.header)
+        };
         let n = q.options.len();
         let index = |v: &str| q.options.iter().position(|(label, _)| label == v);
         let value = &answer[field_key(i)];
         if q.multi {
             let items: Vec<String> = match value {
-                Value::Array(a) => a.iter().filter_map(Value::as_str).map(one_line).filter(|s| !s.is_empty()).collect(),
+                Value::Array(a) => a
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(one_line)
+                    .filter(|s| !s.is_empty())
+                    .collect(),
                 _ => Vec::new(),
             };
             let mut chosen: Vec<usize> = items.iter().filter_map(|v| index(v)).collect();
             chosen.sort_unstable();
             chosen.dedup();
-            let custom: Vec<&str> = items.iter().filter(|v| index(v).is_none()).map(String::as_str).collect();
+            let custom: Vec<&str> = items
+                .iter()
+                .filter(|v| index(v).is_none())
+                .map(String::as_str)
+                .collect();
             if chosen.is_empty() && custom.is_empty() {
                 return Err(format!("нет ответа на {name}"));
             }
@@ -258,7 +293,10 @@ mod tests {
         assert_eq!(ask.id, "toolu_1");
         assert_eq!(ask.questions.len(), 2);
         assert!(ask.questions[1].multi);
-        assert_eq!(ask.questions[0].options[0], ("Красный".into(), "тёплый".into()));
+        assert_eq!(
+            ask.questions[0].options[0],
+            ("Красный".into(), "тёплый".into())
+        );
         // Чужой результат вопрос не закрывает, свой — закрывает.
         t.line(&result_line("toolu_other"));
         assert!(t.pending.is_some());
@@ -324,8 +362,27 @@ mod tests {
         let mut t = Tracker::default();
         t.line(&call_line("toolu_1", two()));
         let ask = t.pending.unwrap();
-        let k = keys(&ask, &json!({"q0":"Зелёный\nсветлый","q1":["Груша","Киви"]})).unwrap();
-        assert_eq!(texts(&k), ["3", "Зелёный светлый", "⏎", "2", "↓", "↓", "↓", "Киви", "↓", "⏎", "1"]);
+        let k = keys(
+            &ask,
+            &json!({"q0":"Зелёный\nсветлый","q1":["Груша","Киви"]}),
+        )
+        .unwrap();
+        assert_eq!(
+            texts(&k),
+            [
+                "3",
+                "Зелёный светлый",
+                "⏎",
+                "2",
+                "↓",
+                "↓",
+                "↓",
+                "Киви",
+                "↓",
+                "⏎",
+                "1"
+            ]
+        );
     }
 
     #[test]

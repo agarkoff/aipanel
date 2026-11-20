@@ -88,7 +88,8 @@ impl Store {
 
     fn save(&self) -> Result<(), String> {
         if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
         }
         let text = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
         // Через временный файл: оборванная запись не оставит половину списка.
@@ -120,11 +121,20 @@ mod tests {
     fn tmp(name: &str) -> PathBuf {
         static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        std::env::temp_dir().join(format!("aipanel-fav-{name}-{}-{n}.json", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "aipanel-fav-{name}-{}-{n}.json",
+            std::process::id()
+        ))
     }
 
     fn fav(id: &str, text: &str) -> Favorite {
-        Favorite { id: id.into(), ts: 1, role: "assistant".into(), text: text.into(), of: String::new() }
+        Favorite {
+            id: id.into(),
+            ts: 1,
+            role: "assistant".into(),
+            text: text.into(),
+            of: String::new(),
+        }
     }
 
     #[test]
@@ -176,7 +186,13 @@ mod tests {
     fn lists_by_message_time_not_by_add_order() {
         let path = tmp("order");
         let mut store = Store::at(path.clone());
-        let at = |id: &str, ts: i64| Favorite { id: id.into(), ts, role: "user".into(), text: id.into(), of: String::new() };
+        let at = |id: &str, ts: i64| Favorite {
+            id: id.into(),
+            ts,
+            role: "user".into(),
+            text: id.into(),
+            of: String::new(),
+        };
         // Добавляем вразнобой: в файле остаётся порядок добавления, а списком
         // правит время сообщения — позднее сообщение добавляют не последним.
         store.set("s", at("позднее", 3000), true).unwrap();
@@ -204,7 +220,9 @@ mod tests {
         assert_eq!(text.chars().count(), MAX_FAVORITE_TEXT + 1);
         assert!(text.ends_with('…'));
         for i in 0..MAX_FAVORITES + 5 {
-            store.set("s", fav(&format!("x{i}"), "текст"), true).unwrap();
+            store
+                .set("s", fav(&format!("x{i}"), "текст"), true)
+                .unwrap();
         }
         let list = store.list("s");
         assert_eq!(list.len(), MAX_FAVORITES);

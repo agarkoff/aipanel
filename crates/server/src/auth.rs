@@ -54,10 +54,13 @@ pub(crate) fn origin_ok(headers: &HeaderMap) -> bool {
         return true; // не браузер; cookie всё равно обязательна
     };
     let origin_host = origin.split_once("://").map(|(_, h)| h).unwrap_or(origin);
-    [header_str(headers, "host"), header_str(headers, "x-forwarded-host")]
-        .into_iter()
-        .flatten()
-        .any(|h| h.eq_ignore_ascii_case(origin_host))
+    [
+        header_str(headers, "host"),
+        header_str(headers, "x-forwarded-host"),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|h| h.eq_ignore_ascii_case(origin_host))
 }
 
 /// Ключ подписи входа: пароль и токен агента этого пользователя. По ним сервер
@@ -117,16 +120,27 @@ pub(crate) struct Login {
     password: String,
 }
 
-pub(crate) async fn login(State(app): State<Arc<App>>, headers: HeaderMap, Json(body): Json<Login>) -> Response {
+pub(crate) async fn login(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Login>,
+) -> Response {
     {
         let mut inner = app.lock();
         let now = Instant::now();
-        if inner.fail_window.is_none_or(|t| now.duration_since(t) > Duration::from_secs(60)) {
+        if inner
+            .fail_window
+            .is_none_or(|t| now.duration_since(t) > Duration::from_secs(60))
+        {
             inner.fail_window = Some(now);
             inner.fail_count = 0;
         }
         if inner.fail_count >= 10 {
-            return (StatusCode::TOO_MANY_REQUESTS, "слишком много попыток, подождите минуту").into_response();
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                "слишком много попыток, подождите минуту",
+            )
+                .into_response();
         }
     }
     // Вход по одному полю: пользователь определяется по паролю. Перебираем всех,
@@ -143,7 +157,8 @@ pub(crate) async fn login(State(app): State<Arc<App>>, headers: HeaderMap, Json(
         return (StatusCode::UNAUTHORIZED, "неверный пароль").into_response();
     };
     let token = session_cookie(&app.users[&user], &user, unix_now());
-    let secure = header_str(&headers, "x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https"));
+    let secure =
+        header_str(&headers, "x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https"));
     let cookie = format!(
         "{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_LIFETIME}{}",
         if secure { "; Secure" } else { "" }
@@ -158,7 +173,10 @@ pub(crate) async fn login(State(app): State<Arc<App>>, headers: HeaderMap, Json(
 pub(crate) async fn logout() -> Response {
     (
         StatusCode::NO_CONTENT,
-        [(header::SET_COOKIE, format!("{COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"))],
+        [(
+            header::SET_COOKIE,
+            format!("{COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
+        )],
     )
         .into_response()
 }
@@ -194,11 +212,9 @@ pub(crate) struct UserConfig {
 /// Разбирает `PANEL_USERS`: JSON-объект «имя -> пароль и токен агента».
 pub(crate) fn parse_users(raw: &str) -> Result<BTreeMap<String, User>, String> {
     if raw.trim().is_empty() {
-        return Err(
-            "PANEL_USERS is not set; expecting JSON like \
+        return Err("PANEL_USERS is not set; expecting JSON like \
              {\"alice\":{\"password\":\"...\",\"token\":\"...\"}}"
-                .into(),
-        );
+            .into());
     }
     let parsed: BTreeMap<String, UserConfig> =
         serde_json::from_str(raw).map_err(|e| format!("PANEL_USERS is not valid JSON: {e}"))?;
@@ -214,17 +230,25 @@ pub(crate) fn parse_users(raw: &str) -> Result<BTreeMap<String, User>, String> {
         let password = cfg.password.trim().to_owned();
         let token = cfg.token.trim().to_owned();
         if password.len() < 8 {
-            return Err(format!("PANEL_USERS: password of {name} is shorter than 8 characters"));
+            return Err(format!(
+                "PANEL_USERS: password of {name} is shorter than 8 characters"
+            ));
         }
         if token.len() < 8 {
-            return Err(format!("PANEL_USERS: token of {name} is shorter than 8 characters"));
+            return Err(format!(
+                "PANEL_USERS: token of {name} is shorter than 8 characters"
+            ));
         }
         // Вход идёт по одному паролю, поэтому по нему должен находиться ровно один пользователь.
         if let Some((other, _)) = users.iter().find(|(_, u)| u.password == password) {
-            return Err(format!("PANEL_USERS: {name} and {other} have the same password"));
+            return Err(format!(
+                "PANEL_USERS: {name} and {other} have the same password"
+            ));
         }
         if let Some(other) = tokens.insert(token.clone(), name.clone()) {
-            return Err(format!("PANEL_USERS: {name} and {other} have the same agent token"));
+            return Err(format!(
+                "PANEL_USERS: {name} and {other} have the same agent token"
+            ));
         }
         users.insert(name, User { password, token });
     }

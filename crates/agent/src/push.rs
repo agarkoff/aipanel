@@ -48,7 +48,11 @@ impl Store {
         if on && !sub.valid() {
             return Err(format!("некорректная подписка: {}", sub.endpoint));
         }
-        let found = self.file.subs.iter().position(|s| s.endpoint == sub.endpoint);
+        let found = self
+            .file
+            .subs
+            .iter()
+            .position(|s| s.endpoint == sub.endpoint);
         match (on, found) {
             (true, Some(i)) if self.file.subs[i] == sub => return Ok(()),
             (true, Some(i)) => self.file.subs[i] = sub,
@@ -70,7 +74,8 @@ impl Store {
 
     fn save(&self) -> Result<(), String> {
         if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
         }
         let text = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
         // Через временный файл: оборванная запись не оставит половину списка.
@@ -88,7 +93,10 @@ mod tests {
     fn tmp(name: &str) -> PathBuf {
         static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        std::env::temp_dir().join(format!("aipanel-push-{name}-{}-{n}.json", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "aipanel-push-{name}-{}-{n}.json",
+            std::process::id()
+        ))
     }
 
     fn sub(id: &str, auth: u8) -> PushSub {

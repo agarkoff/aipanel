@@ -42,7 +42,10 @@ pub fn list(path: &str) -> Result<Vec<DirEntry>, String> {
         if !meta.is_dir() || is_hidden(&name, &meta) {
             continue;
         }
-        entries.push(DirEntry { name, path: entry.path().to_string_lossy().into_owned() });
+        entries.push(DirEntry {
+            name,
+            path: entry.path().to_string_lossy().into_owned(),
+        });
     }
     sort(&mut entries);
     Ok(entries)
@@ -130,7 +133,10 @@ fn platform_roots() -> Vec<DirEntry> {
         .collect();
     // Дисков может не оказаться только при сбое вызова; без корня дерево пустое.
     if roots.is_empty() {
-        roots.push(DirEntry { name: "Локальный диск (C:)".into(), path: "C:\\".into() });
+        roots.push(DirEntry {
+            name: "Локальный диск (C:)".into(),
+            path: "C:\\".into(),
+        });
     }
     roots
 }
@@ -184,7 +190,10 @@ fn drive_info(root: &str) -> (&'static str, String) {
 fn platform_roots() -> Vec<DirEntry> {
     // На Linux и macOS диск один — корень файловой системы; остальные точки
     // монтирования видны в нём обычными папками, как в «Компьютере» проводника.
-    vec![DirEntry { name: "Файловая система".into(), path: "/".into() }]
+    vec![DirEntry {
+        name: "Файловая система".into(),
+        path: "/".into(),
+    }]
 }
 
 #[cfg(test)]
@@ -221,10 +230,15 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn list_skips_windows_system_names() {
-        let base = std::env::temp_dir().join(format!("aipanel-dirs-system-{}", crate::util::now_ms()));
+        let base =
+            std::env::temp_dir().join(format!("aipanel-dirs-system-{}", crate::util::now_ms()));
         std::fs::create_dir_all(base.join("видимая")).unwrap();
         std::fs::create_dir_all(base.join("$Recycle.Bin")).unwrap();
-        let names: Vec<String> = list(base.to_str().unwrap()).unwrap().into_iter().map(|e| e.name).collect();
+        let names: Vec<String> = list(base.to_str().unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
         assert_eq!(names, ["видимая"]);
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -232,10 +246,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn list_skips_hidden() {
-        let base = std::env::temp_dir().join(format!("aipanel-dirs-hidden-{}", crate::util::now_ms()));
+        let base =
+            std::env::temp_dir().join(format!("aipanel-dirs-hidden-{}", crate::util::now_ms()));
         std::fs::create_dir_all(base.join("видимая")).unwrap();
         std::fs::create_dir_all(base.join(".скрытая")).unwrap();
-        let names: Vec<String> = list(base.to_str().unwrap()).unwrap().into_iter().map(|e| e.name).collect();
+        let names: Vec<String> = list(base.to_str().unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
         assert_eq!(names, ["видимая"]);
         let _ = std::fs::remove_dir_all(&base);
     }

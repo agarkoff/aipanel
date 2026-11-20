@@ -10,7 +10,9 @@ use std::{
 use aipanel_proto::{Item, ModelInfo, Prompt, PromptField, PromptOption, PromptWhen, TurnUsage};
 use serde_json::Value;
 
-use crate::util::{create_diff, edit_diff, is_edit_tool, tool_path, tool_text, truncate, DIFF_LIMIT};
+use crate::util::{
+    create_diff, edit_diff, is_edit_tool, tool_path, tool_text, truncate, DIFF_LIMIT,
+};
 
 use super::{PAGE, PROMPT_FIELDS, PROMPT_OPTIONS, RESULT_LIMIT, TEXT_LIMIT, TURN_PAGE};
 
@@ -54,10 +56,20 @@ pub(super) fn turn_from_messages(msgs: &[Value]) -> TurnRead {
         }
     }
     if !ended && msgs.len() >= TURN_PAGE {
-        return TurnRead { usage: None, beyond_page: true };
+        return TurnRead {
+            usage: None,
+            beyond_page: true,
+        };
     }
-    let usage = started.map(|started_at| TurnUsage { started_at, input: input.unwrap_or(0), output });
-    TurnRead { usage, beyond_page: false }
+    let usage = started.map(|started_at| TurnUsage {
+        started_at,
+        input: input.unwrap_or(0),
+        output,
+    });
+    TurnRead {
+        usage,
+        beyond_page: false,
+    }
 }
 
 /// Контекст последнего ответа: входные токены вместе с кешем ближайшего ответа
@@ -88,21 +100,31 @@ pub(super) fn text_hash(text: &str) -> u64 {
 /// Хэш набора запросов: при изменении списка браузеру уходит новый.
 pub(super) fn prompts_hash(prompts: &[Prompt]) -> u64 {
     let mut h = DefaultHasher::new();
-    serde_json::to_string(prompts).unwrap_or_default().hash(&mut h);
+    serde_json::to_string(prompts)
+        .unwrap_or_default()
+        .hash(&mut h);
     h.finish()
 }
 
 /// Идентификаторы сессий из ответа opencode со списком запросов (`data` — массив
 /// запросов, у каждого свой `sessionID`).
 pub(super) fn prompt_session_ids(v: &Value) -> impl Iterator<Item = &str> {
-    v["data"].as_array().into_iter().flatten().filter_map(|r| r["sessionID"].as_str())
+    v["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["sessionID"].as_str())
 }
 
 pub(super) fn prompt_option(v: &Value) -> Option<PromptOption> {
     let value = v["value"].as_str()?;
     Some(PromptOption {
         value: value.to_owned(),
-        label: v["label"].as_str().filter(|l| !l.is_empty()).unwrap_or(value).to_owned(),
+        label: v["label"]
+            .as_str()
+            .filter(|l| !l.is_empty())
+            .unwrap_or(value)
+            .to_owned(),
         description: v["description"].as_str().unwrap_or_default().to_owned(),
     })
 }
@@ -110,7 +132,10 @@ pub(super) fn prompt_option(v: &Value) -> Option<PromptOption> {
 pub(super) fn prompt_field(f: &Value) -> Option<PromptField> {
     let key = f["key"].as_str().filter(|k| !k.is_empty())?;
     let kind = f["type"].as_str()?;
-    if !matches!(kind, "string" | "number" | "integer" | "boolean" | "multiselect" | "external") {
+    if !matches!(
+        kind,
+        "string" | "number" | "integer" | "boolean" | "multiselect" | "external"
+    ) {
         return None;
     }
     let options: Vec<PromptOption> = f["options"]
@@ -129,7 +154,11 @@ pub(super) fn prompt_field(f: &Value) -> Option<PromptField> {
             continue;
         }
         if let Some(value) = w.get("value") {
-            when.push(PromptWhen { key: key.to_owned(), op: op.to_owned(), value: value.clone() });
+            when.push(PromptWhen {
+                key: key.to_owned(),
+                op: op.to_owned(),
+                value: value.clone(),
+            });
         }
     }
     Some(PromptField {
@@ -187,7 +216,11 @@ pub(super) fn permission_prompt(p: &Value) -> Option<Prompt> {
         1 => format!("{label}: {}", resources[0]),
         _ => format!(
             "{label}:\n{}",
-            resources.iter().map(|r| format!("• {r}")).collect::<Vec<_>>().join("\n")
+            resources
+                .iter()
+                .map(|r| format!("• {r}"))
+                .collect::<Vec<_>>()
+                .join("\n")
         ),
     };
     let text = match p["message"].as_str().filter(|m| !m.trim().is_empty()) {
@@ -227,7 +260,13 @@ pub(super) fn form_prompt(f: &Value) -> Option<Prompt> {
     Some(Prompt {
         id: id.to_owned(),
         kind: "form".into(),
-        title: truncate(f["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("Вопрос opencode"), 1000),
+        title: truncate(
+            f["title"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+                .unwrap_or("Вопрос opencode"),
+            1000,
+        ),
         text: String::new(),
         fields,
         save: Vec::new(),
@@ -241,7 +280,9 @@ pub(super) fn queued_from_prompt(v: &Value, text: &str) -> Option<Item> {
     let id = d["id"].as_str()?;
     Some(Item {
         id: format!("queue:{id}"),
-        ts: d["time"]["created"].as_i64().unwrap_or_else(crate::util::now_ms),
+        ts: d["time"]["created"]
+            .as_i64()
+            .unwrap_or_else(crate::util::now_ms),
         role: "user".into(),
         kind: "queued".into(),
         text: truncate(d["payload"]["text"].as_str().unwrap_or(text), TEXT_LIMIT),
@@ -281,10 +322,16 @@ pub(super) fn input_diff(name: Option<&str>, input: &Value) -> Option<String> {
     let name = name.filter(|n| is_edit_tool(n))?;
     let path = tool_path(input).filter(|p| !p.is_empty())?;
     if name.eq_ignore_ascii_case("write") {
-        return input["content"].as_str().map(|content| create_diff(path, content));
+        return input["content"]
+            .as_str()
+            .map(|content| create_diff(path, content));
     }
-    let old = input["oldString"].as_str().or_else(|| input["old_string"].as_str())?;
-    let new = input["newString"].as_str().or_else(|| input["new_string"].as_str())?;
+    let old = input["oldString"]
+        .as_str()
+        .or_else(|| input["old_string"].as_str())?;
+    let new = input["newString"]
+        .as_str()
+        .or_else(|| input["new_string"].as_str())?;
     Some(edit_diff(path, old, new))
 }
 
@@ -294,7 +341,9 @@ pub(super) fn subagent_inner(text: &str) -> String {
     if !trimmed.starts_with("<subagent") {
         return text.trim().to_owned();
     }
-    let Some(start) = trimmed.find('>') else { return text.trim().to_owned() };
+    let Some(start) = trimmed.find('>') else {
+        return text.trim().to_owned();
+    };
     let rest = &trimmed[start + 1..];
     let end = rest.rfind("</subagent>").unwrap_or(rest.len());
     rest[..end].trim().to_owned()
@@ -303,7 +352,11 @@ pub(super) fn subagent_inner(text: &str) -> String {
 pub(super) fn content_text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
-        Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|p| p["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
         _ => String::new(),
     }
 }
@@ -481,8 +534,15 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
 
                         // opencode отдаёт готовые патчи изменённых файлов.
                         let mut shown = false;
-                        for (j, file) in state["metadata"]["files"].as_array().into_iter().flatten().enumerate() {
-                            let Some(patch) = file["patch"].as_str().filter(|p| !p.trim().is_empty()) else {
+                        for (j, file) in state["metadata"]["files"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .enumerate()
+                        {
+                            let Some(patch) =
+                                file["patch"].as_str().filter(|p| !p.trim().is_empty())
+                            else {
                                 continue;
                             };
                             shown = true;
@@ -514,8 +574,19 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
                 }
             }
             if !m["error"].is_null() {
-                let text = m["error"]["message"].as_str().map(str::to_owned).unwrap_or_else(|| m["error"].to_string());
-                push("err".into(), ts, "system", "error", truncate(&text, RESULT_LIMIT), None, None);
+                let text = m["error"]["message"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| m["error"].to_string());
+                push(
+                    "err".into(),
+                    ts,
+                    "system",
+                    "error",
+                    truncate(&text, RESULT_LIMIT),
+                    None,
+                    None,
+                );
             }
         }
         Some("shell") => {
@@ -574,7 +645,10 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
 
 /// Модель сессии в виде `провайдер/модель`, как её пишут в конфиге opencode.
 pub(super) fn session_model(m: &Value) -> String {
-    let id = m["id"].as_str().or(m["modelID"].as_str()).unwrap_or_default();
+    let id = m["id"]
+        .as_str()
+        .or(m["modelID"].as_str())
+        .unwrap_or_default();
     match m["providerID"].as_str() {
         Some(p) if !p.is_empty() && !id.is_empty() => format!("{p}/{id}"),
         _ => id.to_owned(),
@@ -586,8 +660,14 @@ pub(super) fn session_model(m: &Value) -> String {
 pub(super) fn models_from(v: &Value) -> Vec<ModelInfo> {
     let mut out = Vec::new();
     for m in v["data"].as_array().into_iter().flatten() {
-        let Some(provider) = m["providerID"].as_str().filter(|s| !s.is_empty()) else { continue };
-        let Some(id) = m["id"].as_str().or_else(|| m["modelID"].as_str()).filter(|s| !s.is_empty()) else {
+        let Some(provider) = m["providerID"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let Some(id) = m["id"]
+            .as_str()
+            .or_else(|| m["modelID"].as_str())
+            .filter(|s| !s.is_empty())
+        else {
             continue;
         };
         let name = m["name"].as_str().filter(|s| !s.is_empty()).unwrap_or(id);

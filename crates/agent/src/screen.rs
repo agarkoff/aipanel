@@ -54,7 +54,9 @@ fn encode_png(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
         encoder.set_compression(png::Compression::Fast);
         encoder.set_filter(png::FilterType::Sub);
         let mut writer = encoder.write_header().map_err(|e| format!("PNG: {e}"))?;
-        writer.write_image_data(rgb).map_err(|e| format!("PNG: {e}"))?;
+        writer
+            .write_image_data(rgb)
+            .map_err(|e| format!("PNG: {e}"))?;
         writer.finish().map_err(|e| format!("PNG: {e}"))?;
     }
     Ok(out.into_inner())
@@ -95,7 +97,11 @@ fn halve(rgb: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u32) {
 
 /// Кодирует снимок, уменьшая его, пока PNG не влезет в предел сообщения.
 #[cfg(windows)]
-fn shrink_to_fit(mut rgb: Vec<u8>, mut width: u32, mut height: u32) -> Result<(Vec<u8>, u32, u32), String> {
+fn shrink_to_fit(
+    mut rgb: Vec<u8>,
+    mut width: u32,
+    mut height: u32,
+) -> Result<(Vec<u8>, u32, u32), String> {
     loop {
         let png = encode_png(&rgb, width, height)?;
         if png.len() <= MAX_SCREEN_BYTES || width <= 640 || height <= 360 {
@@ -117,7 +123,7 @@ mod imp {
         Graphics::Gdi::{
             BitBlt, CreateCompatibleDC, CreateDCW, CreateDIBSection, DeleteDC, DeleteObject,
             EnumDisplayMonitors, GetDeviceCaps, GetMonitorInfoW, SelectObject, BITMAPINFO,
-            BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HORZRES, HDC, HMONITOR, MONITORINFOEXW,
+            BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, HMONITOR, HORZRES, MONITORINFOEXW,
             SRCCOPY, VERTRES,
         },
         UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
@@ -168,15 +174,27 @@ mod imp {
             } else {
                 format!("Экран {}", index + 1)
             };
-            let (rgb, width, height) = grab(&monitor.device)
-                .map_err(|e| format!("экран {}: {e}", index + 1))?;
+            let (rgb, width, height) =
+                grab(&monitor.device).map_err(|e| format!("экран {}: {e}", index + 1))?;
             let (png, width, height) = shrink_to_fit(rgb, width, height)?;
-            shots.push(Shot { index, count, label, width, height, png });
+            shots.push(Shot {
+                index,
+                count,
+                label,
+                width,
+                height,
+                png,
+            });
         }
         Ok(shots)
     }
 
-    unsafe extern "system" fn collect(hmonitor: HMONITOR, _hdc: HDC, _rect: *mut RECT, data: LPARAM) -> i32 {
+    unsafe extern "system" fn collect(
+        hmonitor: HMONITOR,
+        _hdc: HDC,
+        _rect: *mut RECT,
+        data: LPARAM,
+    ) -> i32 {
         let monitors = &mut *(data as *mut Vec<Monitor>);
         let mut info: MONITORINFOEXW = std::mem::zeroed();
         info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
@@ -203,13 +221,22 @@ mod imp {
         let driver = wide("DISPLAY");
         let name = wide(device);
         unsafe {
-            let screen = CreateDCW(driver.as_ptr(), name.as_ptr(), std::ptr::null(), std::ptr::null());
+            let screen = CreateDCW(
+                driver.as_ptr(),
+                name.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+            );
             if screen.is_null() {
                 return Err("нет доступа к экрану".into());
             }
             let width = GetDeviceCaps(screen, HORZRES as i32);
             let height = GetDeviceCaps(screen, VERTRES as i32);
-            let mem = if width > 0 && height > 0 { CreateCompatibleDC(screen) } else { std::ptr::null_mut() };
+            let mem = if width > 0 && height > 0 {
+                CreateCompatibleDC(screen)
+            } else {
+                std::ptr::null_mut()
+            };
             if mem.is_null() {
                 DeleteDC(screen);
                 return Err("экран не отдал размер".into());
@@ -225,7 +252,14 @@ mod imp {
             info.bmiHeader.biCompression = BI_RGB;
 
             let mut bits: *mut c_void = std::ptr::null_mut();
-            let dib = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+            let dib = CreateDIBSection(
+                screen,
+                &info,
+                DIB_RGB_COLORS,
+                &mut bits,
+                std::ptr::null_mut(),
+                0,
+            );
             if dib.is_null() || bits.is_null() {
                 DeleteDC(mem);
                 DeleteDC(screen);
@@ -242,7 +276,8 @@ mod imp {
             }
 
             // GDI отдаёт BGRA, а PNG без прозрачности ждёт RGB.
-            let bgra = std::slice::from_raw_parts(bits as *const u8, width as usize * height as usize * 4);
+            let bgra =
+                std::slice::from_raw_parts(bits as *const u8, width as usize * height as usize * 4);
             let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
             for px in bgra.as_chunks::<4>().0 {
                 rgb.extend_from_slice(&[px[2], px[1], px[0]]);

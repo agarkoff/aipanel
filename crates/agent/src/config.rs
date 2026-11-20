@@ -131,8 +131,22 @@ impl Default for VoiceCfg {
             // Латиница и команды, с которыми чаще всего работают в панели:
             // декодер смещается к ним, а не пишет их по-русски.
             terms: [
-                "cargo", "clippy", "rust", "git", "GitHub", "GitLab", "commit", "branch", "merge", "push",
-                "worktree", "MR", "API", "WebSocket", "opencode", "Claude Code",
+                "cargo",
+                "clippy",
+                "rust",
+                "git",
+                "GitHub",
+                "GitLab",
+                "commit",
+                "branch",
+                "merge",
+                "push",
+                "worktree",
+                "MR",
+                "API",
+                "WebSocket",
+                "opencode",
+                "Claude Code",
             ]
             .iter()
             .map(|s| (*s).to_string())
@@ -166,13 +180,18 @@ impl Config {
             // Рядом с программой, в текущей папке, затем в каталоге данных (~/.aipanel):
             // последний вариант нужен, когда exe лежит в общей папке из PATH.
             let beside = std::env::current_exe().ok()?.parent()?.join("agent.toml");
-            [beside, PathBuf::from("agent.toml"), crate::util::aipanel_dir().join("agent.toml")]
-                .into_iter()
-                .find(|p| p.is_file())
+            [
+                beside,
+                PathBuf::from("agent.toml"),
+                crate::util::aipanel_dir().join("agent.toml"),
+            ]
+            .into_iter()
+            .find(|p| p.is_file())
         });
         let mut cfg = match path {
             Some(p) => {
-                let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+                let text =
+                    std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
                 toml::from_str::<Config>(&text).map_err(|e| format!("{}: {e}", p.display()))?
             }
             None => Config::default(),
@@ -189,7 +208,10 @@ impl Config {
             }
         }
         if cfg.server.is_empty() || cfg.token.is_empty() {
-            return Err("server and token are required (agent.toml or AIPANEL_SERVER / AIPANEL_TOKEN)".into());
+            return Err(
+                "server and token are required (agent.toml or AIPANEL_SERVER / AIPANEL_TOKEN)"
+                    .into(),
+            );
         }
         if !(cfg.server.starts_with("ws://") || cfg.server.starts_with("wss://")) {
             return Err("server must start with ws:// or wss://".into());
@@ -210,7 +232,9 @@ fn terminal_window(value: &str) -> Result<&'static str, String> {
     match value.trim().to_ascii_lowercase().as_str() {
         "" | "tab" => Ok("tab"),
         "window" | "new" => Ok("window"),
-        other => Err(format!("terminal_window: ожидается \"tab\" или \"window\", получено \"{other}\"")),
+        other => Err(format!(
+            "terminal_window: ожидается \"tab\" или \"window\", получено \"{other}\""
+        )),
     }
 }
 

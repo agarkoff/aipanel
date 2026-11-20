@@ -71,12 +71,20 @@ impl Tracker {
                     if state["metadata"]["status"].as_str() != Some("running") {
                         continue;
                     }
-                    let id = state["metadata"]["sessionID"].as_str().or(c["id"].as_str()).unwrap_or_default();
+                    let id = state["metadata"]["sessionID"]
+                        .as_str()
+                        .or(c["id"].as_str())
+                        .unwrap_or_default();
                     if id.is_empty() {
                         continue;
                     }
                     let title = state["input"]["description"].as_str().unwrap_or_default();
-                    self.add(id, "agent", title, state["time"]["created"].as_i64().unwrap_or(at));
+                    self.add(
+                        id,
+                        "agent",
+                        title,
+                        state["time"]["created"].as_i64().unwrap_or(at),
+                    );
                 }
                 "shell" | "bash" => {
                     // Обычная команда возвращается только после конца, поэтому
@@ -89,7 +97,12 @@ impl Tracker {
                         continue;
                     }
                     let title = state["input"]["command"].as_str().unwrap_or_default();
-                    self.add(id, "bash", title, m["time"]["created"].as_i64().unwrap_or(0));
+                    self.add(
+                        id,
+                        "bash",
+                        title,
+                        m["time"]["created"].as_i64().unwrap_or(0),
+                    );
                 }
                 _ => {}
             }
@@ -194,7 +207,10 @@ mod tests {
     fn shell_exit_event_finishes_task() {
         let mut t = Tracker::default();
         message(&mut t, SHELL_CALL);
-        event(&mut t, r#"{"type":"shell.exited","data":{"id":"sh_1","exit":0,"status":"exited"}}"#);
+        event(
+            &mut t,
+            r#"{"type":"shell.exited","data":{"id":"sh_1","exit":0,"status":"exited"}}"#,
+        );
         assert!(t.running().is_empty());
     }
 
@@ -202,7 +218,10 @@ mod tests {
     fn foreign_shell_exit_is_ignored() {
         let mut t = Tracker::default();
         message(&mut t, SHELL_CALL);
-        event(&mut t, r#"{"type":"shell.deleted","data":{"id":"sh_other"}}"#);
+        event(
+            &mut t,
+            r#"{"type":"shell.deleted","data":{"id":"sh_other"}}"#,
+        );
         assert_eq!(t.running().len(), 1);
     }
 

@@ -48,7 +48,8 @@ pub fn write(status: &Status) {
 /// Работающий агент: файл состояния свежий и процесс жив.
 pub fn running() -> Option<Status> {
     let status: Status = serde_json::from_str(&std::fs::read_to_string(path()).ok()?).ok()?;
-    (now_ms() - status.updated < FRESH_MS && crate::platform::pid_alive(status.pid)).then_some(status)
+    (now_ms() - status.updated < FRESH_MS && crate::platform::pid_alive(status.pid))
+        .then_some(status)
 }
 
 fn human(ms: i64) -> String {
@@ -63,11 +64,18 @@ fn human(ms: i64) -> String {
 
 fn print(status: &Status) {
     let now = now_ms();
-    println!("Агент работает (pid {}, запущен {} назад)", status.pid, human(now - status.started));
+    println!(
+        "Агент работает (pid {}, запущен {} назад)",
+        status.pid,
+        human(now - status.started)
+    );
     println!("  Имя:        {}", status.name);
     println!("  Сервер:     {}", status.server);
     if status.connected_since > 0 {
-        println!("  Соединение: подключён {} назад", human(now - status.connected_since));
+        println!(
+            "  Соединение: подключён {} назад",
+            human(now - status.connected_since)
+        );
     } else if status.last_error.is_empty() {
         println!("  Соединение: устанавливается");
     } else {
@@ -115,7 +123,9 @@ pub fn cmd_status(start: bool, config: Option<&str>, home: Option<&str>) -> i32 
     if let Some(home) = home {
         cmd.args(["--home", home]);
     }
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     crate::platform::detach(&mut cmd);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -135,7 +145,11 @@ pub fn cmd_status(start: bool, config: Option<&str>, home: Option<&str>) -> i32 
             }
         }
         if let Ok(Some(exit)) = child.try_wait() {
-            eprintln!("Агент завершился сразу после запуска ({exit}). Лог {}:\n{}", log.display(), log_tail(&log));
+            eprintln!(
+                "Агент завершился сразу после запуска ({exit}). Лог {}:\n{}",
+                log.display(),
+                log_tail(&log)
+            );
             return 1;
         }
     }
@@ -146,7 +160,11 @@ pub fn cmd_status(start: bool, config: Option<&str>, home: Option<&str>) -> i32 
             2
         }
         None => {
-            eprintln!("Агент не ответил за 12 секунд. Лог {}:\n{}", log.display(), log_tail(&log));
+            eprintln!(
+                "Агент не ответил за 12 секунд. Лог {}:\n{}",
+                log.display(),
+                log_tail(&log)
+            );
             1
         }
     }

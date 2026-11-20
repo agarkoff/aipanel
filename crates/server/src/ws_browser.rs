@@ -36,17 +36,40 @@ pub(crate) const MAX_ANSWER: usize = 64_000;
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub(crate) enum BrowserMsg {
-    Watch { agent: String, session: String },
+    Watch {
+        agent: String,
+        session: String,
+    },
     Unwatch,
     /// Догрузить более ранние сообщения ленты: агент ответит `older`.
-    Older { agent: String, session: String },
+    Older {
+        agent: String,
+        session: String,
+    },
     /// Открыть ленту подагента `sub` вместо основной ленты сессии; агент будет
     /// присылать её, пока вкладка открыта.
-    WatchSub { agent: String, session: String, sub: String },
+    WatchSub {
+        agent: String,
+        session: String,
+        sub: String,
+    },
     /// Лента подагента больше не нужна: ушли в основную ленту или закрыли вкладку.
-    UnwatchSub { agent: String, session: String, sub: String },
-    Send { id: String, agent: String, session: String, text: String },
-    Interrupt { id: String, agent: String, session: String },
+    UnwatchSub {
+        agent: String,
+        session: String,
+        sub: String,
+    },
+    Send {
+        id: String,
+        agent: String,
+        session: String,
+        text: String,
+    },
+    Interrupt {
+        id: String,
+        agent: String,
+        session: String,
+    },
     Start {
         id: String,
         agent: String,
@@ -58,8 +81,18 @@ pub(crate) enum BrowserMsg {
         #[serde(default)]
         create: bool,
     },
-    Handoff { id: String, agent: String, session: String, tool: String },
-    CancelQueued { id: String, agent: String, session: String, queue: String },
+    Handoff {
+        id: String,
+        agent: String,
+        session: String,
+        tool: String,
+    },
+    CancelQueued {
+        id: String,
+        agent: String,
+        session: String,
+        queue: String,
+    },
     Delete {
         id: String,
         agent: String,
@@ -68,26 +101,64 @@ pub(crate) enum BrowserMsg {
         close: bool,
     },
     /// Закрыть окно консоли сессии, ничего не удаляя.
-    Close { id: String, agent: String, session: String },
+    Close {
+        id: String,
+        agent: String,
+        session: String,
+    },
     /// Переименовать сессию: имя меняется у самого инструмента, а не только в панели.
-    Rename { id: String, agent: String, session: String, title: String },
+    Rename {
+        id: String,
+        agent: String,
+        session: String,
+        title: String,
+    },
     /// Переместить сессию в другой каталог: у opencode меняется её проект и
     /// `location.directory`, Claude Code ответит ошибкой.
-    Move { id: String, agent: String, session: String, cwd: String },
+    Move {
+        id: String,
+        agent: String,
+        session: String,
+        cwd: String,
+    },
     /// Попросить у агента команды сессии для списка, который открывается по `/`.
-    Commands { agent: String, session: String },
+    Commands {
+        agent: String,
+        session: String,
+    },
     /// Попросить у агента модели для окна «Новая сессия».
-    ToolModels { id: String, agent: String, tool: String, cwd: String },
+    ToolModels {
+        id: String,
+        agent: String,
+        tool: String,
+        cwd: String,
+    },
     /// Попросить у агента сохранённые параметры окна «Новая сессия»:
     /// последний инструмент и модель каждого инструмента.
-    LaunchState { id: String, agent: String },
+    LaunchState {
+        id: String,
+        agent: String,
+    },
     /// Попросить у агента содержимое каталога для окна «Новая сессия».
     /// Пустой `path` — корни дерева.
-    Dirs { id: String, agent: String, path: String },
+    Dirs {
+        id: String,
+        agent: String,
+        path: String,
+    },
     /// Попросить у агента модели сессии для окна выбора в `/models`.
-    Models { agent: String, session: String },
+    Models {
+        agent: String,
+        session: String,
+    },
     /// Переключить сессию на модель `provider`/`model`.
-    SetModel { id: String, agent: String, session: String, provider: String, model: String },
+    SetModel {
+        id: String,
+        agent: String,
+        session: String,
+        provider: String,
+        model: String,
+    },
     PromptReply {
         id: String,
         agent: String,
@@ -105,9 +176,15 @@ pub(crate) enum BrowserMsg {
     },
     /// Снять экраны машины агента: в ответ придут `screen` на каждый экран и
     /// `screens` в конце.
-    Screens { id: String, agent: String },
+    Screens {
+        id: String,
+        agent: String,
+    },
     /// Попросить у агента избранные сообщения сессии: они хранятся у него.
-    Favorites { agent: String, session: String },
+    Favorites {
+        agent: String,
+        session: String,
+    },
     /// Добавить сообщение `item` в избранное сессии (`on`) или убрать оттуда.
     Favorite {
         agent: String,
@@ -124,32 +201,68 @@ pub(crate) enum BrowserMsg {
         of: String,
     },
     /// Подписать это устройство на push-уведомления: подписка из браузера.
-    PushSubscribe { id: String, sub: PushSub },
+    PushSubscribe {
+        id: String,
+        sub: PushSub,
+    },
     /// Отписать устройство с адресом подписки `endpoint`.
-    PushUnsubscribe { id: String, endpoint: String },
+    PushUnsubscribe {
+        id: String,
+        endpoint: String,
+    },
     /// Сохранить недописанный текст сессии: он живёт у агента, поэтому черновик
     /// один на все устройства. Пустой `text` — черновика нет.
-    Draft { agent: String, session: String, text: String },
+    Draft {
+        agent: String,
+        session: String,
+        text: String,
+    },
     /// Прислать сохранённое место чтения ленты сессии: оно хранится у агента,
     /// чтобы по ссылке открывалось то место, где её читали.
-    Scroll { id: String, agent: String, session: String },
+    Scroll {
+        id: String,
+        agent: String,
+        session: String,
+    },
     /// Запомнить место чтения ленты сессии на машине агента.
-    ScrollSet { agent: String, session: String, pos: ScrollPos },
+    ScrollSet {
+        agent: String,
+        session: String,
+        pos: ScrollPos,
+    },
     /// Запомнить место прокрутки списка сессий. Списка нет ни у одной сессии,
     /// поэтому сообщение уходит всем агентам пользователя: последнее место
     /// должно пережить перезапуск сервера, а диск есть только у них.
-    ListScroll { pos: ScrollPos },
+    ListScroll {
+        pos: ScrollPos,
+    },
     /// Закрепить сессию (`on`) или открепить её. Список хранится у агента.
-    PinSession { agent: String, session: String, on: bool },
+    PinSession {
+        agent: String,
+        session: String,
+        on: bool,
+    },
     /// Свернуть проект (`on`) или раскрыть его. Ключ проекта считает панель:
     /// `repo:<адрес>` или `dir:<путь>`.
-    CollapseProject { agent: String, project: String, on: bool },
+    CollapseProject {
+        agent: String,
+        project: String,
+        on: bool,
+    },
     /// Распознать голосовую запись `audio` (base64). Распознаёт агент на машине,
     /// где идёт сессия: сервер только передаёт запись, ничего не считая.
-    Transcribe { id: String, agent: String, audio: String },
+    Transcribe {
+        id: String,
+        agent: String,
+        audio: String,
+    },
 }
 
-pub(crate) async fn browser_ws(State(app): State<Arc<App>>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+pub(crate) async fn browser_ws(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
     let Some(owner) = app.authed(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
@@ -157,7 +270,9 @@ pub(crate) async fn browser_ws(State(app): State<Arc<App>>, headers: HeaderMap, 
         return StatusCode::FORBIDDEN.into_response();
     }
     // Адрес панели — контакт VAPID по умолчанию: Apple требует настоящий.
-    if let Some(origin) = header_str(&headers, "origin").filter(|o| o.starts_with("https://") && o.len() <= 200) {
+    if let Some(origin) =
+        header_str(&headers, "origin").filter(|o| o.starts_with("https://") && o.len() <= 200)
+    {
         app.lock().origin = Some(origin.to_owned());
     }
     ws.max_message_size(1 << 20)
@@ -171,7 +286,15 @@ pub(crate) async fn browser_conn(app: Arc<App>, owner: String, socket: WebSocket
         let mut inner = app.lock();
         let id = inner.id();
         let _ = tx.try_send(inner.agents_json(&owner));
-        inner.browsers.insert(id, BrowserEntry { tx, owner, watching: None, sub: None });
+        inner.browsers.insert(
+            id,
+            BrowserEntry {
+                tx,
+                owner,
+                watching: None,
+                sub: None,
+            },
+        );
         id
     };
 
@@ -226,10 +349,22 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 b.watching = Some((agent.clone(), session.clone()));
             }
             // Отправляем всегда: агент в ответ пришлёт свежую ленту целиком.
-            inner.to_agent(&owner, &agent, ServerMsg::Watch { session: session.clone() });
+            inner.to_agent(
+                &owner,
+                &agent,
+                ServerMsg::Watch {
+                    session: session.clone(),
+                },
+            );
             // Черновик хранится у агента: при открытии сессии он приходит оттуда,
             // поэтому набранное на другом устройстве видно сразу.
-            inner.to_agent(&owner, &agent, ServerMsg::Drafts { session: session.clone() });
+            inner.to_agent(
+                &owner,
+                &agent,
+                ServerMsg::Drafts {
+                    session: session.clone(),
+                },
+            );
             // Сессию открыли — с остальных устройств её уведомление пора убрать:
             // плашка в шторке телефона про уже прочитанное только мешает.
             if inner.take_notified(&owner, &agent, &session) {
@@ -250,15 +385,18 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             // агента уходит всем наблюдателям, как и лента.
             inner.to_agent(&owner, &agent, ServerMsg::Older { session });
         }
-        BrowserMsg::WatchSub { agent, session, sub } => {
+        BrowserMsg::WatchSub {
+            agent,
+            session,
+            sub,
+        } => {
             if !inner.browser_owns(browser, &agent) || !safe_id(&sub) {
                 return;
             }
             // Подагента открывают у той сессии, лента которой показана.
-            let watching_now = inner
-                .browsers
-                .get(&browser)
-                .is_some_and(|b| matches!(&b.watching, Some((a, s)) if a == &agent && s == &session));
+            let watching_now = inner.browsers.get(&browser).is_some_and(
+                |b| matches!(&b.watching, Some((a, s)) if a == &agent && s == &session),
+            );
             let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
                 return;
             };
@@ -266,15 +404,29 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 return;
             }
             // У браузера открыт один подагент: прежний закрывается вместе с вкладкой.
-            let old = inner.browsers.get_mut(&browser).and_then(|b| b.sub.replace(sub.clone()));
+            let old = inner
+                .browsers
+                .get_mut(&browser)
+                .and_then(|b| b.sub.replace(sub.clone()));
             if let Some(old) = old.filter(|o| *o != sub) {
                 if inner.sub_watchers(&owner, &agent, &session, &old) == 0 {
-                    inner.to_agent(&owner, &agent, ServerMsg::UnwatchSub { session: session.clone(), sub: old });
+                    inner.to_agent(
+                        &owner,
+                        &agent,
+                        ServerMsg::UnwatchSub {
+                            session: session.clone(),
+                            sub: old,
+                        },
+                    );
                 }
             }
             inner.to_agent(&owner, &agent, ServerMsg::WatchSub { session, sub });
         }
-        BrowserMsg::UnwatchSub { agent, session, sub } => {
+        BrowserMsg::UnwatchSub {
+            agent,
+            session,
+            sub,
+        } => {
             if !inner.browser_owns(browser, &agent) {
                 return;
             }
@@ -316,10 +468,17 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             };
             inner.to_agent(&owner, &agent, ServerMsg::Models { session });
         }
-        BrowserMsg::SetModel { id, agent, session, provider, model } => {
+        BrowserMsg::SetModel {
+            id,
+            agent,
+            session,
+            provider,
+            model,
+        } => {
             let provider = provider.trim().to_owned();
             let model = model.trim().to_owned();
-            if provider.is_empty() || model.is_empty() || provider.len() > 200 || model.len() > 200 {
+            if provider.is_empty() || model.is_empty() || provider.len() > 200 || model.len() > 200
+            {
                 reply(&inner, browser, &id, "некорректная модель");
                 return;
             }
@@ -330,22 +489,57 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 id,
                 &agent,
                 cmd.clone(),
-                ServerMsg::SetModel { id: cmd, session, provider, model },
+                ServerMsg::SetModel {
+                    id: cmd,
+                    session,
+                    provider,
+                    model,
+                },
             );
         }
-        BrowserMsg::Send { id, agent, session, text } => {
+        BrowserMsg::Send {
+            id,
+            agent,
+            session,
+            text,
+        } => {
             if text.trim().is_empty() || text.len() > MAX_TEXT {
                 reply(&inner, browser, &id, "пустое или слишком длинное сообщение");
                 return;
             }
             let cmd = format!("{browser}:{}", inner.id());
-            command(&mut inner, browser, id, &agent, cmd.clone(), ServerMsg::Send { id: cmd, session, text });
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Send {
+                    id: cmd,
+                    session,
+                    text,
+                },
+            );
         }
         BrowserMsg::Interrupt { id, agent, session } => {
             let cmd = format!("{browser}:{}", inner.id());
-            command(&mut inner, browser, id, &agent, cmd.clone(), ServerMsg::Interrupt { id: cmd, session });
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Interrupt { id: cmd, session },
+            );
         }
-        BrowserMsg::Start { id, agent, tool, cwd, model, create } => {
+        BrowserMsg::Start {
+            id,
+            agent,
+            tool,
+            cwd,
+            model,
+            create,
+        } => {
             let cwd = cwd.trim().to_owned();
             if !matches!(tool.as_str(), "claude" | "opencode") {
                 reply(&inner, browser, &id, "неизвестный тип сессии");
@@ -367,10 +561,21 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 id,
                 &agent,
                 cmd.clone(),
-                ServerMsg::Start { id: cmd, tool, cwd, model, create },
+                ServerMsg::Start {
+                    id: cmd,
+                    tool,
+                    cwd,
+                    model,
+                    create,
+                },
             );
         }
-        BrowserMsg::ToolModels { id, agent, tool, cwd } => {
+        BrowserMsg::ToolModels {
+            id,
+            agent,
+            tool,
+            cwd,
+        } => {
             if !matches!(tool.as_str(), "claude" | "opencode") {
                 reply(&inner, browser, &id, "неизвестный тип сессии");
                 return;
@@ -381,11 +586,25 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 return;
             }
             let cmd = format!("{browser}:{}", inner.id());
-            command(&mut inner, browser, id, &agent, cmd.clone(), ServerMsg::ToolModels { id: cmd, tool, cwd });
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::ToolModels { id: cmd, tool, cwd },
+            );
         }
         BrowserMsg::LaunchState { id, agent } => {
             let cmd = format!("{browser}:{}", inner.id());
-            command(&mut inner, browser, id, &agent, cmd.clone(), ServerMsg::LaunchState { id: cmd });
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::LaunchState { id: cmd },
+            );
         }
         BrowserMsg::Dirs { id, agent, path } => {
             let path = path.trim().to_owned();
@@ -394,17 +613,45 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 return;
             }
             let cmd = format!("{browser}:{}", inner.id());
-            command(&mut inner, browser, id, &agent, cmd.clone(), ServerMsg::Dirs { id: cmd, path });
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Dirs { id: cmd, path },
+            );
         }
-        BrowserMsg::Handoff { id, agent, session, tool } => {
+        BrowserMsg::Handoff {
+            id,
+            agent,
+            session,
+            tool,
+        } => {
             if !matches!(tool.as_str(), "claude" | "opencode") {
                 reply(&inner, browser, &id, "неизвестный тип сессии");
                 return;
             }
             let cmd = format!("{browser}:{}", inner.id());
-            command(&mut inner, browser, id, &agent, cmd.clone(), ServerMsg::Handoff { id: cmd, session, tool });
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Handoff {
+                    id: cmd,
+                    session,
+                    tool,
+                },
+            );
         }
-        BrowserMsg::CancelQueued { id, agent, session, queue } => {
+        BrowserMsg::CancelQueued {
+            id,
+            agent,
+            session,
+            queue,
+        } => {
             if !safe_id(&queue) {
                 reply(&inner, browser, &id, "некорректный идентификатор очереди");
                 return;
@@ -416,21 +663,58 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 id,
                 &agent,
                 cmd.clone(),
-                ServerMsg::CancelQueued { id: cmd, session, queue },
+                ServerMsg::CancelQueued {
+                    id: cmd,
+                    session,
+                    queue,
+                },
             );
         }
-        BrowserMsg::Delete { id, agent, session, close } => {
+        BrowserMsg::Delete {
+            id,
+            agent,
+            session,
+            close,
+        } => {
             let cmd = format!("{browser}:{}", inner.id());
-            command(&mut inner, browser, id, &agent, cmd.clone(), ServerMsg::Delete { id: cmd, session, close });
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Delete {
+                    id: cmd,
+                    session,
+                    close,
+                },
+            );
         }
         BrowserMsg::Close { id, agent, session } => {
             let cmd = format!("{browser}:{}", inner.id());
-            command(&mut inner, browser, id, &agent, cmd.clone(), ServerMsg::Close { id: cmd, session });
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Close { id: cmd, session },
+            );
         }
-        BrowserMsg::Rename { id, agent, session, title } => {
+        BrowserMsg::Rename {
+            id,
+            agent,
+            session,
+            title,
+        } => {
             let title = title.trim().to_owned();
             if title.is_empty() || title.chars().count() > aipanel_proto::MAX_TITLE {
-                reply(&inner, browser, &id, "название сессии пустое или слишком длинное");
+                reply(
+                    &inner,
+                    browser,
+                    &id,
+                    "название сессии пустое или слишком длинное",
+                );
                 return;
             }
             if title.chars().any(char::is_control) {
@@ -438,20 +722,54 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 return;
             }
             let cmd = format!("{browser}:{}", inner.id());
-            command(&mut inner, browser, id, &agent, cmd.clone(), ServerMsg::Rename { id: cmd, session, title });
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Rename {
+                    id: cmd,
+                    session,
+                    title,
+                },
+            );
         }
-        BrowserMsg::Move { id, agent, session, cwd } => {
+        BrowserMsg::Move {
+            id,
+            agent,
+            session,
+            cwd,
+        } => {
             let cwd = cwd.trim().to_owned();
             if cwd.is_empty() || cwd.len() > 4096 || cwd.chars().any(char::is_control) {
                 reply(&inner, browser, &id, "некорректный каталог");
                 return;
             }
             let cmd = format!("{browser}:{}", inner.id());
-            command(&mut inner, browser, id, &agent, cmd.clone(), ServerMsg::Move { id: cmd, session, cwd });
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Move {
+                    id: cmd,
+                    session,
+                    cwd,
+                },
+            );
         }
         BrowserMsg::Screens { id, agent } => {
             let cmd = format!("{browser}:{}", inner.id());
-            command(&mut inner, browser, id, &agent, cmd.clone(), ServerMsg::Screens { id: cmd });
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Screens { id: cmd },
+            );
         }
         BrowserMsg::Favorites { agent, session } => {
             if !inner.browser_owns(browser, &agent) {
@@ -463,12 +781,28 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             // Список общий для всех, кто смотрит сессию: ответ агент рассылает.
             inner.to_agent(&owner, &agent, ServerMsg::Favorites { session });
         }
-        BrowserMsg::Favorite { agent, session, item, on, ts, role, text, of } => {
+        BrowserMsg::Favorite {
+            agent,
+            session,
+            item,
+            on,
+            ts,
+            role,
+            text,
+            of,
+        } => {
             if !inner.browser_owns(browser, &agent) {
                 return;
             }
-            let bad_id = |id: &str| id.is_empty() || id.chars().count() > MAX_ITEM_ID || id.chars().any(char::is_control);
-            if bad_id(&item) || (!of.is_empty() && bad_id(&of)) || !matches!(role.as_str(), "user" | "assistant") {
+            let bad_id = |id: &str| {
+                id.is_empty()
+                    || id.chars().count() > MAX_ITEM_ID
+                    || id.chars().any(char::is_control)
+            };
+            if bad_id(&item)
+                || (!of.is_empty() && bad_id(&of))
+                || !matches!(role.as_str(), "user" | "assistant")
+            {
                 return;
             }
             let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
@@ -478,10 +812,22 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             inner.to_agent(
                 &owner,
                 &agent,
-                ServerMsg::Favorite { session, item, on, ts: ts.max(0), role, text, of },
+                ServerMsg::Favorite {
+                    session,
+                    item,
+                    on,
+                    ts: ts.max(0),
+                    role,
+                    text,
+                    of,
+                },
             );
         }
-        BrowserMsg::Draft { agent, session, text } => {
+        BrowserMsg::Draft {
+            agent,
+            session,
+            text,
+        } => {
             if !inner.browser_owns(browser, &agent) {
                 return;
             }
@@ -502,9 +848,20 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 return;
             }
             let cmd = format!("{browser}:{}", inner.id());
-            command(&mut inner, browser, id, &agent, cmd.clone(), ServerMsg::Scrolls { id: cmd, session });
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Scrolls { id: cmd, session },
+            );
         }
-        BrowserMsg::ScrollSet { agent, session, pos } => {
+        BrowserMsg::ScrollSet {
+            agent,
+            session,
+            pos,
+        } => {
             if !inner.browser_owns(browser, &agent) || !valid_session(&session) {
                 return;
             }
@@ -596,7 +953,17 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             inner.broadcast_agents();
             inner.to_agent(&owner, &agent, ServerMsg::CollapseProject { project, on });
         }
-        BrowserMsg::PromptReply { id, agent, session, prompt, kind, decision, answer, message, cancel } => {
+        BrowserMsg::PromptReply {
+            id,
+            agent,
+            session,
+            prompt,
+            kind,
+            decision,
+            answer,
+            message,
+            cancel,
+        } => {
             if !safe_id(&prompt) {
                 reply(&inner, browser, &id, "некорректный идентификатор запроса");
                 return;
@@ -628,7 +995,16 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 id,
                 &agent,
                 cmd.clone(),
-                ServerMsg::PromptReply { id: cmd, session, prompt, kind, decision, answer, message, cancel },
+                ServerMsg::PromptReply {
+                    id: cmd,
+                    session,
+                    prompt,
+                    kind,
+                    decision,
+                    answer,
+                    message,
+                    cancel,
+                },
             );
         }
         BrowserMsg::Transcribe { id, agent, audio } => {
@@ -643,14 +1019,26 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 return;
             }
             let cmd = format!("{browser}:{}", inner.id());
-            command(&mut inner, browser, id, &agent, cmd.clone(), ServerMsg::Transcribe { id: cmd, audio });
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Transcribe { id: cmd, audio },
+            );
         }
         BrowserMsg::PushSubscribe { id, sub } => {
             let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
                 return;
             };
             if app.vapid.is_none() {
-                reply(&inner, browser, &id, "уведомления не настроены на сервере (нет PANEL_VAPID_KEY)");
+                reply(
+                    &inner,
+                    browser,
+                    &id,
+                    "уведомления не настроены на сервере (нет PANEL_VAPID_KEY)",
+                );
                 return;
             }
             if !sub.valid() {
@@ -659,7 +1047,12 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             }
             // Подписку хранит агент: без агента в сети она пропала бы при перезапуске сервера.
             if inner.push_to_agents(&owner, &sub, true) == 0 {
-                reply(&inner, browser, &id, "нет агента в сети: подписку негде сохранить");
+                reply(
+                    &inner,
+                    browser,
+                    &id,
+                    "нет агента в сети: подписку негде сохранить",
+                );
                 return;
             }
             let list = inner.push.entry(owner).or_default();
@@ -681,7 +1074,11 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 list.retain(|s| s.endpoint != endpoint);
             }
             // Ключи для удаления не нужны: агент узнаёт подписку по адресу.
-            let sub = PushSub { endpoint, p256dh: String::new(), auth: String::new() };
+            let sub = PushSub {
+                endpoint,
+                p256dh: String::new(),
+                auth: String::new(),
+            };
             inner.push_to_agents(&owner, &sub, false);
             reply_ok(&inner, browser, &id);
         }
@@ -697,16 +1094,26 @@ pub(crate) fn valid_session(session: &str) -> bool {
     matches!(tool, "claude" | "opencode")
         && !id.is_empty()
         && id.len() <= 128
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn reply_ok(inner: &Inner, browser: u64, id: &str) {
     if let Some(b) = inner.browsers.get(&browser) {
-        let _ = b.tx.try_send(json!({ "t": "result", "id": id, "ok": true }).to_string());
+        let _ =
+            b.tx.try_send(json!({ "t": "result", "id": id, "ok": true }).to_string());
     }
 }
 
-pub(crate) fn command(inner: &mut Inner, browser: u64, orig_id: String, agent: &str, cmd: String, msg: ServerMsg) {
+pub(crate) fn command(
+    inner: &mut Inner,
+    browser: u64,
+    orig_id: String,
+    agent: &str,
+    cmd: String,
+    msg: ServerMsg,
+) {
     if !inner.browser_owns(browser, agent) {
         reply(inner, browser, &orig_id, "нет доступа к этому агенту");
         return;
@@ -716,7 +1123,15 @@ pub(crate) fn command(inner: &mut Inner, browser: u64, orig_id: String, agent: &
         return;
     };
     if inner.to_agent(&owner, agent, msg) {
-        inner.pending.insert(cmd, Pending { browser, id: orig_id, owner, agent: agent.to_owned() });
+        inner.pending.insert(
+            cmd,
+            Pending {
+                browser,
+                id: orig_id,
+                owner,
+                agent: agent.to_owned(),
+            },
+        );
     } else {
         reply(inner, browser, &orig_id, "агент не в сети");
     }
@@ -724,7 +1139,9 @@ pub(crate) fn command(inner: &mut Inner, browser: u64, orig_id: String, agent: &
 
 pub(crate) fn reply(inner: &Inner, browser: u64, id: &str, error: &str) {
     if let Some(b) = inner.browsers.get(&browser) {
-        let _ = b.tx.try_send(json!({ "t": "result", "id": id, "ok": false, "error": error }).to_string());
+        let _ = b
+            .tx
+            .try_send(json!({ "t": "result", "id": id, "ok": false, "error": error }).to_string());
     }
 }
 

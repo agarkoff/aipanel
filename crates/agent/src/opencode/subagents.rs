@@ -29,7 +29,9 @@ pub fn list(sessions: &Value, active: &Value, parent: &str) -> Vec<Subagent> {
         if s["parentID"].as_str() != Some(parent) {
             continue;
         }
-        let Some(id) = s["id"].as_str().filter(|id| !id.is_empty()) else { continue };
+        let Some(id) = s["id"].as_str().filter(|id| !id.is_empty()) else {
+            continue;
+        };
         let started_at = s["time"]["created"].as_i64().unwrap_or(0);
         // Счётчики сессии кумулятивные (весь прогон), поэтому выход берётся
         // целиком, без чтения сообщений и предела в страницу.
@@ -44,7 +46,8 @@ pub fn list(sessions: &Value, active: &Value, parent: &str) -> Vec<Subagent> {
             turn: tokens.is_object().then(|| TurnUsage {
                 started_at,
                 input: 0,
-                output: tokens["output"].as_u64().unwrap_or(0) + tokens["reasoning"].as_u64().unwrap_or(0),
+                output: tokens["output"].as_u64().unwrap_or(0)
+                    + tokens["reasoning"].as_u64().unwrap_or(0),
             }),
         });
     }
@@ -63,7 +66,9 @@ pub fn updated(sessions: &Value, parent: &str) -> HashMap<String, i64> {
         if s["parentID"].as_str() != Some(parent) {
             continue;
         }
-        let Some(id) = s["id"].as_str().filter(|id| !id.is_empty()) else { continue };
+        let Some(id) = s["id"].as_str().filter(|id| !id.is_empty()) else {
+            continue;
+        };
         out.insert(id.to_owned(), s["time"]["updated"].as_i64().unwrap_or(0));
     }
     out

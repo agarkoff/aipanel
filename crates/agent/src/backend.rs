@@ -29,7 +29,13 @@ pub trait Backend: Send + Sync {
     /// Следит за лентой сессии, пока задачу наблюдения не отменят.
     fn watch(&self, key: String, id: String, out: UnboundedSender<AgentMsg>) -> Fut<'_, ()>;
     /// Следит за лентой подагента `sub` сессии `id`; `key` — ключ сессии.
-    fn watch_sub(&self, key: String, id: String, sub: String, out: UnboundedSender<AgentMsg>) -> Fut<'_, ()>;
+    fn watch_sub(
+        &self,
+        key: String,
+        id: String,
+        sub: String,
+        out: UnboundedSender<AgentMsg>,
+    ) -> Fut<'_, ()>;
     /// Страница ранних сообщений; `more` — остались ли ещё более старые.
     fn older<'a>(&'a self, id: &'a str) -> Fut<'a, Result<(Vec<Item>, bool), String>>;
     /// Сообщение в сессию. `Some` возвращает элемент, который панель показывает
@@ -45,7 +51,12 @@ pub trait Backend: Send + Sync {
     fn models<'a>(&'a self, id: &'a str) -> Fut<'a, Vec<ModelInfo>>;
     /// Модели для окна новой сессии: сессии ещё нет, но каталог уже известен.
     fn launch_models<'a>(&'a self, cwd: &'a str) -> Fut<'a, Vec<ModelInfo>>;
-    fn set_model<'a>(&'a self, id: &'a str, provider: &'a str, model: &'a str) -> Fut<'a, Result<(), String>>;
+    fn set_model<'a>(
+        &'a self,
+        id: &'a str,
+        provider: &'a str,
+        model: &'a str,
+    ) -> Fut<'a, Result<(), String>>;
     fn interrupt<'a>(&'a self, id: &'a str) -> Fut<'a, Result<(), String>>;
     fn rename<'a>(&'a self, id: &'a str, title: &'a str) -> Fut<'a, Result<(), String>>;
     /// Переместить сессию в каталог `cwd`: сменить её проект. Умеют не все
@@ -53,7 +64,8 @@ pub trait Backend: Send + Sync {
     fn move_to<'a>(&'a self, id: &'a str, cwd: &'a str) -> Fut<'a, Result<(), String>>;
     fn delete<'a>(&'a self, id: &'a str, close: bool) -> Fut<'a, Result<(), String>>;
     fn close<'a>(&'a self, id: &'a str) -> Fut<'a, Result<(), String>>;
-    fn start<'a>(&'a self, cwd: &'a str, model: &'a str) -> Fut<'a, Result<Option<String>, String>>;
+    fn start<'a>(&'a self, cwd: &'a str, model: &'a str)
+        -> Fut<'a, Result<Option<String>, String>>;
     fn start_with_prompt<'a>(
         &'a self,
         cwd: &'a str,

@@ -76,7 +76,9 @@ impl Store {
 
     /// Запоминает место чтения ленты сессии и сохраняет файл.
     pub fn set_session(&mut self, session: &str, pos: ScrollPos, ts: i64) -> Result<(), String> {
-        self.file.sessions.insert(session.to_owned(), Saved { pos, ts });
+        self.file
+            .sessions
+            .insert(session.to_owned(), Saved { pos, ts });
         // Давно не тронутые места вытесняются: панель открывает всё новые
         // сессии, а файл не должен расти бесконечно.
         while self.file.sessions.len() > MAX_SCROLLS {
@@ -103,7 +105,8 @@ impl Store {
 
     fn save(&self) -> Result<(), String> {
         if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
         }
         let text = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
         // Через временный файл: оборванная запись не оставит половину состояния.
@@ -122,11 +125,19 @@ mod tests {
     fn tmp(name: &str) -> PathBuf {
         static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        std::env::temp_dir().join(format!("aipanel-scroll-{name}-{}-{n}.json", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "aipanel-scroll-{name}-{}-{n}.json",
+            std::process::id()
+        ))
     }
 
     fn pos(id: &str, off: f64, top: f64) -> ScrollPos {
-        ScrollPos { id: id.into(), off, top, end: false }
+        ScrollPos {
+            id: id.into(),
+            off,
+            top,
+            end: false,
+        }
     }
 
     #[test]
@@ -134,8 +145,19 @@ mod tests {
         let path = tmp("sessions");
         let mut store = Store::at(path.clone());
         assert!(store.session("claude:a").is_none());
-        store.set_session("claude:a", pos("m3", -12.5, 340.0), 1).unwrap();
-        store.set_session("opencode:b", ScrollPos { end: true, ..Default::default() }, 2).unwrap();
+        store
+            .set_session("claude:a", pos("m3", -12.5, 340.0), 1)
+            .unwrap();
+        store
+            .set_session(
+                "opencode:b",
+                ScrollPos {
+                    end: true,
+                    ..Default::default()
+                },
+                2,
+            )
+            .unwrap();
         // Места сессий не смешиваются и переживают перезапуск агента.
         assert_eq!(store.session("claude:a"), Some(pos("m3", -12.5, 340.0)));
         let again = Store::at(path.clone());
@@ -148,11 +170,15 @@ mod tests {
     fn keeps_newer_list_place() {
         let path = tmp("list");
         let mut store = Store::at(path.clone());
-        store.set_list(pos("row:claude\nclaude:a", 8.0, 120.0), 100).unwrap();
+        store
+            .set_list(pos("row:claude\nclaude:a", 8.0, 120.0), 100)
+            .unwrap();
         // Более старое место от агента, который был не в сети, ничего не меняет.
         store.set_list(pos("", 0.0, 0.0), 50).unwrap();
         assert_eq!(Store::at(path.clone()).list().unwrap().1, 100);
-        store.set_list(pos("row:opencode\nopencode:b", 0.0, 40.0), 200).unwrap();
+        store
+            .set_list(pos("row:opencode\nopencode:b", 0.0, 40.0), 200)
+            .unwrap();
         let (p, ts) = Store::at(path.clone()).list().unwrap();
         assert_eq!((p.id.as_str(), ts), ("row:opencode\nopencode:b", 200));
         let _ = std::fs::remove_file(&path);
@@ -166,10 +192,18 @@ mod tests {
         store.remove_session("claude:a");
         assert!(Store::at(path.clone()).session("claude:a").is_none());
         for i in 0..MAX_SCROLLS + 5 {
-            store.set_session(&format!("claude:{i}"), pos("", 0.0, i as f64), (i + 10) as i64).unwrap();
+            store
+                .set_session(
+                    &format!("claude:{i}"),
+                    pos("", 0.0, i as f64),
+                    (i + 10) as i64,
+                )
+                .unwrap();
         }
         assert_eq!(Store::at(path.clone()).session("claude:0"), None);
-        assert!(Store::at(path.clone()).session(&format!("claude:{}", MAX_SCROLLS + 4)).is_some());
+        assert!(Store::at(path.clone())
+            .session(&format!("claude:{}", MAX_SCROLLS + 4))
+            .is_some());
         let _ = std::fs::remove_file(&path);
     }
 }

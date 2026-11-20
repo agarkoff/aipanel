@@ -10,12 +10,15 @@ mod imp {
     use super::InjectMode;
     use tokio::io::AsyncWriteExt;
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, GetLastError, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE, STILL_ACTIVE},
+        Foundation::{
+            CloseHandle, GetLastError, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
+            STILL_ACTIVE,
+        },
         Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
         System::{
             Console::{
-                AttachConsole, FreeConsole, WriteConsoleInputW, INPUT_RECORD, INPUT_RECORD_0, KEY_EVENT,
-                KEY_EVENT_RECORD, KEY_EVENT_RECORD_0,
+                AttachConsole, FreeConsole, WriteConsoleInputW, INPUT_RECORD, INPUT_RECORD_0,
+                KEY_EVENT, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0,
             },
             Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
         },
@@ -60,7 +63,10 @@ mod imp {
             .kill_on_drop(true);
         no_window(&mut cmd);
         match tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
-            Ok(Ok(out)) => String::from_utf8_lossy(&out.stdout).trim().parse::<u32>().is_ok_and(|n| n > 0),
+            Ok(Ok(out)) => String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse::<u32>()
+                .is_ok_and(|n| n > 0),
             _ => false,
         }
     }
@@ -100,7 +106,9 @@ mod imp {
     }
 
     pub fn kill_pid(pid: u32) -> bool {
-        use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+        };
         unsafe {
             let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
             if h.is_null() {
@@ -149,7 +157,9 @@ mod imp {
             )
         };
         if ok == 0 {
-            return Err(format!("MiniDumpWriteDump, код {}", unsafe { GetLastError() }));
+            return Err(format!("MiniDumpWriteDump, код {}", unsafe {
+                GetLastError()
+            }));
         }
         Ok(())
     }
@@ -175,8 +185,13 @@ mod imp {
         .iter()
         .filter_map(|rel| std::fs::read_to_string(local.join(rel)).ok())
         .find_map(|text| {
-            let after = text.get(text.find("\"defaultProfile\"")? + "\"defaultProfile\"".len()..)?;
-            let value = after.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+            let after =
+                text.get(text.find("\"defaultProfile\"")? + "\"defaultProfile\"".len()..)?;
+            let value = after
+                .trim_start()
+                .strip_prefix(':')?
+                .trim_start()
+                .strip_prefix('"')?;
             Some(value[..value.find('"')?].to_owned())
         })
         .filter(|p| !p.is_empty())
@@ -242,8 +257,13 @@ mod imp {
         // открытым после ненулевого кода выхода, а обёртка закрывает его кодом 0.
         let me = std::env::current_exe().map(|p| p.to_string_lossy().into_owned());
         let wrapped: Vec<&str> = match &me {
-            Ok(exe) => [exe.as_str(), "run-window", program].into_iter().chain(args.iter().map(String::as_str)).collect(),
-            Err(_) => std::iter::once(program).chain(args.iter().map(String::as_str)).collect(),
+            Ok(exe) => [exe.as_str(), "run-window", program]
+                .into_iter()
+                .chain(args.iter().map(String::as_str))
+                .collect(),
+            Err(_) => std::iter::once(program)
+                .chain(args.iter().map(String::as_str))
+                .collect(),
         };
         for a in wrapped {
             wt.push(' ');
@@ -299,7 +319,11 @@ mod imp {
 
     /// `Some(text)` — набрать текст и нажать Enter, `None` — нажать Esc.
     pub async fn console_input(pid: u32, text: Option<&str>) -> Result<(), String> {
-        let mode = if text.is_none() { InjectMode::Esc } else { InjectMode::Text };
+        let mode = if text.is_none() {
+            InjectMode::Esc
+        } else {
+            InjectMode::Text
+        };
         run_inject(pid, mode, text.unwrap_or_default()).await
     }
 
@@ -322,7 +346,10 @@ mod imp {
                 cmd.arg("--keys");
             }
         }
-        cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
         no_window(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| e.to_string())?;
         if let Some(mut stdin) = child.stdin.take() {
@@ -355,23 +382,36 @@ mod imp {
         }
     }
 
-    unsafe fn write(handle: windows_sys::Win32::Foundation::HANDLE, records: &[INPUT_RECORD]) -> Result<(), String> {
+    unsafe fn write(
+        handle: windows_sys::Win32::Foundation::HANDLE,
+        records: &[INPUT_RECORD],
+    ) -> Result<(), String> {
         for chunk in records.chunks(512) {
             let mut written = 0u32;
             if WriteConsoleInputW(handle, chunk.as_ptr(), chunk.len() as u32, &mut written) == 0 {
-                return Err(format!("WriteConsoleInput failed, error {}", GetLastError()));
+                return Err(format!(
+                    "WriteConsoleInput failed, error {}",
+                    GetLastError()
+                ));
             }
         }
         Ok(())
     }
 
-    fn press(handle: windows_sys::Win32::Foundation::HANDLE, vk: u16, ch: u16) -> Result<(), String> {
+    fn press(
+        handle: windows_sys::Win32::Foundation::HANDLE,
+        vk: u16,
+        ch: u16,
+    ) -> Result<(), String> {
         unsafe { write(handle, &[key(vk, ch, true), key(vk, ch, false)]) }
     }
 
     /// Сценарий клавиш: между нажатиями пауза, чтобы интерфейс успел
     /// перерисоваться (иначе часть нажатий уходит не в тот пункт меню).
-    fn run_keys(handle: windows_sys::Win32::Foundation::HANDLE, keys: &[super::Key]) -> Result<(), String> {
+    fn run_keys(
+        handle: windows_sys::Win32::Foundation::HANDLE,
+        keys: &[super::Key],
+    ) -> Result<(), String> {
         use super::Key;
         for k in keys {
             match k {
@@ -400,13 +440,21 @@ mod imp {
         let esc = mode == InjectMode::Esc;
         let mut text = String::new();
         if !esc {
-            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|e| e.to_string())?;
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+                .map_err(|e| e.to_string())?;
         }
-        let keys = if mode == InjectMode::Keys { Some(super::decode_keys(&text)?) } else { None };
+        let keys = if mode == InjectMode::Keys {
+            Some(super::decode_keys(&text)?)
+        } else {
+            None
+        };
         unsafe {
             FreeConsole();
             if AttachConsole(pid) == 0 {
-                return Err(format!("cannot attach to console of pid {pid}, error {}", GetLastError()));
+                return Err(format!(
+                    "cannot attach to console of pid {pid}, error {}",
+                    GetLastError()
+                ));
             }
             let name: Vec<u16> = "CONIN$\0".encode_utf16().collect();
             let handle = CreateFileW(
@@ -419,14 +467,20 @@ mod imp {
                 std::ptr::null_mut(),
             );
             if handle == INVALID_HANDLE_VALUE {
-                return Err(format!("cannot open console input, error {}", GetLastError()));
+                return Err(format!(
+                    "cannot open console input, error {}",
+                    GetLastError()
+                ));
             }
             let result = (|| {
                 if let Some(keys) = &keys {
                     return run_keys(handle, keys);
                 }
                 if esc {
-                    return write(handle, &[key(VK_ESCAPE, 0x1B, true), key(VK_ESCAPE, 0x1B, false)]);
+                    return write(
+                        handle,
+                        &[key(VK_ESCAPE, 0x1B, true), key(VK_ESCAPE, 0x1B, false)],
+                    );
                 }
                 let text = text.replace("\r\n", "\n");
                 let text = text.trim_end_matches('\n');
@@ -445,7 +499,10 @@ mod imp {
                 write(handle, &records)?;
                 // Пауза нужна, чтобы интерфейс обработал текст до нажатия Enter.
                 std::thread::sleep(Duration::from_millis(400));
-                write(handle, &[key(VK_RETURN, 0x0D, true), key(VK_RETURN, 0x0D, false)])
+                write(
+                    handle,
+                    &[key(VK_RETURN, 0x0D, true), key(VK_RETURN, 0x0D, false)],
+                )
             })();
             CloseHandle(handle);
             FreeConsole();
@@ -478,7 +535,10 @@ mod imp {
     pub fn detach(_cmd: &mut std::process::Command) {}
 
     pub fn kill_pid(pid: u32) -> bool {
-        std::process::Command::new("kill").arg(pid.to_string()).status().is_ok_and(|s| s.success())
+        std::process::Command::new("kill")
+            .arg(pid.to_string())
+            .status()
+            .is_ok_and(|s| s.success())
     }
 
     /// Дамп процесса собирается средствами Windows; на остальных системах
@@ -561,7 +621,10 @@ pub fn decode_keys(text: &str) -> Result<Vec<Key>, String> {
                 ("k", "down") => Ok(Key::Down),
                 ("k", "enter") => Ok(Key::Enter),
                 ("k", "esc") => Ok(Key::Esc),
-                ("w", ms) => ms.parse().map(|ms: u64| Key::Wait(ms.min(5_000))).map_err(|e| e.to_string()),
+                ("w", ms) => ms
+                    .parse()
+                    .map(|ms: u64| Key::Wait(ms.min(5_000)))
+                    .map_err(|e| e.to_string()),
                 _ => Err(format!("bad key script line: {line}")),
             }
         })
@@ -583,8 +646,14 @@ mod tests {
             Key::Esc,
         ];
         assert_eq!(decode_keys(&encode_keys(&keys)).unwrap(), keys);
-        assert_eq!(decode_keys(&encode_keys(&[Key::Text("a\nb".into())])).unwrap(), [Key::Text("a b".into())]);
+        assert_eq!(
+            decode_keys(&encode_keys(&[Key::Text("a\nb".into())])).unwrap(),
+            [Key::Text("a b".into())]
+        );
         assert!(decode_keys("x y\n").is_err());
-        assert_eq!(decode_keys("t 1\r\nk down\r\n").unwrap(), [Key::Text("1".into()), Key::Down]);
+        assert_eq!(
+            decode_keys("t 1\r\nk down\r\n").unwrap(),
+            [Key::Text("1".into()), Key::Down]
+        );
     }
 }

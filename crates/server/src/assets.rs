@@ -16,32 +16,80 @@ use crate::App;
 /// Все файлы интерфейса: страница, стили, скрипты, иконки и манифест.
 pub(crate) fn router() -> Router<Arc<App>> {
     let mut router = Router::new()
-        .route("/", get(|| async { asset("text/html; charset=utf-8", INDEX_HTML) }))
-        .route("/md.js", get(|| async { asset("text/javascript; charset=utf-8", MD_JS) }))
-        .route("/hl.js", get(|| async { asset("text/javascript; charset=utf-8", HL_JS) }))
-        .route("/suggest.js", get(|| async { asset("text/javascript; charset=utf-8", SUGGEST_JS) }))
+        .route(
+            "/",
+            get(|| async { asset("text/html; charset=utf-8", INDEX_HTML) }),
+        )
+        .route(
+            "/md.js",
+            get(|| async { asset("text/javascript; charset=utf-8", MD_JS) }),
+        )
+        .route(
+            "/hl.js",
+            get(|| async { asset("text/javascript; charset=utf-8", HL_JS) }),
+        )
+        .route(
+            "/suggest.js",
+            get(|| async { asset("text/javascript; charset=utf-8", SUGGEST_JS) }),
+        )
         // Service worker для push-уведомлений: лежит в корне, чтобы его область была весь сайт.
-        .route("/sw.js", get(|| async { asset("text/javascript; charset=utf-8", SW_JS) }))
-        .route("/style.css", get(|| async { asset("text/css; charset=utf-8", STYLE_CSS) }))
+        .route(
+            "/sw.js",
+            get(|| async { asset("text/javascript; charset=utf-8", SW_JS) }),
+        )
+        .route(
+            "/style.css",
+            get(|| async { asset("text/css; charset=utf-8", STYLE_CSS) }),
+        )
         // Release Notes: статический файл, который панель читает при
         // открытии заметок (клик по имени «AiPanel»).
-        .route("/releases.md", get(|| async { asset("text/markdown; charset=utf-8", RELEASES_MD) }))
-        .route("/icon.svg", get(|| async { asset("image/svg+xml", ICON_SVG) }))
-        .route("/favicon.ico", get(|| async { asset_bytes("image/x-icon", FAVICON_ICO) }))
-        .route("/apple-touch-icon.png", get(|| async { asset_bytes("image/png", APPLE_TOUCH_ICON) }))
-        .route("/icon-192.png", get(|| async { asset_bytes("image/png", ICON_192) }))
-        .route("/icon-512.png", get(|| async { asset_bytes("image/png", ICON_512) }))
-        .route("/icon-maskable-512.png", get(|| async { asset_bytes("image/png", ICON_MASKABLE_512) }))
+        .route(
+            "/releases.md",
+            get(|| async { asset("text/markdown; charset=utf-8", RELEASES_MD) }),
+        )
+        .route(
+            "/icon.svg",
+            get(|| async { asset("image/svg+xml", ICON_SVG) }),
+        )
+        .route(
+            "/favicon.ico",
+            get(|| async { asset_bytes("image/x-icon", FAVICON_ICO) }),
+        )
+        .route(
+            "/apple-touch-icon.png",
+            get(|| async { asset_bytes("image/png", APPLE_TOUCH_ICON) }),
+        )
+        .route(
+            "/icon-192.png",
+            get(|| async { asset_bytes("image/png", ICON_192) }),
+        )
+        .route(
+            "/icon-512.png",
+            get(|| async { asset_bytes("image/png", ICON_512) }),
+        )
+        .route(
+            "/icon-maskable-512.png",
+            get(|| async { asset_bytes("image/png", ICON_MASKABLE_512) }),
+        )
         // Значок уведомления для строки состояния Android: там картинка рисуется
         // силуэтом по альфе, поэтому нужен прозрачный фон без цветной плитки.
         // Размер силуэта в строке состояния задаёт не CSS, а то, какую долю кадра
         // он занимает: рисунок увеличен в 1,5 раза (84x72 из 96x96), иначе в
         // строке он выглядел точкой.
-        .route("/badge.png", get(|| async { asset_bytes("image/png", BADGE) }))
-        .route("/app.webmanifest", get(|| async { asset("application/manifest+json", MANIFEST) }));
+        .route(
+            "/badge.png",
+            get(|| async { asset_bytes("image/png", BADGE) }),
+        )
+        .route(
+            "/app.webmanifest",
+            get(|| async { asset("application/manifest+json", MANIFEST) }),
+        );
     // Части панели — из таблицы: добавить файл значит дописать одну строку.
     for &(path, body) in SCRIPTS {
-        router = router.route(path, get(move || async move { asset("text/javascript; charset=utf-8", body) }));
+        router = router.route(
+            path,
+            get(move || async move { asset("text/javascript; charset=utf-8", body) }),
+        );
     }
     router
 }
@@ -52,21 +100,42 @@ pub(crate) const INDEX_HTML: &str = include_str!("../static/index.html");
 pub(crate) const SCRIPTS: &[(&str, &str)] = &[
     ("/app.core.js", include_str!("../static/app.core.js")),
     ("/app.boot.js", include_str!("../static/app.boot.js")),
-    ("/app.releases.js", include_str!("../static/app.releases.js")),
-    ("/app.sessions.js", include_str!("../static/app.sessions.js")),
+    (
+        "/app.releases.js",
+        include_str!("../static/app.releases.js"),
+    ),
+    (
+        "/app.sessions.js",
+        include_str!("../static/app.sessions.js"),
+    ),
     ("/app.notify.js", include_str!("../static/app.notify.js")),
     ("/app.push.js", include_str!("../static/app.push.js")),
     ("/app.feed.js", include_str!("../static/app.feed.js")),
-    ("/app.subagents.js", include_str!("../static/app.subagents.js")),
-    ("/app.favorites.js", include_str!("../static/app.favorites.js")),
+    (
+        "/app.subagents.js",
+        include_str!("../static/app.subagents.js"),
+    ),
+    (
+        "/app.favorites.js",
+        include_str!("../static/app.favorites.js"),
+    ),
     ("/app.paging.js", include_str!("../static/app.paging.js")),
     ("/app.prompts.js", include_str!("../static/app.prompts.js")),
     ("/app.tasks.js", include_str!("../static/app.tasks.js")),
-    ("/app.launch-tree.js", include_str!("../static/app.launch-tree.js")),
+    (
+        "/app.launch-tree.js",
+        include_str!("../static/app.launch-tree.js"),
+    ),
     ("/app.launch.js", include_str!("../static/app.launch.js")),
-    ("/app.commands.js", include_str!("../static/app.commands.js")),
+    (
+        "/app.commands.js",
+        include_str!("../static/app.commands.js"),
+    ),
     ("/app.voice.js", include_str!("../static/app.voice.js")),
-    ("/app.composer.js", include_str!("../static/app.composer.js")),
+    (
+        "/app.composer.js",
+        include_str!("../static/app.composer.js"),
+    ),
     ("/app.shots.js", include_str!("../static/app.shots.js")),
     ("/app.main.js", include_str!("../static/app.main.js")),
 ];
@@ -116,7 +185,11 @@ mod tests {
     /// major.minor — так же, как версия показана в панели.
     #[test]
     fn release_notes_start_with_current_version() {
-        let short: String = env!("CARGO_PKG_VERSION").split('.').take(2).collect::<Vec<_>>().join(".");
+        let short: String = env!("CARGO_PKG_VERSION")
+            .split('.')
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(".");
         let first = RELEASES_MD
             .lines()
             .find_map(|line| line.strip_prefix("## "))
@@ -141,6 +214,9 @@ mod tests {
             "у badge.png нет альфа-канала (тип цвета {})",
             BADGE[25]
         );
-        assert!(SW_JS.contains("badge: '/badge.png'"), "service worker не использует /badge.png");
+        assert!(
+            SW_JS.contains("badge: '/badge.png'"),
+            "service worker не использует /badge.png"
+        );
     }
 }

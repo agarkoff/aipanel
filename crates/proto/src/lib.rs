@@ -515,7 +515,10 @@ pub enum AgentMsg {
     /// Место прокрутки списка сессий, сохранённое на машине агента. Приходит
     /// после `Hello`: сервер не хранит диск, и после перезапуска узнаёт это
     /// место от агента. `ts` — когда его записали.
-    ListScroll { pos: ScrollPos, ts: i64 },
+    ListScroll {
+        pos: ScrollPos,
+        ts: i64,
+    },
 }
 
 /// Наибольшая длина черновика в символах. Черновик — это сообщение, которое
@@ -603,16 +606,42 @@ mod scroll_tests {
 
     #[test]
     fn cleans_place_from_browser() {
-        let ok = ScrollPos { id: "row:pc\nopencode:s1".into(), off: -12.0, top: 340.0, end: false };
+        let ok = ScrollPos {
+            id: "row:pc\nopencode:s1".into(),
+            off: -12.0,
+            top: 340.0,
+            end: false,
+        };
         assert_eq!(ok.clone().clean(), Some(ok));
         // Слишком длинный id и управляющие символы (кроме разделителя строки
         // списка) — не место чтения.
-        assert!(ScrollPos { id: "m\t1".into(), ..Default::default() }.clean().is_none());
-        assert!(ScrollPos { id: "я".repeat(MAX_SCROLL_ID + 1), ..Default::default() }.clean().is_none());
+        assert!(ScrollPos {
+            id: "m\t1".into(),
+            ..Default::default()
+        }
+        .clean()
+        .is_none());
+        assert!(ScrollPos {
+            id: "я".repeat(MAX_SCROLL_ID + 1),
+            ..Default::default()
+        }
+        .clean()
+        .is_none());
         // Бесконечность в JSON не выразить, но защита нужна и от неё.
-        assert!(ScrollPos { top: f64::NAN, ..Default::default() }.clean().is_none());
+        assert!(ScrollPos {
+            top: f64::NAN,
+            ..Default::default()
+        }
+        .clean()
+        .is_none());
         // Числа вне разумных пределов подрезаются, а не отбрасываются.
-        let big = ScrollPos { off: -1.0e9, top: 1.0e12, ..Default::default() }.clean().unwrap();
+        let big = ScrollPos {
+            off: -1.0e9,
+            top: 1.0e12,
+            ..Default::default()
+        }
+        .clean()
+        .unwrap();
         assert_eq!((big.off, big.top), (-1.0e6, 1.0e9));
     }
 }
@@ -685,11 +714,11 @@ pub const MAX_PUSH_SUBS: usize = 20;
 /// другие адреса не принимаются: иначе через подписку можно было бы заставить
 /// сервер ходить куда угодно.
 const PUSH_HOSTS: &[&str] = &[
-    "fcm.googleapis.com",          // Chrome, Edge на Android, Яндекс Браузер
-    "android.googleapis.com",      // старые подписки Chrome
-    "push.apple.com",              // Safari (web.push.apple.com)
-    "push.services.mozilla.com",   // Firefox
-    "notify.windows.com",          // Edge на Windows (*.notify.windows.com)
+    "fcm.googleapis.com",        // Chrome, Edge на Android, Яндекс Браузер
+    "android.googleapis.com",    // старые подписки Chrome
+    "push.apple.com",            // Safari (web.push.apple.com)
+    "push.services.mozilla.com", // Firefox
+    "notify.windows.com",        // Edge на Windows (*.notify.windows.com)
 ];
 
 impl PushSub {
@@ -698,7 +727,12 @@ impl PushSub {
         let Some(rest) = self.endpoint.strip_prefix("https://") else {
             return false;
         };
-        if self.endpoint.len() > 1024 || self.endpoint.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        if self.endpoint.len() > 1024
+            || self
+                .endpoint
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
             return false;
         }
         let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
@@ -707,7 +741,9 @@ impl PushSub {
             return false;
         }
         let host = host.to_ascii_lowercase();
-        let known = PUSH_HOSTS.iter().any(|h| host == *h || host.ends_with(&format!(".{h}")));
+        let known = PUSH_HOSTS
+            .iter()
+            .any(|h| host == *h || host.ends_with(&format!(".{h}")));
         let key = b64url::decode(&self.p256dh);
         let auth = b64url::decode(&self.auth);
         known
@@ -723,7 +759,11 @@ pub mod b64url {
     pub fn encode(data: &[u8]) -> String {
         let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
         for chunk in data.chunks(3) {
-            let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+            let b = [
+                chunk[0],
+                *chunk.get(1).unwrap_or(&0),
+                *chunk.get(2).unwrap_or(&0),
+            ];
             let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
             for i in 0..=chunk.len() {
                 out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
@@ -770,7 +810,11 @@ pub mod b64url {
         fn round_trip() {
             for len in 0..40 {
                 let data: Vec<u8> = (0..len).map(|i| (i * 53 + 7) as u8).collect();
-                assert_eq!(decode(&encode(&data)).as_deref(), Some(&data[..]), "len {len}");
+                assert_eq!(
+                    decode(&encode(&data)).as_deref(),
+                    Some(&data[..]),
+                    "len {len}"
+                );
             }
             assert_eq!(encode(b"\xfb\xff"), "-_8");
             assert_eq!(decode("-_8=").unwrap(), b"\xfb\xff");
@@ -788,7 +832,11 @@ mod push_tests {
     fn sub(endpoint: &str) -> PushSub {
         let mut key = vec![4u8];
         key.extend([7u8; 64]);
-        PushSub { endpoint: endpoint.into(), p256dh: b64url::encode(&key), auth: b64url::encode(&[1u8; 16]) }
+        PushSub {
+            endpoint: endpoint.into(),
+            p256dh: b64url::encode(&key),
+            auth: b64url::encode(&[1u8; 16]),
+        }
     }
 
     #[test]
@@ -817,12 +865,20 @@ mod tasks_tests {
     fn tasks_round_trip() {
         let msg = AgentMsg::Tasks {
             session: "claude:x".into(),
-            tasks: vec![BgTask { id: "b1".into(), kind: "bash".into(), title: "Сборка".into(), started_at: 5, ends_at: 0 }],
+            tasks: vec![BgTask {
+                id: "b1".into(),
+                kind: "bash".into(),
+                title: "Сборка".into(),
+                started_at: 5,
+                ends_at: 0,
+            }],
         };
         let text = serde_json::to_string(&msg).unwrap();
         assert!(text.starts_with("{\"t\":\"tasks\""), "{text}");
         let back: AgentMsg = serde_json::from_str(&text).unwrap();
-        assert!(matches!(back, AgentMsg::Tasks { tasks, .. } if tasks.len() == 1 && tasks[0].ends_at == 0));
+        assert!(
+            matches!(back, AgentMsg::Tasks { tasks, .. } if tasks.len() == 1 && tasks[0].ends_at == 0)
+        );
     }
 
     #[test]
@@ -836,7 +892,11 @@ mod tasks_tests {
                 running: true,
                 started_at: 7,
                 ended_at: 0,
-                turn: Some(TurnUsage { started_at: 7, input: 1200, output: 34 }),
+                turn: Some(TurnUsage {
+                    started_at: 7,
+                    input: 1200,
+                    output: 34,
+                }),
             }],
         };
         let text = serde_json::to_string(&msg).unwrap();
@@ -867,15 +927,29 @@ mod tasks_tests {
             if sub == "ses_child" && items[0].sub.as_deref() == Some("a031ee1e")));
 
         for msg in [
-            ServerMsg::WatchSub { session: "opencode:x".into(), sub: "ses_child".into() },
-            ServerMsg::UnwatchSub { session: "opencode:x".into(), sub: "ses_child".into() },
+            ServerMsg::WatchSub {
+                session: "opencode:x".into(),
+                sub: "ses_child".into(),
+            },
+            ServerMsg::UnwatchSub {
+                session: "opencode:x".into(),
+                sub: "ses_child".into(),
+            },
         ] {
             let text = serde_json::to_string(&msg).unwrap();
-            assert!(text.starts_with("{\"t\":\"unwatch_sub\"") || text.starts_with("{\"t\":\"watch_sub\""), "{text}");
+            assert!(
+                text.starts_with("{\"t\":\"unwatch_sub\"")
+                    || text.starts_with("{\"t\":\"watch_sub\""),
+                "{text}"
+            );
             let back: ServerMsg = serde_json::from_str(&text).unwrap();
             match (msg, back) {
-                (ServerMsg::WatchSub { sub: a, .. }, ServerMsg::WatchSub { sub: b, .. }) => assert_eq!(a, b),
-                (ServerMsg::UnwatchSub { sub: a, .. }, ServerMsg::UnwatchSub { sub: b, .. }) => assert_eq!(a, b),
+                (ServerMsg::WatchSub { sub: a, .. }, ServerMsg::WatchSub { sub: b, .. }) => {
+                    assert_eq!(a, b)
+                }
+                (ServerMsg::UnwatchSub { sub: a, .. }, ServerMsg::UnwatchSub { sub: b, .. }) => {
+                    assert_eq!(a, b)
+                }
                 _ => panic!("не тот вариант"),
             }
         }
@@ -905,7 +979,11 @@ pub mod b64 {
     pub fn encode(data: &[u8]) -> String {
         let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
         for chunk in data.chunks(3) {
-            let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+            let b = [
+                chunk[0],
+                *chunk.get(1).unwrap_or(&0),
+                *chunk.get(2).unwrap_or(&0),
+            ];
             let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
             for i in 0..4 {
                 if i <= chunk.len() {
@@ -959,7 +1037,11 @@ pub mod b64 {
         fn round_trip() {
             for len in 0..40 {
                 let data: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
-                assert_eq!(decode(&encode(&data)).as_deref(), Some(&data[..]), "len {len}");
+                assert_eq!(
+                    decode(&encode(&data)).as_deref(),
+                    Some(&data[..]),
+                    "len {len}"
+                );
             }
             assert_eq!(encode(b"Man"), "TWFu");
             assert_eq!(encode(b"Ma"), "TWE=");
@@ -981,18 +1063,37 @@ pub mod b64 {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ServerMsg {
-    Watch { session: String },
-    Unwatch { session: String },
+    Watch {
+        session: String,
+    },
+    Unwatch {
+        session: String,
+    },
     /// Догрузить более ранние элементы ленты `session`: агент присылает их
     /// ответом `AgentMsg::Older`.
-    Older { session: String },
+    Older {
+        session: String,
+    },
     /// Следить за лентой подагента `sub` сессии `session`: агент присылает её
     /// ответами `AgentMsg::SubHistory`, пока не придёт `UnwatchSub`.
-    WatchSub { session: String, sub: String },
+    WatchSub {
+        session: String,
+        sub: String,
+    },
     /// Лента подагента больше не нужна: вкладку закрыли или ушли в основную.
-    UnwatchSub { session: String, sub: String },
-    Send { id: String, session: String, text: String },
-    Interrupt { id: String, session: String },
+    UnwatchSub {
+        session: String,
+        sub: String,
+    },
+    Send {
+        id: String,
+        session: String,
+        text: String,
+    },
+    Interrupt {
+        id: String,
+        session: String,
+    },
     /// Новая сессия: `tool` — `claude` или `opencode`, `cwd` — абсолютный путь,
     /// `model` — выбранная модель (пусто — по умолчанию). `create` разрешает
     /// создать каталог, которого нет: панель спрашивает об этом после ответа
@@ -1007,9 +1108,17 @@ pub enum ServerMsg {
         create: bool,
     },
     /// Продолжить сессию `session` в другом инструменте `tool`.
-    Handoff { id: String, session: String, tool: String },
+    Handoff {
+        id: String,
+        session: String,
+        tool: String,
+    },
     /// Убрать сообщение `queue` из очереди opencode-сессии `session`.
-    CancelQueued { id: String, session: String, queue: String },
+    CancelQueued {
+        id: String,
+        session: String,
+        queue: String,
+    },
     /// Удалить сессию `session`: транскрипт Claude Code или сессию opencode.
     /// `close` — если сессия открыта или выполняется, сначала закрыть её
     /// (завершить процесс или окно), иначе удаление открытой сессии отклоняется.
@@ -1021,16 +1130,27 @@ pub enum ServerMsg {
     },
     /// Закрыть сессию `session`: завершить её окно консоли или фоновый процесс,
     /// ничего не удаляя. Переписка остаётся в списке и продолжается по `--resume`.
-    Close { id: String, session: String },
+    Close {
+        id: String,
+        session: String,
+    },
     /// Переименовать сессию `session`. Claude Code получает строку `custom-title`
     /// в транскрипте — так же, как от своего `/rename`; opencode — новый заголовок
     /// сессии через свой API. Новое имя приходит в следующем списке сессий.
-    Rename { id: String, session: String, title: String },
+    Rename {
+        id: String,
+        session: String,
+        title: String,
+    },
     /// Переместить сессию `session` в каталог `cwd` — сменить её проект.
     /// opencode умеет это своим API; Claude Code — нет: его транскрипт лежит в
     /// каталоге проекта, и ответом будет ошибка. Каталог должен существовать на
     /// машине агента.
-    Move { id: String, session: String, cwd: String },
+    Move {
+        id: String,
+        session: String,
+        cwd: String,
+    },
     /// Ответить на запрос opencode `prompt`: разрешение (`decision`), форма
     /// (`answer`) или отмена формы (`cancel`).
     PromptReply {
@@ -1049,23 +1169,40 @@ pub enum ServerMsg {
         cancel: bool,
     },
     /// Прислать команды сессии `session`: их список зависит от инструмента и каталога.
-    Commands { session: String },
+    Commands {
+        session: String,
+    },
     /// Прочитать картинку `path` с машины агента: путь из ленты сессии `session`,
     /// относительный считается от её каталога. Ответ — `AgentMsg::Image`.
-    ReadImage { id: String, session: String, path: String },
+    ReadImage {
+        id: String,
+        session: String,
+        path: String,
+    },
     /// Распознать запись `audio` (base64, формат браузера: Opus в WebM/Ogg или
     /// AAC в MP4). Распознаёт агент на своей машине, поэтому запись не уходит
     /// никуда, кроме неё. Ответ — `AgentMsg::Transcript`.
-    Transcribe { id: String, audio: String },
+    Transcribe {
+        id: String,
+        audio: String,
+    },
     /// Прислать модели, доступные сессии opencode `session`.
-    Models { session: String },
+    Models {
+        session: String,
+    },
     /// Прислать модели для запуска новой сессии `tool` в каталоге `cwd`.
-    ToolModels { id: String, tool: String, cwd: String },
+    ToolModels {
+        id: String,
+        tool: String,
+        cwd: String,
+    },
     /// Прислать сохранённые на машине агента параметры окна «Новая сессия»:
     /// последний выбранный инструмент и модель для каждого инструмента. Панель
     /// спрашивает их при открытии окна, чтобы подставить то же самое на любом
     /// устройстве, а не только там, где новую сессию уже запускали.
-    LaunchState { id: String },
+    LaunchState {
+        id: String,
+    },
     /// Прислать содержимое каталога `path` для дерева выбора папки. Пустой
     /// `path` — корни дерева.
     Dirs {
@@ -1082,10 +1219,14 @@ pub enum ServerMsg {
     },
     /// Снять экраны машины агента (все мониторы). Ответ — `AgentMsg::Screen` на
     /// каждый экран, затем `AgentMsg::Screens`.
-    Screens { id: String },
+    Screens {
+        id: String,
+    },
     /// Прислать избранные сообщения сессии `session`: они хранятся у агента,
     /// чтобы быть общими для браузеров и устройств.
-    Favorites { session: String },
+    Favorites {
+        session: String,
+    },
     /// Добавить сообщение `item` в избранное сессии `session` (`on`) или убрать
     /// его оттуда. Ответ — `AgentMsg::Favorites` с обновлённым списком. Текст и
     /// время приходят от панели: в списке нужно начало сообщения, а лента у
@@ -1105,33 +1246,56 @@ pub enum ServerMsg {
     },
     /// Сохранить подписку устройства на push-уведомления (`on`) или удалить её.
     /// Ответа нет: весь список агент присылает при подключении (`PushSubs`).
-    PushSub { sub: PushSub, on: bool },
+    PushSub {
+        sub: PushSub,
+        on: bool,
+    },
     /// Прислать состояние списка сессий: закреплённые сессии и свёрнутые
     /// проекты. Хранится у агента, поэтому одинаково во всех браузерах и
     /// устройствах. Ответ — `AgentMsg::SessionList`.
     SessionList,
     /// Закрепить сессию `session` (`on`) или открепить её. Ответ —
     /// `AgentMsg::SessionList` с обновлённым состоянием.
-    PinSession { session: String, on: bool },
+    PinSession {
+        session: String,
+        on: bool,
+    },
     /// Свернуть проект `project` (`on`) или раскрыть его. Ключ проекта —
     /// `repo:<адрес>` или `dir:<путь>`, как его считает панель. Ответ —
     /// `AgentMsg::SessionList` с обновлённым состоянием.
-    CollapseProject { project: String, on: bool },
+    CollapseProject {
+        project: String,
+        on: bool,
+    },
     /// Прислать черновик сессии `session`: он хранится у агента, чтобы быть
     /// общим для браузеров и устройств. Ответ — `AgentMsg::Draft`.
-    Drafts { session: String },
+    Drafts {
+        session: String,
+    },
     /// Сохранить черновик сессии `session` (пустой `text` — стереть). Ответ —
     /// `AgentMsg::Draft` с сохранённым текстом: он уходит всем наблюдателям,
     /// поэтому недописанное сообщение видно и на других устройствах.
-    Draft { session: String, text: String },
+    Draft {
+        session: String,
+        text: String,
+    },
     /// Прислать сохранённое место чтения ленты `session`: оно хранится у агента,
     /// чтобы сессия открывалась там, где её читали, на любом устройстве.
     /// Ответ — `AgentMsg::Scroll` для того браузера, который спросил.
-    Scrolls { id: String, session: String },
+    Scrolls {
+        id: String,
+        session: String,
+    },
     /// Запомнить место чтения ленты `session`. Ответа нет: место нужно тому, кто
     /// откроет сессию позже, а не тому, кто сейчас прокручивает.
-    ScrollSet { session: String, pos: ScrollPos },
+    ScrollSet {
+        session: String,
+        pos: ScrollPos,
+    },
     /// Запомнить место прокрутки списка сессий. `ts` — время записи (мс с эпохи
     /// Unix): по нему агенты и сервер выбирают более свежее место.
-    ListScroll { pos: ScrollPos, ts: i64 },
+    ListScroll {
+        pos: ScrollPos,
+        ts: i64,
+    },
 }

@@ -34,7 +34,10 @@ const DEAD_AFTER: Duration = Duration::from_secs(90);
 /// Время в миллисекундах с эпохи Unix: по нему сравниваются место прокрутки
 /// списка, записанное разными устройствами и агентами.
 fn unix_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 struct AgentEntry {
@@ -149,7 +152,8 @@ impl Inner {
         self.browsers
             .values()
             .filter(|b| {
-                b.owner == owner && matches!(&b.watching, Some((a, s)) if a == agent && s == session)
+                b.owner == owner
+                    && matches!(&b.watching, Some((a, s)) if a == agent && s == session)
             })
             .count()
     }
@@ -168,9 +172,10 @@ impl Inner {
 
     /// Браузеру можно работать только с агентами своего пользователя.
     fn browser_owns(&self, browser: u64, agent: &str) -> bool {
-        self.browsers
-            .get(&browser)
-            .is_some_and(|b| self.agents.contains_key(&(b.owner.clone(), agent.to_owned())))
+        self.browsers.get(&browser).is_some_and(|b| {
+            self.agents
+                .contains_key(&(b.owner.clone(), agent.to_owned()))
+        })
     }
 
     fn to_agent(&self, owner: &str, agent: &str, msg: ServerMsg) -> bool {
@@ -208,7 +213,16 @@ impl Inner {
             .collect();
         names
             .iter()
-            .filter(|name| self.to_agent(owner, name, ServerMsg::PushSub { sub: sub.clone(), on }))
+            .filter(|name| {
+                self.to_agent(
+                    owner,
+                    name,
+                    ServerMsg::PushSub {
+                        sub: sub.clone(),
+                        on,
+                    },
+                )
+            })
             .count()
     }
 
@@ -216,7 +230,9 @@ impl Inner {
     fn drop_push(&mut self, owner: &str, endpoints: &[String]) {
         let gone: Vec<PushSub> = match self.push.get_mut(owner) {
             Some(list) => {
-                let (gone, keep) = list.drain(..).partition(|s| endpoints.contains(&s.endpoint));
+                let (gone, keep) = list
+                    .drain(..)
+                    .partition(|s| endpoints.contains(&s.endpoint));
                 *list = keep;
                 gone
             }
@@ -253,7 +269,14 @@ impl Inner {
         // больше не нужно, если её не смотрит никто другой.
         if let Some(sub) = sub {
             if self.sub_watchers(&owner, &agent, &session, &sub) == 0 {
-                self.to_agent(&owner, &agent, ServerMsg::UnwatchSub { session: session.clone(), sub });
+                self.to_agent(
+                    &owner,
+                    &agent,
+                    ServerMsg::UnwatchSub {
+                        session: session.clone(),
+                        sub,
+                    },
+                );
             }
         }
         if self.watchers(&owner, &agent, &session) == 0 {
@@ -299,7 +322,9 @@ impl App {
             return None;
         }
         let now = unix_now();
-        if issued > now.saturating_add(SESSION_SKEW) || now.saturating_sub(issued) > SESSION_LIFETIME {
+        if issued > now.saturating_add(SESSION_SKEW)
+            || now.saturating_sub(issued) > SESSION_LIFETIME
+        {
             return None;
         }
         let name = String::from_utf8(hex_decode(name_hex)?).ok()?;
@@ -367,7 +392,10 @@ async fn main() {
         inner: Mutex::new(Inner::default()),
         users: auth::load_users(),
         vapid: push::load_vapid(),
-        vapid_contact: std::env::var("PANEL_VAPID_SUB").ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
+        vapid_contact: std::env::var("PANEL_VAPID_SUB")
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty()),
     });
     let bind = std::env::var("BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
 
@@ -434,7 +462,9 @@ mod tests {
         assert!(parse_users("").is_err());
         assert!(parse_users("[]").is_err());
         assert!(parse_users("{}").is_err());
-        assert!(parse_users(r#"{"": {"password": "long-enough", "token": "0123456789"}}"#).is_err());
+        assert!(
+            parse_users(r#"{"": {"password": "long-enough", "token": "0123456789"}}"#).is_err()
+        );
         assert!(parse_users(r#"{"a": {"password": "short", "token": "0123456789"}}"#).is_err());
         assert!(parse_users(r#"{"a": {"password": "long-enough", "token": "short"}}"#).is_err());
     }
@@ -469,7 +499,12 @@ mod tests {
     }"#;
 
     fn app_with(raw: &str) -> App {
-        App { inner: Mutex::new(Inner::default()), users: parse_users(raw).unwrap(), vapid: None, vapid_contact: None }
+        App {
+            inner: Mutex::new(Inner::default()),
+            users: parse_users(raw).unwrap(),
+            vapid: None,
+            vapid_contact: None,
+        }
     }
 
     #[test]
@@ -480,7 +515,10 @@ mod tests {
         };
         // Новый экземпляр приложения — это и есть перезапуск после передеплоя.
         let restarted = app_with(SESSION_USERS);
-        assert_eq!(restarted.user_for_session(&cookie).as_deref(), Some("alice"));
+        assert_eq!(
+            restarted.user_for_session(&cookie).as_deref(),
+            Some("alice")
+        );
     }
 
     #[test]
@@ -492,8 +530,16 @@ mod tests {
 
         // Имя подменили, подпись осталась от alice.
         let forged = good.replacen(&hex_encode(b"alice"), &hex_encode(b"bob"), 1);
-        assert_eq!(app.user_for_session(&forged), None, "принята подпись от другого имени");
-        assert_eq!(app.user_for_session(&format!("{good}0")), None, "принята подправленная подпись");
+        assert_eq!(
+            app.user_for_session(&forged),
+            None,
+            "принята подпись от другого имени"
+        );
+        assert_eq!(
+            app.user_for_session(&format!("{good}0")),
+            None,
+            "принята подправленная подпись"
+        );
         assert_eq!(app.user_for_session("мусор"), None);
         assert_eq!(
             app.user_for_session(&session_cookie(&app.users["alice"], "ghost", now)),
@@ -504,7 +550,11 @@ mod tests {
         let old = session_cookie(&app.users["alice"], "alice", now - SESSION_LIFETIME - 1);
         assert_eq!(app.user_for_session(&old), None, "принят просроченный вход");
         let future = session_cookie(&app.users["alice"], "alice", now + SESSION_SKEW + 60);
-        assert_eq!(app.user_for_session(&future), None, "принят вход из будущего");
+        assert_eq!(
+            app.user_for_session(&future),
+            None,
+            "принят вход из будущего"
+        );
     }
 
     #[test]
@@ -515,9 +565,17 @@ mod tests {
             session_cookie(&app.users["alice"], "alice", now)
         };
         let changed = SESSION_USERS.replace("alice-pass", "alice-pass-2");
-        assert_eq!(app_with(&changed).user_for_session(&cookie), None, "вход пережил смену пароля");
+        assert_eq!(
+            app_with(&changed).user_for_session(&cookie),
+            None,
+            "вход пережил смену пароля"
+        );
         let changed = SESSION_USERS.replace("alice-token", "alice-token-2");
-        assert_eq!(app_with(&changed).user_for_session(&cookie), None, "вход пережил смену токена");
+        assert_eq!(
+            app_with(&changed).user_for_session(&cookie),
+            None,
+            "вход пережил смену токена"
+        );
     }
 
     fn entry() -> AgentEntry {
@@ -549,14 +607,23 @@ mod tests {
     fn session_list_state_reaches_browsers() {
         let mut inner = Inner::default();
         inner.agents.insert(("alice".into(), "pc".into()), entry());
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
         on_agent_msg(
             &app,
             "alice",
             "pc",
-            AgentMsg::SessionList { pins: vec!["claude:a".into()], closed: vec!["dir:c:\\api".into()] },
+            AgentMsg::SessionList {
+                pins: vec!["claude:a".into()],
+                closed: vec!["dir:c:\\api".into()],
+            },
         );
-        let json: serde_json::Value = serde_json::from_str(&app.lock().agents_json("alice")).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&app.lock().agents_json("alice")).unwrap();
         assert_eq!(json["agents"][0]["pins"][0], "claude:a");
         assert_eq!(json["agents"][0]["closed"][0], "dir:c:\\api");
     }
@@ -565,15 +632,38 @@ mod tests {
     fn pin_and_collapse_apply_before_agent_answers() {
         let (tx, mut rx) = mpsc::channel::<String>(8);
         let mut inner = Inner::default();
-        inner.agents.insert(("alice".into(), "pc".into()), AgentEntry { tx: None, ..entry() });
-        inner.browsers.insert(1, BrowserEntry { tx, owner: "alice".into(), watching: None, sub: None });
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: None,
+                ..entry()
+            },
+        );
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
         let key = ("alice".to_string(), "pc".to_string());
 
         on_browser_msg(
             &app,
             1,
-            BrowserMsg::PinSession { agent: "pc".into(), session: "claude:s1".into(), on: true },
+            BrowserMsg::PinSession {
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                on: true,
+            },
         );
         // Панель видит закреп сразу: рассылка ушла раньше, чем ответил агент,
         // иначе следующий скан со старым состоянием снял бы закреп на глазах.
@@ -584,20 +674,32 @@ mod tests {
         on_browser_msg(
             &app,
             1,
-            BrowserMsg::PinSession { agent: "pc".into(), session: "claude:s1".into(), on: false },
+            BrowserMsg::PinSession {
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                on: false,
+            },
         );
         assert!(app.lock().agents[&key].pins.is_empty());
 
         on_browser_msg(
             &app,
             1,
-            BrowserMsg::CollapseProject { agent: "pc".into(), project: "dir:c:\\api".into(), on: true },
+            BrowserMsg::CollapseProject {
+                agent: "pc".into(),
+                project: "dir:c:\\api".into(),
+                on: true,
+            },
         );
         assert_eq!(app.lock().agents[&key].closed, ["dir:c:\\api"]);
         on_browser_msg(
             &app,
             1,
-            BrowserMsg::CollapseProject { agent: "pc".into(), project: "dir:c:\\api".into(), on: false },
+            BrowserMsg::CollapseProject {
+                agent: "pc".into(),
+                project: "dir:c:\\api".into(),
+                on: false,
+            },
         );
         assert!(app.lock().agents[&key].closed.is_empty());
     }
@@ -605,19 +707,30 @@ mod tests {
     #[test]
     fn browser_owns_only_its_agents() {
         let mut inner = Inner::default();
-        inner.agents.insert(("alice".into(), "alice-pc".into()), entry());
-        inner.agents.insert(("bob".into(), "bob-pc".into()), entry());
+        inner
+            .agents
+            .insert(("alice".into(), "alice-pc".into()), entry());
+        inner
+            .agents
+            .insert(("bob".into(), "bob-pc".into()), entry());
         let (tx, _rx) = mpsc::channel::<String>(1);
         inner.browsers.insert(
             1,
-            BrowserEntry { tx, owner: "alice".into(), watching: None, sub: None },
+            BrowserEntry {
+                tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
         );
 
         assert!(inner.browser_owns(1, "alice-pc"));
         assert!(!inner.browser_owns(1, "bob-pc"));
         assert!(!inner.browser_owns(2, "alice-pc"));
         // Одинаковое имя агента у разных пользователей не считается чужим.
-        inner.agents.insert(("bob".into(), "alice-pc".into()), entry());
+        inner
+            .agents
+            .insert(("bob".into(), "alice-pc".into()), entry());
         assert!(inner.browser_owns(1, "alice-pc"));
     }
 
@@ -631,18 +744,29 @@ mod tests {
 
     #[test]
     fn push_events_on_waiting_and_turn_end() {
-        let old = [session("a", "busy"), session("b", "idle"), session("c", "busy"), session("d", "busy")];
-        let new = [
-            session("a", "idle"),     // ход кончился
-            session("b", "waiting"),  // просит выбор
-            session("c", "busy"),     // без изменений
-            session("d", "stopped"),  // окно закрыли — не повод звать
-            session("e", "waiting"),  // новая сессия: прошлого статуса нет
+        let old = [
+            session("a", "busy"),
+            session("b", "idle"),
+            session("c", "busy"),
+            session("d", "busy"),
         ];
-        let got: Vec<_> = crate::push::status_events(&old, &new).into_iter().map(|e| (e.session, e.waiting)).collect();
+        let new = [
+            session("a", "idle"),    // ход кончился
+            session("b", "waiting"), // просит выбор
+            session("c", "busy"),    // без изменений
+            session("d", "stopped"), // окно закрыли — не повод звать
+            session("e", "waiting"), // новая сессия: прошлого статуса нет
+        ];
+        let got: Vec<_> = crate::push::status_events(&old, &new)
+            .into_iter()
+            .map(|e| (e.session, e.waiting))
+            .collect();
         assert_eq!(got, [("a".to_string(), false), ("b".to_string(), true)]);
-        let payload: serde_json::Value =
-            serde_json::from_str(&crate::push::payload("pc", &crate::push::status_events(&old, &new)[1])).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(&crate::push::payload(
+            "pc",
+            &crate::push::status_events(&old, &new)[1],
+        ))
+        .unwrap();
         assert_eq!(payload["title"], "t-b");
         assert_eq!(payload["body"], "pc · сессия ждёт ответа");
         assert_eq!(payload["tag"], "aipanel:pc:b");
@@ -672,7 +796,8 @@ mod tests {
             &[session("opencode:s1", "idle")],
         )
         .remove(0);
-        let shown: serde_json::Value = serde_json::from_str(&crate::push::payload("pc", &e)).unwrap();
+        let shown: serde_json::Value =
+            serde_json::from_str(&crate::push::payload("pc", &e)).unwrap();
         let closed: serde_json::Value =
             serde_json::from_str(&crate::push::dismiss_payload("pc", "opencode:s1")).unwrap();
         assert_eq!(shown["tag"], closed["tag"]);
@@ -695,35 +820,85 @@ mod tests {
     fn push_subs_merge_across_agents() {
         let (tx, mut rx) = mpsc::channel::<ServerMsg>(8);
         let mut inner = Inner::default();
-        inner.agents.insert(("alice".into(), "pc".into()), AgentEntry { tx: Some(tx), ..entry() });
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(tx),
+                ..entry()
+            },
+        );
         inner.push.insert("alice".into(), vec![push_sub("phone")]);
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
 
         let mut bad = push_sub("evil");
         bad.endpoint = "https://example.com/x".into();
-        on_agent_msg(&app, "alice", "pc", AgentMsg::PushSubs { subs: vec![push_sub("laptop"), bad] });
-        let endpoints: Vec<_> = app.lock().push["alice"].iter().map(|s| s.endpoint.clone()).collect();
-        assert_eq!(endpoints, [push_sub("phone").endpoint, push_sub("laptop").endpoint]);
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::PushSubs {
+                subs: vec![push_sub("laptop"), bad],
+            },
+        );
+        let endpoints: Vec<_> = app.lock().push["alice"]
+            .iter()
+            .map(|s| s.endpoint.clone())
+            .collect();
+        assert_eq!(
+            endpoints,
+            [push_sub("phone").endpoint, push_sub("laptop").endpoint]
+        );
         match rx.try_recv().unwrap() {
             ServerMsg::PushSub { sub, on } => assert!(on && sub == push_sub("phone")),
             other => panic!("{other:?}"),
         }
         assert!(rx.try_recv().is_err());
         // Без ключа VAPID смена статуса уведомлений не порождает.
-        assert!(on_agent_msg(&app, "alice", "pc", AgentMsg::Sessions { sessions: vec![session("a", "busy")] }).is_none());
-        assert!(on_agent_msg(&app, "alice", "pc", AgentMsg::Sessions { sessions: vec![session("a", "idle")] }).is_none());
+        assert!(on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Sessions {
+                sessions: vec![session("a", "busy")]
+            }
+        )
+        .is_none());
+        assert!(on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Sessions {
+                sessions: vec![session("a", "idle")]
+            }
+        )
+        .is_none());
     }
 
     #[test]
     fn dead_push_subs_are_dropped_everywhere() {
         let (tx, mut rx) = mpsc::channel::<ServerMsg>(8);
         let mut inner = Inner::default();
-        inner.agents.insert(("alice".into(), "pc".into()), AgentEntry { tx: Some(tx), ..entry() });
-        inner.push.insert("alice".into(), vec![push_sub("phone"), push_sub("old")]);
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(tx),
+                ..entry()
+            },
+        );
+        inner
+            .push
+            .insert("alice".into(), vec![push_sub("phone"), push_sub("old")]);
         inner.drop_push("alice", &[push_sub("old").endpoint]);
         assert_eq!(inner.push["alice"], [push_sub("phone")]);
         match rx.try_recv().unwrap() {
-            ServerMsg::PushSub { sub, on } => assert!(!on && sub.endpoint == push_sub("old").endpoint),
+            ServerMsg::PushSub { sub, on } => {
+                assert!(!on && sub.endpoint == push_sub("old").endpoint)
+            }
             other => panic!("{other:?}"),
         }
     }
@@ -751,7 +926,12 @@ mod tests {
                 sub: None,
             },
         );
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
 
         on_agent_msg(
             &app,
@@ -766,7 +946,10 @@ mod tests {
             },
         );
         let msg = rx.try_recv().unwrap();
-        assert!(msg.contains("\"t\":\"commands\"") && msg.contains("init"), "{msg}");
+        assert!(
+            msg.contains("\"t\":\"commands\"") && msg.contains("init"),
+            "{msg}"
+        );
         assert!(other_rx.try_recv().is_err(), "список ушёл в чужую сессию");
     }
 
@@ -793,7 +976,12 @@ mod tests {
                 sub: None,
             },
         );
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
 
         on_agent_msg(
             &app,
@@ -811,8 +999,14 @@ mod tests {
             },
         );
         let msg = rx.try_recv().unwrap();
-        assert!(msg.contains("\"t\":\"favorites\"") && msg.contains("ответ в избранном"), "{msg}");
-        assert!(other_rx.try_recv().is_err(), "избранное ушло в чужую сессию");
+        assert!(
+            msg.contains("\"t\":\"favorites\"") && msg.contains("ответ в избранном"),
+            "{msg}"
+        );
+        assert!(
+            other_rx.try_recv().is_err(),
+            "избранное ушло в чужую сессию"
+        );
     }
 
     #[test]
@@ -842,12 +1036,21 @@ mod tests {
                 sub: None,
             },
         );
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
 
         on_browser_msg(
             &app,
             1,
-            BrowserMsg::Scroll { id: "1".into(), agent: "pc".into(), session: "opencode:s1".into() },
+            BrowserMsg::Scroll {
+                id: "1".into(),
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+            },
         );
         let ServerMsg::Scrolls { id, session } = agent_rx.try_recv().unwrap() else {
             panic!("агенту ушёл не запрос места чтения");
@@ -860,12 +1063,23 @@ mod tests {
             AgentMsg::Scroll {
                 id,
                 session,
-                pos: Some(ScrollPos { id: "m7".into(), off: -12.0, top: 640.0, end: false }),
+                pos: Some(ScrollPos {
+                    id: "m7".into(),
+                    off: -12.0,
+                    top: 640.0,
+                    end: false,
+                }),
             },
         );
         let msg = brx.try_recv().unwrap();
-        assert!(msg.contains("\"t\":\"scroll\"") && msg.contains("\"id\":\"m7\""), "{msg}");
-        assert!(other_rx.try_recv().is_err(), "место чтения получил чужой браузер");
+        assert!(
+            msg.contains("\"t\":\"scroll\"") && msg.contains("\"id\":\"m7\""),
+            "{msg}"
+        );
+        assert!(
+            other_rx.try_recv().is_err(),
+            "место чтения получил чужой браузер"
+        );
     }
 
     #[test]
@@ -881,14 +1095,32 @@ mod tests {
         second.tx = Some(a2);
         inner.agents.insert(("alice".into(), "pc".into()), first);
         inner.agents.insert(("alice".into(), "pc2".into()), second);
-        inner.browsers.insert(1, BrowserEntry { tx: btx, owner: "alice".into(), watching: None, sub: None });
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
 
         on_browser_msg(
             &app,
             1,
             BrowserMsg::ListScroll {
-                pos: ScrollPos { id: "row:pc\nopencode:s1".into(), off: 4.0, top: 900.0, end: false },
+                pos: ScrollPos {
+                    id: "row:pc\nopencode:s1".into(),
+                    off: 4.0,
+                    top: 900.0,
+                    end: false,
+                },
             },
         );
         for rx in [&mut r1, &mut r2] {
@@ -899,7 +1131,8 @@ mod tests {
             assert!(ts > 0);
         }
         // Новый браузер получает место списка вместе со списком агентов.
-        let json: serde_json::Value = serde_json::from_str(&app.lock().agents_json("alice")).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&app.lock().agents_json("alice")).unwrap();
         assert_eq!(json["scroll"]["id"], "row:pc\nopencode:s1");
         assert_eq!(json["scroll"]["top"], 900.0);
     }
@@ -921,7 +1154,12 @@ mod tests {
                 sub: None,
             },
         );
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
 
         let toggle = |role: &str, text: &str| BrowserMsg::Favorite {
             agent: "pc".into(),
@@ -935,27 +1173,42 @@ mod tests {
         };
         // Служебная строка ленты в избранное не попадает: агенту ничего не уходит.
         on_browser_msg(&app, 1, toggle("tool_use", "вызов"));
-        assert!(agent_rx.try_recv().is_err(), "служебное сообщение ушло агенту");
+        assert!(
+            agent_rx.try_recv().is_err(),
+            "служебное сообщение ушло агенту"
+        );
         // Фрагмент со ссылкой на сообщение с управляющими символами — тоже нет.
         let mut part = toggle("user", "кусок");
         if let BrowserMsg::Favorite { of, .. } = &mut part {
             *of = "m\n1".into();
         }
         on_browser_msg(&app, 1, part);
-        assert!(agent_rx.try_recv().is_err(), "фрагмент с плохой ссылкой ушёл агенту");
+        assert!(
+            agent_rx.try_recv().is_err(),
+            "фрагмент с плохой ссылкой ушёл агенту"
+        );
         let mut part = toggle("assistant", "кусок");
         if let BrowserMsg::Favorite { of, .. } = &mut part {
             *of = "m1".into();
         }
         on_browser_msg(&app, 1, part);
         match agent_rx.try_recv().unwrap() {
-            ServerMsg::Favorite { of, text, .. } => assert_eq!((of.as_str(), text.as_str()), ("m1", "кусок")),
+            ServerMsg::Favorite { of, text, .. } => {
+                assert_eq!((of.as_str(), text.as_str()), ("m1", "кусок"))
+            }
             other => panic!("агенту ушло не избранное: {other:?}"),
         }
 
         on_browser_msg(&app, 1, toggle("user", &"я".repeat(MAX_FAVORITE_TEXT + 50)));
         match agent_rx.try_recv().unwrap() {
-            ServerMsg::Favorite { item, on, ts, role, text, .. } => {
+            ServerMsg::Favorite {
+                item,
+                on,
+                ts,
+                role,
+                text,
+                ..
+            } => {
                 assert_eq!(item, "m1");
                 assert!(on);
                 assert_eq!(ts, 0, "время раньше эпохи");
@@ -989,7 +1242,12 @@ mod tests {
                 sub: None,
             },
         );
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
 
         on_agent_msg(
             &app,
@@ -1011,9 +1269,15 @@ mod tests {
             },
         );
         let msg = rx.try_recv().unwrap();
-        assert!(msg.contains("\"t\":\"older\"") && msg.contains("\"more\":true"), "{msg}");
+        assert!(
+            msg.contains("\"t\":\"older\"") && msg.contains("\"more\":true"),
+            "{msg}"
+        );
         assert!(msg.contains("первый"), "{msg}");
-        assert!(other_rx.try_recv().is_err(), "ранние сообщения ушли в чужую сессию");
+        assert!(
+            other_rx.try_recv().is_err(),
+            "ранние сообщения ушли в чужую сессию"
+        );
     }
 
     #[test]
@@ -1051,7 +1315,12 @@ mod tests {
                 sub: Some("a1".into()),
             },
         );
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
 
         on_agent_msg(
             &app,
@@ -1075,10 +1344,19 @@ mod tests {
             },
         );
         let msg = rx.try_recv().unwrap();
-        assert!(msg.contains("\"t\":\"sub_history\"") && msg.contains("итог подагента"), "{msg}");
+        assert!(
+            msg.contains("\"t\":\"sub_history\"") && msg.contains("итог подагента"),
+            "{msg}"
+        );
         assert!(msg.contains("\"sub\":\"a1\""), "{msg}");
-        assert!(main_rx.try_recv().is_err(), "лента подагента ушла в основную вкладку");
-        assert!(other_rx.try_recv().is_err(), "лента подагента ушла в чужую сессию");
+        assert!(
+            main_rx.try_recv().is_err(),
+            "лента подагента ушла в основную вкладку"
+        );
+        assert!(
+            other_rx.try_recv().is_err(),
+            "лента подагента ушла в чужую сессию"
+        );
     }
 
     #[test]
@@ -1086,7 +1364,13 @@ mod tests {
         let (tx, mut rx) = mpsc::channel::<ServerMsg>(4);
         let (browser, _browser_rx) = mpsc::channel::<String>(1);
         let mut inner = Inner::default();
-        inner.agents.insert(("alice".into(), "pc".into()), AgentEntry { tx: Some(tx), ..entry() });
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(tx),
+                ..entry()
+            },
+        );
         inner.browsers.insert(
             1,
             BrowserEntry {
@@ -1096,24 +1380,44 @@ mod tests {
                 sub: None,
             },
         );
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
 
         on_browser_msg(
             &app,
             1,
-            BrowserMsg::WatchSub { agent: "pc".into(), session: "claude:s1".into(), sub: "a1".into() },
+            BrowserMsg::WatchSub {
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                sub: "a1".into(),
+            },
         );
         assert!(
             matches!(rx.try_recv().unwrap(), ServerMsg::WatchSub { sub, .. } if sub == "a1"),
             "агент не получил подписку на ленту подагента"
         );
-        assert_eq!(app.lock().browsers.get(&1).and_then(|b| b.sub.clone()).as_deref(), Some("a1"));
+        assert_eq!(
+            app.lock()
+                .browsers
+                .get(&1)
+                .and_then(|b| b.sub.clone())
+                .as_deref(),
+            Some("a1")
+        );
 
         // Панель сменили: прежняя отписка уходит агенту до новой подписки.
         on_browser_msg(
             &app,
             1,
-            BrowserMsg::WatchSub { agent: "pc".into(), session: "claude:s1".into(), sub: "a2".into() },
+            BrowserMsg::WatchSub {
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                sub: "a2".into(),
+            },
         );
         assert!(matches!(rx.try_recv().unwrap(), ServerMsg::UnwatchSub { sub, .. } if sub == "a1"));
         assert!(matches!(rx.try_recv().unwrap(), ServerMsg::WatchSub { sub, .. } if sub == "a2"));
@@ -1122,7 +1426,11 @@ mod tests {
         on_browser_msg(
             &app,
             1,
-            BrowserMsg::UnwatchSub { agent: "pc".into(), session: "claude:s1".into(), sub: "a1".into() },
+            BrowserMsg::UnwatchSub {
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                sub: "a1".into(),
+            },
         );
         assert!(rx.try_recv().is_err());
 
@@ -1130,7 +1438,11 @@ mod tests {
         on_browser_msg(
             &app,
             1,
-            BrowserMsg::UnwatchSub { agent: "pc".into(), session: "claude:s1".into(), sub: "a2".into() },
+            BrowserMsg::UnwatchSub {
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                sub: "a2".into(),
+            },
         );
         assert!(matches!(rx.try_recv().unwrap(), ServerMsg::UnwatchSub { sub, .. } if sub == "a2"));
         assert!(app.lock().browsers.get(&1).is_some_and(|b| b.sub.is_none()));
@@ -1143,7 +1455,10 @@ mod tests {
         let mut inner = Inner::default();
         inner.agents.insert(
             ("alice".into(), "pc".into()),
-            AgentEntry { tx: Some(tx), ..entry() },
+            AgentEntry {
+                tx: Some(tx),
+                ..entry()
+            },
         );
         inner.browsers.insert(
             1,
@@ -1154,15 +1469,26 @@ mod tests {
                 sub: None,
             },
         );
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
 
         on_browser_msg(
             &app,
             1,
-            BrowserMsg::Older { agent: "pc".into(), session: "opencode:s1".into() },
+            BrowserMsg::Older {
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+            },
         );
         let msg = rx.try_recv().unwrap();
-        assert!(matches!(msg, ServerMsg::Older { session } if session == "opencode:s1"), "агент не получил запрос");
+        assert!(
+            matches!(msg, ServerMsg::Older { session } if session == "opencode:s1"),
+            "агент не получил запрос"
+        );
     }
 
     #[test]
@@ -1170,22 +1496,46 @@ mod tests {
         let (tx, mut rx) = mpsc::channel::<ServerMsg>(4);
         let (browser, mut browser_rx) = mpsc::channel::<String>(4);
         let mut inner = Inner::default();
-        inner.agents.insert(("alice".into(), "pc".into()), AgentEntry { tx: Some(tx), ..entry() });
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(tx),
+                ..entry()
+            },
+        );
         inner.browsers.insert(
             1,
-            BrowserEntry { tx: browser, owner: "alice".into(), watching: None, sub: None },
+            BrowserEntry {
+                tx: browser,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
         );
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
 
         // Пустой каталог до агента не доходит: панель сразу получает ошибку.
         on_browser_msg(
             &app,
             1,
-            BrowserMsg::Move { id: "c1".into(), agent: "pc".into(), session: "opencode:s1".into(), cwd: "  ".into() },
+            BrowserMsg::Move {
+                id: "c1".into(),
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+                cwd: "  ".into(),
+            },
         );
         assert!(rx.try_recv().is_err(), "пустой каталог ушёл агенту");
         let answer = browser_rx.try_recv().unwrap();
-        assert!(answer.contains("\"ok\":false") && answer.contains("некорректный каталог"), "{answer}");
+        assert!(
+            answer.contains("\"ok\":false") && answer.contains("некорректный каталог"),
+            "{answer}"
+        );
 
         // Каталог доходит до агента без пробелов вокруг: он его и проверяет на диске.
         on_browser_msg(
@@ -1200,7 +1550,10 @@ mod tests {
         );
         match rx.try_recv().unwrap() {
             ServerMsg::Move { session, cwd, .. } => {
-                assert_eq!((session.as_str(), cwd.as_str()), ("opencode:s1", "C:\\work\\docs"))
+                assert_eq!(
+                    (session.as_str(), cwd.as_str()),
+                    ("opencode:s1", "C:\\work\\docs")
+                )
             }
             other => panic!("{other:?}"),
         }
@@ -1212,7 +1565,12 @@ mod tests {
         let mut inner = Inner::default();
         inner.browsers.insert(
             1,
-            BrowserEntry { tx, owner: "alice".into(), watching: None, sub: None },
+            BrowserEntry {
+                tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
         );
         inner.pending.insert(
             "srv:1".into(),
@@ -1234,16 +1592,30 @@ mod tests {
             &app,
             "bob",
             "pc",
-            AgentMsg::Result { id: "srv:1".into(), ok: true, error: None, session: None },
+            AgentMsg::Result {
+                id: "srv:1".into(),
+                ok: true,
+                error: None,
+                session: None,
+            },
         );
         assert!(rx.try_recv().is_err(), "чужой агент получил ответ браузеру");
-        assert_eq!(app.lock().pending.len(), 1, "ответ чужого агента снял ожидание");
+        assert_eq!(
+            app.lock().pending.len(),
+            1,
+            "ответ чужого агента снял ожидание"
+        );
 
         on_agent_msg(
             &app,
             "alice",
             "pc",
-            AgentMsg::Result { id: "srv:1".into(), ok: true, error: None, session: None },
+            AgentMsg::Result {
+                id: "srv:1".into(),
+                ok: true,
+                error: None,
+                session: None,
+            },
         );
         assert!(rx.try_recv().unwrap().contains("\"id\":\"x\""));
         assert!(app.lock().pending.is_empty());
@@ -1253,8 +1625,20 @@ mod tests {
     fn image_answer_only_from_asked_agent_and_known_type() {
         let (tx, mut rx) = oneshot::channel();
         let mut inner = Inner::default();
-        inner.images.insert("img:1".into(), ImageWait { owner: "alice".into(), agent: "pc".into(), tx });
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        inner.images.insert(
+            "img:1".into(),
+            ImageWait {
+                owner: "alice".into(),
+                agent: "pc".into(),
+                tx,
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
         let png = AgentMsg::Image {
             id: "img:1".into(),
             mime: "image/png".into(),
@@ -1265,17 +1649,35 @@ mod tests {
         on_agent_msg(&app, "bob", "pc", png.clone());
         assert!(rx.try_recv().is_err(), "картинку принял чужой агент");
         on_agent_msg(&app, "alice", "pc", png);
-        assert_eq!(rx.try_recv().unwrap(), Ok(("image/png".to_string(), b"\x89PNG".to_vec())));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            Ok(("image/png".to_string(), b"\x89PNG".to_vec()))
+        );
 
         let (tx, mut rx) = oneshot::channel();
-        app.lock().images.insert("img:2".into(), ImageWait { owner: "alice".into(), agent: "pc".into(), tx });
+        app.lock().images.insert(
+            "img:2".into(),
+            ImageWait {
+                owner: "alice".into(),
+                agent: "pc".into(),
+                tx,
+            },
+        );
         on_agent_msg(
             &app,
             "alice",
             "pc",
-            AgentMsg::Image { id: "img:2".into(), mime: "text/html".into(), data: "PGI+".into(), error: None },
+            AgentMsg::Image {
+                id: "img:2".into(),
+                mime: "text/html".into(),
+                data: "PGI+".into(),
+                error: None,
+            },
         );
-        assert!(rx.try_recv().unwrap().is_err(), "пропущен не-картиночный тип");
+        assert!(
+            rx.try_recv().unwrap().is_err(),
+            "пропущен не-картиночный тип"
+        );
     }
 
     /// Распознанный текст — ответ на команду одного браузера: другому агенту и
@@ -1285,34 +1687,70 @@ mod tests {
     fn transcript_reaches_only_the_browser_that_asked() {
         let (tx, mut rx) = mpsc::channel::<String>(4);
         let mut inner = Inner::default();
-        inner.browsers.insert(1, BrowserEntry { tx, owner: "alice".into(), watching: None, sub: None });
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
         inner.pending.insert(
             "srv:7".into(),
-            Pending { browser: 1, id: "v".into(), owner: "alice".into(), agent: "pc".into() },
+            Pending {
+                browser: 1,
+                id: "v".into(),
+                owner: "alice".into(),
+                agent: "pc".into(),
+            },
         );
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
 
         // Тот же владелец, но не та машина: текст не пересылается.
         on_agent_msg(
             &app,
             "alice",
             "laptop",
-            AgentMsg::Transcript { id: "srv:7".into(), text: "привет".into(), error: None },
+            AgentMsg::Transcript {
+                id: "srv:7".into(),
+                text: "привет".into(),
+                error: None,
+            },
         );
-        assert!(rx.try_recv().is_err(), "текст от другого агента не пересылается");
-        assert_eq!(app.lock().pending.len(), 1, "ответ другого агента не снимает ожидание");
+        assert!(
+            rx.try_recv().is_err(),
+            "текст от другого агента не пересылается"
+        );
+        assert_eq!(
+            app.lock().pending.len(),
+            1,
+            "ответ другого агента не снимает ожидание"
+        );
 
         on_agent_msg(
             &app,
             "alice",
             "pc",
-            AgentMsg::Transcript { id: "srv:7".into(), text: "запусти карго тест".into(), error: None },
+            AgentMsg::Transcript {
+                id: "srv:7".into(),
+                text: "запусти карго тест".into(),
+                error: None,
+            },
         );
         let sent = rx.try_recv().unwrap();
         assert!(sent.contains("\"t\":\"transcript\""), "{sent}");
         assert!(sent.contains("\"id\":\"v\""), "{sent}");
         assert!(sent.contains("запусти карго тест"), "{sent}");
-        assert!(app.lock().pending.is_empty(), "ожидание снято ответом агента");
+        assert!(
+            app.lock().pending.is_empty(),
+            "ожидание снято ответом агента"
+        );
     }
 
     /// Параметры окна «Новая сессия» — тоже ответ на команду одного браузера:
@@ -1321,12 +1759,30 @@ mod tests {
     fn launch_state_reaches_only_the_browser_that_asked() {
         let (tx, mut rx) = mpsc::channel::<String>(4);
         let mut inner = Inner::default();
-        inner.browsers.insert(1, BrowserEntry { tx, owner: "alice".into(), watching: None, sub: None });
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
         inner.pending.insert(
             "srv:9".into(),
-            Pending { browser: 1, id: "l".into(), owner: "alice".into(), agent: "pc".into() },
+            Pending {
+                browser: 1,
+                id: "l".into(),
+                owner: "alice".into(),
+                agent: "pc".into(),
+            },
         );
-        let app = App { inner: Mutex::new(inner), users: BTreeMap::new(), vapid: None, vapid_contact: None };
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
 
         let prefs = AgentMsg::LaunchState {
             id: "srv:9".into(),
@@ -1335,14 +1791,24 @@ mod tests {
             opencode: "prov/model".into(),
         };
         on_agent_msg(&app, "alice", "laptop", prefs.clone());
-        assert!(rx.try_recv().is_err(), "параметры другого агента не пересылаются");
-        assert_eq!(app.lock().pending.len(), 1, "ответ другого агента не снимает ожидание");
+        assert!(
+            rx.try_recv().is_err(),
+            "параметры другого агента не пересылаются"
+        );
+        assert_eq!(
+            app.lock().pending.len(),
+            1,
+            "ответ другого агента не снимает ожидание"
+        );
 
         on_agent_msg(&app, "alice", "pc", prefs);
         let sent = rx.try_recv().unwrap();
         assert!(sent.contains("\"t\":\"launch_state\""), "{sent}");
         assert!(sent.contains("\"id\":\"l\""), "{sent}");
         assert!(sent.contains("\"opencode\":\"prov/model\""), "{sent}");
-        assert!(app.lock().pending.is_empty(), "ожидание снято ответом агента");
+        assert!(
+            app.lock().pending.is_empty(),
+            "ожидание снято ответом агента"
+        );
     }
 }

@@ -46,7 +46,11 @@ impl Tracker {
     /// Задачи, которые ещё не завершились. Монитор с истёкшим сроком
     /// не показывается, даже если уведомления о конце в транскрипте нет.
     pub fn running(&self, now: i64) -> Vec<BgTask> {
-        self.running.iter().filter(|t| t.ends_at == 0 || t.ends_at > now).cloned().collect()
+        self.running
+            .iter()
+            .filter(|t| t.ends_at == 0 || t.ends_at > now)
+            .cloned()
+            .collect()
     }
 
     pub fn line(&mut self, line: &str) {
@@ -63,7 +67,9 @@ impl Tracker {
         if !assistant && !line.contains("\"toolUseResult\"") {
             return;
         }
-        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
         if v["isSidechain"].as_bool() == Some(true) {
             return;
         }
@@ -79,7 +85,9 @@ impl Tracker {
             if b["type"].as_str() != Some("tool_use") {
                 continue;
             }
-            let (Some(id), Some(name)) = (b["id"].as_str(), b["name"].as_str()) else { continue };
+            let (Some(id), Some(name)) = (b["id"].as_str(), b["name"].as_str()) else {
+                continue;
+            };
             let input = &b["input"];
             let title = match name {
                 "Bash" | "PowerShell" | "Monitor" => first_of(input, &["description", "command"]),
@@ -89,7 +97,13 @@ impl Tracker {
             if self.calls.len() >= CALLS_LIMIT {
                 self.calls.clear();
             }
-            self.calls.insert(id.to_owned(), Call { name: name.to_owned(), title });
+            self.calls.insert(
+                id.to_owned(),
+                Call {
+                    name: name.to_owned(),
+                    title,
+                },
+            );
         }
     }
 
@@ -105,15 +119,27 @@ impl Tracker {
             if b["type"].as_str() != Some("tool_result") {
                 continue;
             }
-            let Some(call) = b["tool_use_id"].as_str().and_then(|id| self.calls.remove(id)) else { continue };
+            let Some(call) = b["tool_use_id"]
+                .as_str()
+                .and_then(|id| self.calls.remove(id))
+            else {
+                continue;
+            };
             let (id, kind, title, ends_at) = if let Some(id) = r["backgroundTaskId"].as_str() {
                 (id, "bash", call.title, 0)
             } else if r["status"].as_str() == Some("async_launched") {
-                let Some(id) = r["agentId"].as_str() else { continue };
-                let title = r["description"].as_str().map(str::to_owned).unwrap_or(call.title);
+                let Some(id) = r["agentId"].as_str() else {
+                    continue;
+                };
+                let title = r["description"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or(call.title);
                 (id, "agent", title, 0)
             } else if call.name == "Monitor" {
-                let Some(id) = r["taskId"].as_str() else { continue };
+                let Some(id) = r["taskId"].as_str() else {
+                    continue;
+                };
                 let ends = match (r["persistent"].as_bool(), r["timeoutMs"].as_i64()) {
                     (Some(true), _) | (_, None) => 0,
                     (_, Some(ms)) if ts > 0 => ts + ms,
@@ -136,12 +162,16 @@ impl Tracker {
 
     /// Уведомление о задаче: убирает её из списка, если статус конечный.
     fn notification(&mut self, line: &str) {
-        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
         if v["isSidechain"].as_bool() == Some(true) {
             return;
         }
         let text = match v["type"].as_str() {
-            Some("queue-operation") if v["operation"].as_str() == Some("enqueue") => v["content"].as_str(),
+            Some("queue-operation") if v["operation"].as_str() == Some("enqueue") => {
+                v["content"].as_str()
+            }
             Some("attachment") if v["attachment"]["type"].as_str() == Some("queued_command") => {
                 v["attachment"]["prompt"].as_str()
             }
@@ -150,9 +180,17 @@ impl Tracker {
         };
         let Some(text) = text else { return };
         for note in text.split("<task-notification>").skip(1) {
-            let note = note.split("</task-notification>").next().unwrap_or_default();
-            let (Some(id), Some(status)) = (tag(note, "task-id"), tag(note, "status")) else { continue };
-            if matches!(status, "completed" | "failed" | "killed" | "stopped" | "cancelled" | "error") {
+            let note = note
+                .split("</task-notification>")
+                .next()
+                .unwrap_or_default();
+            let (Some(id), Some(status)) = (tag(note, "task-id"), tag(note, "status")) else {
+                continue;
+            };
+            if matches!(
+                status,
+                "completed" | "failed" | "killed" | "stopped" | "cancelled" | "error"
+            ) {
                 self.finish(id);
             }
         }
@@ -200,7 +238,10 @@ mod tests {
         feed(&mut t, &[BASH_CALL, BASH_RESULT]);
         let r = t.running(0);
         assert_eq!(r.len(), 1);
-        assert_eq!((r[0].id.as_str(), r[0].kind.as_str(), r[0].title.as_str()), ("bpn8xp4ds", "bash", "Build image"));
+        assert_eq!(
+            (r[0].id.as_str(), r[0].kind.as_str(), r[0].title.as_str()),
+            ("bpn8xp4ds", "bash", "Build image")
+        );
         assert!(r[0].started_at > 0);
         // Уведомление с промежуточным статусом задачу не снимает.
         t.line(r#"{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>bpn8xp4ds</task-id>\n<status>running</status>\n</task-notification>"},"origin":{"kind":"task-notification"}}"#);
@@ -242,8 +283,14 @@ mod tests {
         t.line(r#"{"type":"user","timestamp":"2026-11-17T09:00:00.000Z","message":{"content":[{"tool_use_id":"toolu_m","type":"tool_result","content":"Monitor started"}]},"toolUseResult":{"taskId":"bfvebr2ar","timeoutMs":400000,"persistent":false}}"#);
         let r = t.running(0);
         assert_eq!(r.len(), 2);
-        assert_eq!((r[0].kind.as_str(), r[0].title.as_str()), ("agent", "Баг 5"));
-        assert_eq!((r[1].kind.as_str(), r[1].title.as_str()), ("monitor", "Watch log"));
+        assert_eq!(
+            (r[0].kind.as_str(), r[0].title.as_str()),
+            ("agent", "Баг 5")
+        );
+        assert_eq!(
+            (r[1].kind.as_str(), r[1].title.as_str()),
+            ("monitor", "Watch log")
+        );
         // Срок монитора истёк — его больше нет.
         let after = r[1].ends_at + 1;
         assert_eq!(t.running(after).len(), 1);

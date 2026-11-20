@@ -33,7 +33,11 @@ pub(crate) const MAX_SESSIONS_PER_AGENT: usize = 500;
 pub(crate) const MAX_TRANSCRIPT: usize = 20_000;
 // ---------------------------------------------------------------- агент
 
-pub(crate) async fn agent_ws(State(app): State<Arc<App>>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+pub(crate) async fn agent_ws(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
     let owner = header_str(&headers, "authorization")
         .and_then(|v| v.strip_prefix("Bearer "))
         .and_then(|t| app.user_for_token(t));
@@ -51,7 +55,11 @@ pub(crate) fn valid_name(name: &str) -> bool {
 
 /// Идентификатор попадает в URL API opencode, поэтому принимаются только безопасные символы.
 pub(crate) fn safe_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) {
@@ -85,10 +93,14 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
         for session in watched {
             // Панель могла открыть сессию, пока агент был не в сети: избранное
             // она тогда не получила, поэтому список берём при подключении.
-            let _ = tx.try_send(ServerMsg::Favorites { session: session.clone() });
+            let _ = tx.try_send(ServerMsg::Favorites {
+                session: session.clone(),
+            });
             // Черновик тоже живёт у агента: без него поле осталось бы пустым,
             // хотя на другом устройстве текст уже набран.
-            let _ = tx.try_send(ServerMsg::Drafts { session: session.clone() });
+            let _ = tx.try_send(ServerMsg::Drafts {
+                session: session.clone(),
+            });
             let _ = tx.try_send(ServerMsg::Watch { session });
         }
         // Открытые вкладки подагентов: их лента тоже должна прийти заново.
@@ -113,7 +125,16 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
             .unwrap_or_default();
         inner.agents.insert(
             key.clone(),
-            AgentEntry { conn, tx: Some(tx), os, version, sessions, limits, pins: Vec::new(), closed: Vec::new() },
+            AgentEntry {
+                conn,
+                tx: Some(tx),
+                os,
+                version,
+                sessions,
+                limits,
+                pins: Vec::new(),
+                closed: Vec::new(),
+            },
         );
         inner.broadcast_agents();
         conn
@@ -165,7 +186,12 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
 
 /// Разбирает сообщение агента. Если оно требует push-уведомлений, возвращает
 /// их: рассылку запускает вызывающий (`push::dispatch`), уже без блокировки.
-pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -> Option<push::Job> {
+pub(crate) fn on_agent_msg(
+    app: &App,
+    owner: &str,
+    agent: &str,
+    msg: AgentMsg,
+) -> Option<push::Job> {
     let mut inner = app.lock();
     match msg {
         AgentMsg::Hello { .. } => {}
@@ -192,7 +218,10 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
                 });
             }
         }
-        AgentMsg::SessionList { mut pins, mut closed } => {
+        AgentMsg::SessionList {
+            mut pins,
+            mut closed,
+        } => {
             pins.truncate(MAX_PINS);
             closed.truncate(MAX_CLOSED_PROJECTS);
             if let Some(a) = inner.agents.get_mut(&(owner.to_owned(), agent.to_owned())) {
@@ -230,7 +259,13 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
             }
             inner.broadcast_agents();
         }
-        AgentMsg::History { session, reset, items, drop, more } => {
+        AgentMsg::History {
+            session,
+            reset,
+            items,
+            drop,
+            more,
+        } => {
             let text = json!({
                 "t": "history", "agent": agent, "session": session, "reset": reset,
                 "items": items, "drop": drop, "more": more,
@@ -244,7 +279,12 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
                 }
             }
         }
-        AgentMsg::Older { session, items, more, error } => {
+        AgentMsg::Older {
+            session,
+            items,
+            more,
+            error,
+        } => {
             let text = json!({
                 "t": "older", "agent": agent, "session": session,
                 "items": items, "more": more, "error": error,
@@ -312,13 +352,20 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
             // диск и после перезапуска узнаёт его отсюда. Более старое место от
             // агента, который был не в сети, ничего не меняет.
             let pos = pos.clean()?;
-            if inner.list_scroll.get(owner).is_some_and(|(was, _)| *was >= ts) {
+            if inner
+                .list_scroll
+                .get(owner)
+                .is_some_and(|(was, _)| *was >= ts)
+            {
                 return None;
             }
             inner.list_scroll.insert(owner.to_owned(), (ts, pos));
             inner.broadcast_agents();
         }
-        AgentMsg::Prompts { session, mut prompts } => {
+        AgentMsg::Prompts {
+            session,
+            mut prompts,
+        } => {
             prompts.truncate(MAX_PROMPTS);
             let text = json!({
                 "t": "prompts", "agent": agent, "session": session, "prompts": prompts,
@@ -346,7 +393,10 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
                 }
             }
         }
-        AgentMsg::Subagents { session, mut subagents } => {
+        AgentMsg::Subagents {
+            session,
+            mut subagents,
+        } => {
             subagents.truncate(aipanel_proto::MAX_SUBAGENTS);
             let text = json!({
                 "t": "subagents", "agent": agent, "session": session, "subagents": subagents,
@@ -360,7 +410,14 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
                 }
             }
         }
-        AgentMsg::SubHistory { session, sub, reset, items, more, error } => {
+        AgentMsg::SubHistory {
+            session,
+            sub,
+            reset,
+            items,
+            more,
+            error,
+        } => {
             let text = json!({
                 "t": "sub_history", "agent": agent, "session": session, "sub": sub,
                 "reset": reset, "items": items, "more": more, "error": error,
@@ -376,7 +433,10 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
                 }
             }
         }
-        AgentMsg::Commands { session, mut commands } => {
+        AgentMsg::Commands {
+            session,
+            mut commands,
+        } => {
             commands.truncate(MAX_COMMANDS);
             let text = json!({
                 "t": "commands", "agent": agent, "session": session, "commands": commands,
@@ -390,7 +450,10 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
                 }
             }
         }
-        AgentMsg::Models { session, mut models } => {
+        AgentMsg::Models {
+            session,
+            mut models,
+        } => {
             models.truncate(MAX_MODELS);
             let text = json!({
                 "t": "models", "agent": agent, "session": session, "models": models,
@@ -404,7 +467,11 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
                 }
             }
         }
-        AgentMsg::ToolModels { id, mut models, mut recents } => {
+        AgentMsg::ToolModels {
+            id,
+            mut models,
+            mut recents,
+        } => {
             models.truncate(MAX_MODELS);
             recents.truncate(MAX_MODEL_RECENTS);
             // Ответ на конкретный запрос браузера, а не рассылка наблюдателям:
@@ -423,7 +490,12 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
                 }
             }
         }
-        AgentMsg::LaunchState { id, tool, claude, opencode } => {
+        AgentMsg::LaunchState {
+            id,
+            tool,
+            claude,
+            opencode,
+        } => {
             // Ответ на конкретный запрос браузера: окно «Новая сессия» не
             // связано ни с одной сессией.
             let allowed = inner
@@ -444,7 +516,12 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
                 }
             }
         }
-        AgentMsg::Dirs { id, path, mut entries, error } => {
+        AgentMsg::Dirs {
+            id,
+            path,
+            mut entries,
+            error,
+        } => {
             entries.truncate(MAX_DIRS);
             // Ответ только тому браузеру, который открыл окно выбора папки.
             let allowed = inner
@@ -465,7 +542,12 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
                 }
             }
         }
-        AgentMsg::Result { id, ok, error, session } => {
+        AgentMsg::Result {
+            id,
+            ok,
+            error,
+            session,
+        } => {
             // Отвечать на команду может только тот агент, которому она отправлена.
             let allowed = inner
                 .pending
@@ -482,16 +564,26 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
                 }
             }
         }
-        AgentMsg::Image { id, mime, data, error } => {
+        AgentMsg::Image {
+            id,
+            mime,
+            data,
+            error,
+        } => {
             // Картинку принимаем только от того агента, у которого её просили.
-            let allowed = inner.images.get(&id).is_some_and(|w| w.owner == owner && w.agent == agent);
+            let allowed = inner
+                .images
+                .get(&id)
+                .is_some_and(|w| w.owner == owner && w.agent == agent);
             if !allowed {
                 return None;
             }
             let wait = inner.images.remove(&id)?;
             let result = match error {
                 Some(e) => Err(e),
-                None if !IMAGE_MIMES.contains(&mime.as_str()) => Err("неизвестный тип картинки".into()),
+                None if !IMAGE_MIMES.contains(&mime.as_str()) => {
+                    Err("неизвестный тип картинки".into())
+                }
                 None => match aipanel_proto::b64::decode(&data) {
                     Some(bytes) if bytes.len() as u64 <= MAX_IMAGE_BYTES => Ok((mime, bytes)),
                     Some(_) => Err("картинка слишком большая".into()),
@@ -514,12 +606,21 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
                 if let Some(b) = inner.browsers.get(&p.browser) {
                     let text = truncate(text, MAX_TRANSCRIPT);
                     let _ = b.tx.try_send(
-                        json!({ "t": "transcript", "id": p.id, "text": text, "error": error }).to_string(),
+                        json!({ "t": "transcript", "id": p.id, "text": text, "error": error })
+                            .to_string(),
                     );
                 }
             }
         }
-        AgentMsg::Screen { id, index, count, label, width, height, data } => {
+        AgentMsg::Screen {
+            id,
+            index,
+            count,
+            label,
+            width,
+            height,
+            data,
+        } => {
             // Снимок идёт тому браузеру, который его попросил, и только от того
             // агента, которому команда была отправлена.
             let p = inner.pending.get(&id)?;

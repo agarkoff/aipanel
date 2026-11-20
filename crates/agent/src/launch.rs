@@ -122,7 +122,10 @@ mod tests {
     fn tmp(name: &str) -> PathBuf {
         static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        std::env::temp_dir().join(format!("aipanel-launch-{name}-{}-{n}.json", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "aipanel-launch-{name}-{}-{n}.json",
+            std::process::id()
+        ))
     }
 
     #[test]
@@ -146,7 +149,10 @@ mod tests {
         assert_eq!(store.model("opencode"), "openai/gpt-6");
         // Переживает перезапуск агента.
         let again = Store::at(path.clone());
-        assert_eq!((again.tool(), again.model("opencode")), ("claude", "openai/gpt-6"));
+        assert_eq!(
+            (again.tool(), again.model("opencode")),
+            ("claude", "openai/gpt-6")
+        );
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"openai/gpt-6\""), "{text}");
         let _ = std::fs::remove_file(&path);
@@ -173,7 +179,10 @@ mod tests {
         store.note("opencode", "openai/gpt-6-mini").unwrap();
         // Переключение у сессии — подсказка, а не «так запускали».
         assert_eq!(store.model("opencode"), "openai/gpt-6");
-        assert_eq!(store.recents("opencode"), vec!["openai/gpt-6-mini", "openai/gpt-6"]);
+        assert_eq!(
+            store.recents("opencode"),
+            vec!["openai/gpt-6-mini", "openai/gpt-6"]
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -185,11 +194,17 @@ mod tests {
         store.note("opencode", "openai/gpt-5").unwrap();
         // Повтор поднимает модель, а не добавляет вторую строку.
         store.note("opencode", "openai/gpt-6").unwrap();
-        assert_eq!(store.recents("opencode"), vec!["openai/gpt-6", "openai/gpt-5"]);
+        assert_eq!(
+            store.recents("opencode"),
+            vec!["openai/gpt-6", "openai/gpt-5"]
+        );
         // У каждого инструмента свои недавние.
         assert!(store.recents("claude").is_empty());
         // Переживают перезапуск агента.
-        assert_eq!(Store::at(path.clone()).recents("opencode"), store.recents("opencode"));
+        assert_eq!(
+            Store::at(path.clone()).recents("opencode"),
+            store.recents("opencode")
+        );
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"openai/gpt-6\""), "{text}");
         let _ = std::fs::remove_file(&path);

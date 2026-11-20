@@ -53,7 +53,11 @@ impl Store {
 
     /// Текст черновика сессии; пустая строка — черновика нет.
     pub fn get(&self, session: &str) -> String {
-        self.file.sessions.get(session).map(|d| d.text.clone()).unwrap_or_default()
+        self.file
+            .sessions
+            .get(session)
+            .map(|d| d.text.clone())
+            .unwrap_or_default()
     }
 
     /// Запоминает черновик сессии (пустой текст стирает его) и сохраняет файл.
@@ -66,7 +70,13 @@ impl Store {
             return self.save();
         }
         let text = limit(text);
-        self.file.sessions.insert(session.to_owned(), Draft { text, ts: ts.max(0) });
+        self.file.sessions.insert(
+            session.to_owned(),
+            Draft {
+                text,
+                ts: ts.max(0),
+            },
+        );
         // Давно не тронутые черновики вытесняются: панель открывает всё новые
         // сессии, а файл не должен расти бесконечно.
         while self.file.sessions.len() > MAX_DRAFTS {
@@ -93,7 +103,8 @@ impl Store {
 
     fn save(&self) -> Result<(), String> {
         if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
         }
         let text = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
         // Через временный файл: оборванная запись не оставит половину черновиков.
@@ -122,7 +133,10 @@ mod tests {
     fn tmp(name: &str) -> PathBuf {
         static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        std::env::temp_dir().join(format!("aipanel-draft-{name}-{}-{n}.json", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "aipanel-draft-{name}-{}-{n}.json",
+            std::process::id()
+        ))
     }
 
     #[test]
@@ -163,7 +177,9 @@ mod tests {
         assert_eq!(store.get("s").chars().count(), MAX_DRAFT_TEXT);
         // Больше MAX_DRAFTS сессий не хранится: вытесняются те, что правили раньше.
         for i in 0..MAX_DRAFTS + 5 {
-            store.set(&format!("claude:{i}"), "x".into(), (i + 10) as i64).unwrap();
+            store
+                .set(&format!("claude:{i}"), "x".into(), (i + 10) as i64)
+                .unwrap();
         }
         assert_eq!(store.get("s"), "");
         assert_eq!(store.get(&format!("claude:{}", MAX_DRAFTS + 4)), "x");

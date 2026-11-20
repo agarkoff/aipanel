@@ -18,7 +18,8 @@ use std::{
 };
 
 use aipanel_proto::{
-    AgentMsg, BgTask, Command, Item, Limits, ModelInfo, Prompt, SessionInfo, Subagent, MAX_SUBAGENTS, MAX_TITLE,
+    AgentMsg, BgTask, Command, Item, Limits, ModelInfo, Prompt, SessionInfo, Subagent,
+    MAX_SUBAGENTS, MAX_TITLE,
 };
 use serde_json::Value;
 use tokio::{
@@ -34,8 +35,8 @@ use crate::{
 };
 
 use transcript::{
-    last_update, read_feed, read_items, scan_ask, scan_tasks, sub_turn, tail_meta, turn_usage, ParseOpts, Queue,
-    SubTurn, TailMeta, TurnCache,
+    last_update, read_feed, read_items, scan_ask, scan_tasks, sub_turn, tail_meta, turn_usage,
+    ParseOpts, Queue, SubTurn, TailMeta, TurnCache,
 };
 
 const TAIL_META_BYTES: u64 = 256 * 1024;
@@ -150,12 +151,21 @@ pub struct Claude {
 
 impl Claude {
     pub fn new(cfg: ClaudeCfg, rescan: Arc<Notify>) -> Self {
-        let home = cfg.home.clone().unwrap_or_else(|| crate::util::home_dir().join(".claude"));
+        let home = cfg
+            .home
+            .clone()
+            .unwrap_or_else(|| crate::util::home_dir().join(".claude"));
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
             .build()
             .unwrap_or_default();
-        Self { cfg, home, rescan, http, st: Mutex::new(St::default()) }
+        Self {
+            cfg,
+            home,
+            rescan,
+            http,
+            st: Mutex::new(St::default()),
+        }
     }
 
     /// Остаток лимитов подписки Claude. Проценты приходят как «использовано»,
@@ -163,13 +173,18 @@ impl Claude {
     pub async fn limits(&self) -> Option<Limits> {
         let text = fs::read_to_string(self.home.join(".credentials.json")).ok()?;
         let cred: Value = serde_json::from_str(&text).ok()?;
-        let token = cred["claudeAiOauth"]["accessToken"].as_str().filter(|t| !t.is_empty())?;
+        let token = cred["claudeAiOauth"]["accessToken"]
+            .as_str()
+            .filter(|t| !t.is_empty())?;
         let resp = self
             .http
             .get("https://api.anthropic.com/api/oauth/usage")
             .bearer_auth(token)
             .header("anthropic-beta", "oauth-2025-04-20")
-            .header("user-agent", format!("aipanel-agent/{}", env!("CARGO_PKG_VERSION")))
+            .header(
+                "user-agent",
+                format!("aipanel-agent/{}", env!("CARGO_PKG_VERSION")),
+            )
             .send()
             .await
             .ok()?;
@@ -211,7 +226,12 @@ impl Claude {
         if meters.is_empty() {
             return None;
         }
-        Some(Limits { tool: "claude".into(), title: "Claude Code".into(), meters, updated_at: now_ms() })
+        Some(Limits {
+            tool: "claude".into(),
+            title: "Claude Code".into(),
+            meters,
+            updated_at: now_ms(),
+        })
     }
 
     /// Команды сессии: встроенные команды Claude Code, пользовательские из
@@ -248,7 +268,9 @@ impl Claude {
             return map;
         };
         for project in projects.flatten() {
-            let Ok(files) = fs::read_dir(project.path()) else { continue };
+            let Ok(files) = fs::read_dir(project.path()) else {
+                continue;
+            };
             for file in files.flatten() {
                 let path = file.path();
                 if path.extension().is_some_and(|e| e == "jsonl") {
@@ -263,7 +285,10 @@ impl Claude {
 
     pub fn scan(&self) -> Vec<SessionInfo> {
         let mut st = self.lock();
-        if st.listed_at.is_none_or(|t| t.elapsed() > Duration::from_secs(10)) {
+        if st
+            .listed_at
+            .is_none_or(|t| t.elapsed() > Duration::from_secs(10))
+        {
             st.transcripts = self.list_transcripts();
             st.listed_at = Some(Instant::now());
         }
@@ -280,7 +305,9 @@ impl Claude {
                 if path.extension().is_none_or(|e| e != "json") {
                     continue;
                 }
-                let Some(v) = fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                let Some(v) = fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
                 else {
                     continue;
                 };
@@ -292,7 +319,10 @@ impl Claude {
                     continue;
                 }
                 let transcript = st.transcripts.get(sid).cloned();
-                let mut updated = v["statusUpdatedAt"].as_i64().or(v["updatedAt"].as_i64()).unwrap_or(0);
+                let mut updated = v["statusUpdatedAt"]
+                    .as_i64()
+                    .or(v["updatedAt"].as_i64())
+                    .unwrap_or(0);
                 let status = v["status"].as_str().unwrap_or("idle").to_owned();
                 let mut meta = TailMeta::default();
                 let mut turn = None;
@@ -321,7 +351,15 @@ impl Claude {
                     turn,
                     repo: None,
                 });
-                known.insert(sid.to_owned(), Known { pid: Some(pid), cwd, path: transcript, status });
+                known.insert(
+                    sid.to_owned(),
+                    Known {
+                        pid: Some(pid),
+                        cwd,
+                        path: transcript,
+                        status,
+                    },
+                );
             }
         }
 
@@ -351,7 +389,11 @@ impl Claude {
             let updated = last_update(&meta, mtime);
             let cwd = meta.cwd.clone().unwrap_or_default();
             let running = st.headless.contains_key(&sid) || st.launched.contains_key(&sid);
-            let turn = if running { turn_usage(&mut st, &path, mtime) } else { None };
+            let turn = if running {
+                turn_usage(&mut st, &path, mtime)
+            } else {
+                None
+            };
             let title = meta.title.unwrap_or_else(|| match basename(&cwd) {
                 "" => sid.chars().take(8).collect(),
                 dir => dir.to_owned(),
@@ -376,7 +418,15 @@ impl Claude {
                 turn,
                 repo: None,
             });
-            known.insert(sid, Known { pid: None, cwd, path: Some(path), status: String::new() });
+            known.insert(
+                sid,
+                Known {
+                    pid: None,
+                    cwd,
+                    path: Some(path),
+                    status: String::new(),
+                },
+            );
         }
 
         st.tails.retain(|p, _| used.contains(p));
@@ -400,7 +450,12 @@ impl Claude {
     /// Каталог подагентов сессии: Claude Code кладёт их рядом с транскриптом,
     /// в `<sessionId>/subagents`.
     fn subagent_dir(&self, sid: &str) -> Option<PathBuf> {
-        let path = self.lock().known.get(sid).and_then(|k| k.path.clone()).or_else(|| self.find_path(sid))?;
+        let path = self
+            .lock()
+            .known
+            .get(sid)
+            .and_then(|k| k.path.clone())
+            .or_else(|| self.find_path(sid))?;
         Some(path.parent()?.join(sid).join("subagents"))
     }
 
@@ -414,14 +469,21 @@ impl Claude {
     /// id вызова лежат в `agent-<id>.meta.json` рядом с его транскриптом. Порядок —
     /// по времени запуска: файл создаётся при запуске подагента.
     fn subagents(&self, sid: &str) -> Vec<SubInfo> {
-        let Some(dir) = self.subagent_dir(sid) else { return Vec::new() };
-        let Ok(entries) = fs::read_dir(&dir) else { return Vec::new() };
+        let Some(dir) = self.subagent_dir(sid) else {
+            return Vec::new();
+        };
+        let Ok(entries) = fs::read_dir(&dir) else {
+            return Vec::new();
+        };
         let mut st = self.lock();
         let mut out = Vec::new();
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            let Some(id) = name.strip_suffix(".meta.json").and_then(|n| n.strip_prefix("agent-")) else {
+            let Some(id) = name
+                .strip_suffix(".meta.json")
+                .and_then(|n| n.strip_prefix("agent-"))
+            else {
                 continue;
             };
             // Открывать нечего, если транскрипта рядом нет.
@@ -435,9 +497,17 @@ impl Claude {
             let mut info = match st.sub_metas.get(&path) {
                 Some((known, info)) if *known == stamp => info.clone(),
                 _ => {
-                    let Ok(text) = fs::read_to_string(&path) else { continue };
-                    let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
-                    let started_at = md.created().or_else(|_| md.modified()).map(to_ms).unwrap_or(0);
+                    let Ok(text) = fs::read_to_string(&path) else {
+                        continue;
+                    };
+                    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+                        continue;
+                    };
+                    let started_at = md
+                        .created()
+                        .or_else(|_| md.modified())
+                        .map(to_ms)
+                        .unwrap_or(0);
                     let info = SubInfo {
                         info: Subagent {
                             id: id.to_owned(),
@@ -483,7 +553,8 @@ impl Claude {
         let deadline = Instant::now() + CLOSE_WAIT;
         loop {
             match self.remove(sid) {
-                Err(e) if Instant::now() < deadline && e.starts_with("не удалось удалить") => {
+                Err(e) if Instant::now() < deadline && e.starts_with("не удалось удалить") =>
+                {
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }
                 result => return result,
@@ -544,7 +615,8 @@ impl Claude {
         let len = file.metadata().map(|m| m.len()).unwrap_or(0);
         if len > 0 {
             let mut last = [0u8; 1];
-            let read_last = file.seek(SeekFrom::End(-1)).is_ok() && file.read_exact(&mut last).is_ok();
+            let read_last =
+                file.seek(SeekFrom::End(-1)).is_ok() && file.read_exact(&mut last).is_ok();
             if read_last && last[0] != b'\n' {
                 prefix = "\n";
             }
@@ -623,7 +695,10 @@ impl Claude {
                 now_subs.drain(..now_subs.len() - MAX_SUBAGENTS);
             }
             if shown_subs.as_ref() != Some(&now_subs) {
-                let _ = out.send(AgentMsg::Subagents { session: key.clone(), subagents: now_subs.clone() });
+                let _ = out.send(AgentMsg::Subagents {
+                    session: key.clone(),
+                    subagents: now_subs.clone(),
+                });
                 shown_subs = Some(now_subs);
             }
             if path.is_none() {
@@ -640,8 +715,15 @@ impl Claude {
                             sidechain: false,
                             ..Default::default()
                         };
-                        let (items, _, consumed, begin) =
-                            read_feed(p, start, len, start > 0, HISTORY_ITEMS, Some(&mut queue), &mut opts);
+                        let (items, _, consumed, begin) = read_feed(
+                            p,
+                            start,
+                            len,
+                            start > 0,
+                            HISTORY_ITEMS,
+                            Some(&mut queue),
+                            &mut opts,
+                        );
                         // С конца показанной части пойдёт догрузка ранних сообщений.
                         self.lock().heads.insert(sid.clone(), begin);
                         offset = start + consumed;
@@ -705,12 +787,22 @@ impl Claude {
             let prompts = self.ask_prompts(&sid, ask.pending.as_ref());
             if prompts != shown {
                 shown = prompts;
-                let _ = out.send(AgentMsg::Prompts { session: key.clone(), prompts: shown.clone() });
+                let _ = out.send(AgentMsg::Prompts {
+                    session: key.clone(),
+                    prompts: shown.clone(),
+                });
             }
             // Задачи живут в процессе Claude Code: закрыта сессия — их нет.
-            let now_tasks = if self.is_running(&sid) { tasks.running(now_ms()) } else { Vec::new() };
+            let now_tasks = if self.is_running(&sid) {
+                tasks.running(now_ms())
+            } else {
+                Vec::new()
+            };
             if shown_tasks.as_ref() != Some(&now_tasks) {
-                let _ = out.send(AgentMsg::Tasks { session: key.clone(), tasks: now_tasks.clone() });
+                let _ = out.send(AgentMsg::Tasks {
+                    session: key.clone(),
+                    tasks: now_tasks.clone(),
+                });
                 shown_tasks = Some(now_tasks);
             }
             tokio::time::sleep(Duration::from_millis(700)).await;
@@ -720,7 +812,13 @@ impl Claude {
     /// Следит за лентой подагента `sub`: она открывается в панели из его
     /// карточки в ленте сессии. Транскрипт подагента — обычный транскрипт Claude
     /// Code, только все его строки помечены `isSidechain`: их разбираем как есть.
-    pub async fn watch_sub(&self, key: String, sid: String, sub: String, out: UnboundedSender<AgentMsg>) {
+    pub async fn watch_sub(
+        &self,
+        key: String,
+        sid: String,
+        sub: String,
+        out: UnboundedSender<AgentMsg>,
+    ) {
         let mut path: Option<PathBuf> = None;
         let mut offset = 0u64;
         let mut first = true;
@@ -733,8 +831,17 @@ impl Claude {
                     let len = md.len();
                     if first || len < offset {
                         let start = len.saturating_sub(HISTORY_BYTES);
-                        let (items, consumed, _) =
-                            read_items(p, start, len, start > 0, HISTORY_ITEMS, ParseOpts { sidechain: true, ..Default::default() });
+                        let (items, consumed, _) = read_items(
+                            p,
+                            start,
+                            len,
+                            start > 0,
+                            HISTORY_ITEMS,
+                            ParseOpts {
+                                sidechain: true,
+                                ..Default::default()
+                            },
+                        );
                         offset = start + consumed;
                         first = false;
                         let _ = out.send(AgentMsg::SubHistory {
@@ -746,7 +853,10 @@ impl Claude {
                             error: None,
                         });
                     } else if len > offset {
-                        let mut opts = ParseOpts { sidechain: true, ..Default::default() };
+                        let mut opts = ParseOpts {
+                            sidechain: true,
+                            ..Default::default()
+                        };
                         let (items, _, consumed, _) = read_feed(
                             p,
                             offset,
@@ -794,7 +904,9 @@ impl Claude {
     /// `more` — остались ли ещё более старые.
     pub fn older(&self, sid: &str) -> Result<(Vec<Item>, bool), String> {
         let known = self.lock().known.get(sid).and_then(|k| k.path.clone());
-        let path = known.or_else(|| self.find_path(sid)).ok_or("транскрипт сессии не найден")?;
+        let path = known
+            .or_else(|| self.find_path(sid))
+            .ok_or("транскрипт сессии не найден")?;
         let mut left = self.lock().heads.get(sid).copied().unwrap_or(0);
         if left == 0 {
             return Ok((Vec::new(), false));
@@ -827,8 +939,18 @@ impl Claude {
         Ok((items, left > 0))
     }
 
-    pub async fn send(self: &Arc<Self>, sid: &str, text: &str, out: &UnboundedSender<AgentMsg>) -> Result<(), String> {
-        let known = self.lock().known.get(sid).cloned().ok_or("сессия не найдена")?;
+    pub async fn send(
+        self: &Arc<Self>,
+        sid: &str,
+        text: &str,
+        out: &UnboundedSender<AgentMsg>,
+    ) -> Result<(), String> {
+        let known = self
+            .lock()
+            .known
+            .get(sid)
+            .cloned()
+            .ok_or("сессия не найдена")?;
         match known.pid {
             Some(pid) => crate::platform::console_input(pid, Some(text)).await,
             None if cfg!(windows) => {
@@ -853,11 +975,19 @@ impl Claude {
             .and_then(|k| k.path.clone())
             .or_else(|| self.find_path(sid))
             .ok_or("транскрипт сессии не найден")?;
-        let cwd = match known.as_ref().map(|k| k.cwd.clone()).filter(|c| !c.is_empty()) {
+        let cwd = match known
+            .as_ref()
+            .map(|k| k.cwd.clone())
+            .filter(|c| !c.is_empty())
+        {
             Some(cwd) => cwd,
             None => {
-                let mtime = fs::metadata(&path).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-                tail_meta(&mut self.lock(), &path, mtime).cwd.unwrap_or_default()
+                let mtime = fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+                tail_meta(&mut self.lock(), &path, mtime)
+                    .cwd
+                    .unwrap_or_default()
             }
         };
         if cwd.is_empty() {
@@ -865,7 +995,14 @@ impl Claude {
         }
         let len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let start = len.saturating_sub(HANDOFF_BYTES);
-        let (items, _, _) = read_items(&path, start, len, start > 0, usize::MAX, ParseOpts::default());
+        let (items, _, _) = read_items(
+            &path,
+            start,
+            len,
+            start > 0,
+            usize::MAX,
+            ParseOpts::default(),
+        );
         let messages: Vec<(String, String)> = items
             .into_iter()
             .filter(|i| i.kind == "text" && (i.role == "user" || i.role == "assistant"))
@@ -893,14 +1030,20 @@ impl Claude {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
-        let mut cfg: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut cfg: Value =
+            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         let Some(projects) = cfg.get_mut("projects").and_then(Value::as_object_mut) else {
             return Ok(());
         };
         let key = project_key(cwd);
         // Запись могла быть сделана другим регистром или разделителями — правим её же.
-        let found = projects.keys().find(|k| project_key(k).to_lowercase() == key.to_lowercase()).cloned();
-        let entry = projects.entry(found.unwrap_or(key)).or_insert_with(|| Value::Object(Default::default()));
+        let found = projects
+            .keys()
+            .find(|k| project_key(k).to_lowercase() == key.to_lowercase())
+            .cloned();
+        let entry = projects
+            .entry(found.unwrap_or(key))
+            .or_insert_with(|| Value::Object(Default::default()));
         let Some(entry) = entry.as_object_mut() else {
             return Ok(());
         };
@@ -918,7 +1061,12 @@ impl Claude {
 
     /// Открывает новую сессию; `prompt` уходит её первым сообщением, `model` —
     /// алиас или полное имя для `--model` (пусто — модель по умолчанию).
-    pub fn start_with_prompt(&self, cwd: &str, prompt: Option<&str>, model: &str) -> Result<Option<String>, String> {
+    pub fn start_with_prompt(
+        &self,
+        cwd: &str,
+        prompt: Option<&str>,
+        model: &str,
+    ) -> Result<Option<String>, String> {
         let dir = crate::util::session_dir(cwd)?;
         if self.cfg.trust_dirs {
             self.trust_dir(&dir.to_string_lossy())?;
@@ -930,7 +1078,9 @@ impl Claude {
         }
         if let Some(text) = prompt {
             if text.encode_utf16().count() > MAX_ARG_UTF16 {
-                return Err(format!("сообщение слишком длинное для запуска окна (до {MAX_ARG_UTF16} символов)"));
+                return Err(format!(
+                    "сообщение слишком длинное для запуска окна (до {MAX_ARG_UTF16} символов)"
+                ));
             }
             // `--` нужен, чтобы текст, начинающийся с «-», не приняли за параметр.
             args.push("--".into());
@@ -947,11 +1097,17 @@ impl Claude {
             return Err(format!("каталог сессии недоступен: {cwd}"));
         }
         if text.encode_utf16().count() > MAX_ARG_UTF16 {
-            return Err(format!("сообщение слишком длинное для запуска окна (до {MAX_ARG_UTF16} символов)"));
+            return Err(format!(
+                "сообщение слишком длинное для запуска окна (до {MAX_ARG_UTF16} символов)"
+            ));
         }
         {
             let mut st = self.lock();
-            if st.launched.get(sid).is_some_and(|t| t.elapsed() < LAUNCH_GUARD) {
+            if st
+                .launched
+                .get(sid)
+                .is_some_and(|t| t.elapsed() < LAUNCH_GUARD)
+            {
                 return Err("окно этой сессии уже открывается".into());
             }
             st.launched.insert(sid.to_owned(), Instant::now());
@@ -977,7 +1133,10 @@ impl Claude {
     /// без результата в транскрипте закрытой сессии ответа уже не получит.
     fn ask_prompts(&self, sid: &str, pending: Option<&crate::ask::Ask>) -> Vec<Prompt> {
         let mut st = self.lock();
-        let waiting = st.known.get(sid).is_some_and(|k| k.pid.is_some() && k.status == "waiting");
+        let waiting = st
+            .known
+            .get(sid)
+            .is_some_and(|k| k.pid.is_some() && k.status == "waiting");
         match pending.filter(|_| waiting && cfg!(windows)) {
             Some(ask) => {
                 st.asks.insert(sid.to_owned(), ask.clone());
@@ -992,24 +1151,43 @@ impl Claude {
 
     /// Ответ на вопрос `prompt` из панели: ввод в меню окна нажатиями клавиш.
     /// `cancel` — закрыть меню (Esc), Claude получит отказ отвечать.
-    pub async fn reply_prompt(&self, sid: &str, prompt: &str, answer: &Value, cancel: bool) -> Result<(), String> {
+    pub async fn reply_prompt(
+        &self,
+        sid: &str,
+        prompt: &str,
+        answer: &Value,
+        cancel: bool,
+    ) -> Result<(), String> {
         let (ask, pid) = {
             let st = self.lock();
             let ask = st.asks.get(sid).filter(|a| a.id == prompt).cloned();
-            let pid = st.known.get(sid).filter(|k| k.status == "waiting").and_then(|k| k.pid);
+            let pid = st
+                .known
+                .get(sid)
+                .filter(|k| k.status == "waiting")
+                .and_then(|k| k.pid);
             (ask, pid)
         };
         let (Some(ask), Some(pid)) = (ask, pid) else {
             return Err("вопрос уже закрыт".into());
         };
-        let keys = if cancel { vec![crate::platform::Key::Esc] } else { crate::ask::keys(&ask, answer)? };
+        let keys = if cancel {
+            vec![crate::platform::Key::Esc]
+        } else {
+            crate::ask::keys(&ask, answer)?
+        };
         // Повторный ответ на тот же вопрос ушёл бы в следующее меню или в поле ввода.
         self.lock().asks.remove(sid);
         crate::platform::console_keys(pid, &keys).await
     }
 
     pub async fn interrupt(&self, sid: &str) -> Result<(), String> {
-        let known = self.lock().known.get(sid).cloned().ok_or("сессия не найдена")?;
+        let known = self
+            .lock()
+            .known
+            .get(sid)
+            .cloned()
+            .ok_or("сессия не найдена")?;
         if let Some(pid) = known.pid {
             return crate::platform::console_input(pid, None).await;
         }
@@ -1023,7 +1201,13 @@ impl Claude {
     }
 
     /// Продолжает закрытую сессию фоновым процессом `claude -p --resume <id>`.
-    fn headless(self: &Arc<Self>, sid: &str, cwd: &str, text: &str, out: &UnboundedSender<AgentMsg>) -> Result<(), String> {
+    fn headless(
+        self: &Arc<Self>,
+        sid: &str,
+        cwd: &str,
+        text: &str,
+        out: &UnboundedSender<AgentMsg>,
+    ) -> Result<(), String> {
         if cwd.is_empty() || !Path::new(cwd).is_dir() {
             return Err(format!("каталог сессии недоступен: {cwd}"));
         }
@@ -1118,7 +1302,11 @@ pub fn launch_models() -> Vec<ModelInfo> {
     ];
     MODELS
         .iter()
-        .map(|(id, name)| ModelInfo { provider: "claude".into(), id: (*id).into(), name: (*name).into() })
+        .map(|(id, name)| ModelInfo {
+            provider: "claude".into(),
+            id: (*id).into(),
+            name: (*name).into(),
+        })
         .collect()
 }
 
@@ -1146,30 +1334,63 @@ fn model_arg(model: &str) -> Result<Option<String>, String> {
 /// новинки CLI попадают в панель только после обновления этого списка.
 const BUILTIN_COMMANDS: &[(&str, &str)] = &[
     ("add-dir", "Add a new working directory"),
-    ("advisor", "Let Claude consult a stronger model at key moments"),
-    ("autocompact", "Set how full the context gets before auto-summarizing"),
-    ("branch", "Create a branch of the current conversation at this point"),
+    (
+        "advisor",
+        "Let Claude consult a stronger model at key moments",
+    ),
+    (
+        "autocompact",
+        "Set how full the context gets before auto-summarizing",
+    ),
+    (
+        "branch",
+        "Create a branch of the current conversation at this point",
+    ),
     ("brief", "Toggle brief-only mode"),
-    ("btw", "Ask a quick side question without interrupting the main conversation"),
+    (
+        "btw",
+        "Ask a quick side question without interrupting the main conversation",
+    ),
     ("bug", "Report a bug or share your conversation"),
     ("cd", "Move this session to a new working directory"),
-    ("clear", "Start a new session with empty context; the previous one stays on disk"),
-    ("compact", "Free up context by summarizing the conversation so far"),
+    (
+        "clear",
+        "Start a new session with empty context; the previous one stays on disk",
+    ),
+    (
+        "compact",
+        "Free up context by summarizing the conversation so far",
+    ),
     ("config", "Open settings"),
-    ("context", "Visualize current context usage as a colored grid"),
+    (
+        "context",
+        "Visualize current context usage as a colored grid",
+    ),
     ("copy", "Copy Claude's last response to clipboard"),
     ("doctor", "Health-check your setup and fix issues"),
     ("effort", "Set effort level for model usage"),
-    ("export", "Export the current conversation to a file or clipboard"),
+    (
+        "export",
+        "Export the current conversation to a file or clipboard",
+    ),
     ("feedback", "Send feedback to Anthropic or report a bug"),
-    ("focus", "Toggle focus view: just your prompt, summary, and response"),
-    ("fork", "Copy this conversation into a new background session"),
+    (
+        "focus",
+        "Toggle focus view: just your prompt, summary, and response",
+    ),
+    (
+        "fork",
+        "Copy this conversation into a new background session",
+    ),
     ("goal", "Set a goal Claude checks before stopping"),
     ("help", "Show help and available commands"),
     ("hooks", "View hook configurations for tool events"),
     ("ide", "Manage IDE integrations and show status"),
     ("import", "Import config from another AI coding agent"),
-    ("init", "Initialize a new CLAUDE.md file with codebase documentation"),
+    (
+        "init",
+        "Initialize a new CLAUDE.md file with codebase documentation",
+    ),
     ("login", "Sign in with your Anthropic account"),
     ("logout", "Sign out from your Anthropic account"),
     ("mcp", "Manage MCP servers"),
@@ -1181,21 +1402,42 @@ const BUILTIN_COMMANDS: &[(&str, &str)] = &[
     ("privacy-settings", "View and update your privacy settings"),
     ("recap", "Generate a one-line session recap now"),
     ("release-notes", "Show what's new in Claude Code"),
-    ("reload-plugins", "Activate pending plugin changes in the current session"),
-    ("reload-skills", "Pick up skills added or changed on disk during this session"),
+    (
+        "reload-plugins",
+        "Activate pending plugin changes in the current session",
+    ),
+    (
+        "reload-skills",
+        "Pick up skills added or changed on disk during this session",
+    ),
     ("rename", "Rename the current conversation"),
     ("resume", "Resume a previous conversation"),
-    ("rewind", "Rewind the conversation or restore files to an earlier point"),
+    (
+        "rewind",
+        "Rewind the conversation or restore files to an earlier point",
+    ),
     ("sandbox", "Show or change the sandbox settings"),
     ("skills", "List available skills"),
-    ("status", "Show Claude Code status: version, model, account, API connectivity"),
+    (
+        "status",
+        "Show Claude Code status: version, model, account, API connectivity",
+    ),
     ("statusline", "Set up the status line UI"),
-    ("stop", "Stop this background session; transcript and worktree are kept"),
-    ("tasks", "View and manage everything running in the background"),
+    (
+        "stop",
+        "Stop this background session; transcript and worktree are kept",
+    ),
+    (
+        "tasks",
+        "View and manage everything running in the background",
+    ),
     ("terminal-setup", "Set up the terminal for Claude Code"),
     ("theme", "Change the theme"),
     ("tui", "Set the terminal UI renderer (default | fullscreen)"),
-    ("upgrade", "Upgrade your plan for higher rate limits and more Opus"),
+    (
+        "upgrade",
+        "Upgrade your plan for higher rate limits and more Opus",
+    ),
     ("usage", "Show session cost, plan usage, and activity stats"),
     ("version", "Print the version this session is running"),
 ];
@@ -1206,7 +1448,10 @@ const BUILTIN_COMMANDS: &[(&str, &str)] = &[
 /// Тот же каталог показывается в панели и берётся для «Передать сессию»;
 /// каталог запуска — только если в транскрипте каталога ещё нет.
 fn live_cwd(process: &str, transcript: Option<&str>) -> String {
-    transcript.filter(|c| !c.is_empty()).unwrap_or(process).to_owned()
+    transcript
+        .filter(|c| !c.is_empty())
+        .unwrap_or(process)
+        .to_owned()
 }
 
 /// Команды для сессии в каталоге `cwd`: встроенные, пользовательские из
@@ -1214,7 +1459,10 @@ fn live_cwd(process: &str, transcript: Option<&str>) -> String {
 fn commands_for(home: &Path, cwd: &str) -> Vec<Command> {
     let mut out: Vec<Command> = BUILTIN_COMMANDS
         .iter()
-        .map(|(name, description)| Command { name: (*name).into(), description: (*description).into() })
+        .map(|(name, description)| Command {
+            name: (*name).into(),
+            description: (*description).into(),
+        })
         .collect();
     let mut roots = vec![home.join("commands")];
     let mut skills = vec![home.join("skills")];
@@ -1249,7 +1497,9 @@ fn collect_commands(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Command
     if depth > 4 {
         return;
     }
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
@@ -1259,7 +1509,9 @@ fn collect_commands(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Command
         if path.extension().is_none_or(|e| e != "md") {
             continue;
         }
-        let Ok(relative) = path.strip_prefix(root) else { continue };
+        let Ok(relative) = path.strip_prefix(root) else {
+            continue;
+        };
         let name = relative
             .with_extension("")
             .components()
@@ -1270,22 +1522,32 @@ fn collect_commands(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Command
             continue;
         }
         let text = fs::read_to_string(&path).unwrap_or_default();
-        out.push(Command { name, description: described(&text) });
+        out.push(Command {
+            name,
+            description: described(&text),
+        });
     }
 }
 
 /// Навыки: `<корень>/<имя>/SKILL.md`; вызываются в сессии как `/имя`.
 fn collect_skills(root: &Path, out: &mut Vec<Command>) {
-    let Ok(entries) = fs::read_dir(root) else { return };
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
     for entry in entries.flatten() {
-        let Ok(text) = fs::read_to_string(entry.path().join("SKILL.md")) else { continue };
+        let Ok(text) = fs::read_to_string(entry.path().join("SKILL.md")) else {
+            continue;
+        };
         let name = front_matter(&text, "name")
             .or_else(|| entry.file_name().to_str().map(str::to_owned))
             .unwrap_or_default();
         if name.is_empty() {
             continue;
         }
-        out.push(Command { name, description: described(&text) });
+        out.push(Command {
+            name,
+            description: described(&text),
+        });
     }
 }
 
@@ -1293,7 +1555,13 @@ fn collect_skills(root: &Path, out: &mut Vec<Command>) {
 /// список в панели не раздувался.
 fn described(text: &str) -> String {
     let line = front_matter(text, "description").unwrap_or_default();
-    line.split('\n').next().unwrap_or("").trim().chars().take(200).collect()
+    line.split('\n')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(200)
+        .collect()
 }
 
 /// Поле простого вида `ключ: значение` из YAML-заголовка между `---`.
@@ -1306,14 +1574,21 @@ fn front_matter(text: &str, key: &str) -> Option<String> {
         if line.trim() == "---" {
             break;
         }
-        let Some((name, value)) = line.split_once(':') else { continue };
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
         if name.trim() != key {
             continue;
         }
         let value = value.trim().trim_matches(['"', '\'']);
         // Многострочные значения (`description: |`) не разбираем: в описании
         // списка они превратились бы в символ «|».
-        if !value.is_empty() && value != "|" && value != ">" && !value.starts_with("|") && !value.starts_with('>') {
+        if !value.is_empty()
+            && value != "|"
+            && value != ">"
+            && !value.starts_with("|")
+            && !value.starts_with('>')
+        {
             return Some(value.to_owned());
         }
     }
@@ -1333,9 +1608,11 @@ async fn window_start(
 ) -> Result<Option<String>, String> {
     let me = Arc::clone(me);
     let (cwd, prompt, model) = (cwd.to_owned(), prompt.map(str::to_owned), model.to_owned());
-    tokio::task::spawn_blocking(move || Claude::start_with_prompt(&me, &cwd, prompt.as_deref(), &model))
-        .await
-        .map_err(|e| format!("окно сессии не открылось: {e}"))?
+    tokio::task::spawn_blocking(move || {
+        Claude::start_with_prompt(&me, &cwd, prompt.as_deref(), &model)
+    })
+    .await
+    .map_err(|e| format!("окно сессии не открылось: {e}"))?
 }
 
 impl Backend for Arc<Claude> {
@@ -1372,7 +1649,13 @@ impl Backend for Arc<Claude> {
         Box::pin(async move { Claude::watch(self, key, id, out).await })
     }
 
-    fn watch_sub(&self, key: String, id: String, sub: String, out: UnboundedSender<AgentMsg>) -> Fut<'_, ()> {
+    fn watch_sub(
+        &self,
+        key: String,
+        id: String,
+        sub: String,
+        out: UnboundedSender<AgentMsg>,
+    ) -> Fut<'_, ()> {
         Box::pin(async move { Claude::watch_sub(self, key, id, sub, out).await })
     }
 
@@ -1405,8 +1688,15 @@ impl Backend for Arc<Claude> {
         Box::pin(async move { crate::claude::launch_models() })
     }
 
-    fn set_model<'a>(&'a self, _id: &'a str, _provider: &'a str, _model: &'a str) -> Fut<'a, Result<(), String>> {
-        Box::pin(async move { Err("смена модели есть только у сессий opencode".into()) })
+    fn set_model<'a>(
+        &'a self,
+        _id: &'a str,
+        _provider: &'a str,
+        _model: &'a str,
+    ) -> Fut<'a, Result<(), String>> {
+        Box::pin(async move {
+            Err("смена модели есть только у сессий opencode".into())
+        })
     }
 
     fn interrupt<'a>(&'a self, id: &'a str) -> Fut<'a, Result<(), String>> {
@@ -1421,7 +1711,9 @@ impl Backend for Arc<Claude> {
         // Транскрипт Claude Code лежит в `~/.claude/projects/<каталог>/`: другой
         // каталог — другой проект, и `--resume` сессию там не найдёт. Перенос
         // файла с переписыванием `cwd` — приватный формат, поэтому не делаем.
-        Box::pin(async move { Err("перемещать можно только сессии opencode".into()) })
+        Box::pin(async move {
+            Err("перемещать можно только сессии opencode".into())
+        })
     }
 
     fn delete<'a>(&'a self, id: &'a str, close: bool) -> Fut<'a, Result<(), String>> {
@@ -1432,7 +1724,11 @@ impl Backend for Arc<Claude> {
         Box::pin(async move { Claude::close(self, id).await })
     }
 
-    fn start<'a>(&'a self, cwd: &'a str, model: &'a str) -> Fut<'a, Result<Option<String>, String>> {
+    fn start<'a>(
+        &'a self,
+        cwd: &'a str,
+        model: &'a str,
+    ) -> Fut<'a, Result<Option<String>, String>> {
         Box::pin(async move { window_start(self, cwd, None, model).await })
     }
 
@@ -1470,7 +1766,9 @@ impl Backend for Arc<Claude> {
     }
 
     fn cancel_queued<'a>(&'a self, _id: &'a str, _queue: &'a str) -> Fut<'a, Result<(), String>> {
-        Box::pin(async move { Err("очередь есть только у сессий opencode".into()) })
+        Box::pin(async move {
+            Err("очередь есть только у сессий opencode".into())
+        })
     }
 }
 
@@ -1479,12 +1777,15 @@ mod tests {
     use super::*;
 
     use super::transcript::{
-        is_prompt, line_model, parse_line, parse_line_opts, read_turn, sub_turn, sum_turn, ParseOpts,
+        is_prompt, line_model, parse_line, parse_line_opts, read_turn, sub_turn, sum_turn,
+        ParseOpts,
     };
     use crate::util::parse_iso_ms;
 
     fn prompt_line(ts: &str) -> String {
-        format!(r#"{{"type":"user","timestamp":"{ts}","message":{{"role":"user","content":"привет"}}}}"#)
+        format!(
+            r#"{{"type":"user","timestamp":"{ts}","message":{{"role":"user","content":"привет"}}}}"#
+        )
     }
 
     fn reply_line(id: &str, input: u64, cache: u64, output: u64) -> String {
@@ -1493,8 +1794,7 @@ mod tests {
         )
     }
 
-    const TOOL_RESULT: &str =
-        r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":"ok"}]}}"#;
+    const TOOL_RESULT: &str = r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":"ok"}]}}"#;
 
     #[test]
     fn turn_counts_each_reply_once() {
@@ -1517,7 +1817,11 @@ mod tests {
 
     #[test]
     fn turn_restarts_on_new_prompt_and_skips_partial_line() {
-        let first = [prompt_line("2026-11-15T03:00:00.000Z"), reply_line("msg_1", 1, 10, 50)].join("\n");
+        let first = [
+            prompt_line("2026-11-15T03:00:00.000Z"),
+            reply_line("msg_1", 1, 10, 50),
+        ]
+        .join("\n");
         let second = prompt_line("2026-11-15T03:10:00.000Z");
         let partial = reply_line("msg_2", 1, 10, 70);
         let text = format!("{first}\n{second}\n{}", &partial[..partial.len() / 2]);
@@ -1530,7 +1834,12 @@ mod tests {
 
     #[test]
     fn turn_must_start_with_prompt() {
-        let text = [TOOL_RESULT.to_owned(), reply_line("msg_1", 1, 1, 1), String::new()].join("\n");
+        let text = [
+            TOOL_RESULT.to_owned(),
+            reply_line("msg_1", 1, 1, 1),
+            String::new(),
+        ]
+        .join("\n");
         assert!(sum_turn(text.as_bytes(), 0).is_none());
         assert!(!is_prompt(TOOL_RESULT.as_bytes()));
         let meta = r#"{"type":"user","isMeta":true,"message":{"role":"user","content":"x"}}"#;
@@ -1542,8 +1851,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aipanel-turn-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("t.jsonl");
-        let old = [prompt_line("2026-11-15T01:00:00.000Z"), reply_line("msg_0", 1, 1, 9)].join("\n");
-        let cur = [prompt_line("2026-11-15T02:00:00.000Z"), reply_line("msg_1", 2, 500, 40)].join("\n");
+        let old = [
+            prompt_line("2026-11-15T01:00:00.000Z"),
+            reply_line("msg_0", 1, 1, 9),
+        ]
+        .join("\n");
+        let cur = [
+            prompt_line("2026-11-15T02:00:00.000Z"),
+            reply_line("msg_1", 2, 500, 40),
+        ]
+        .join("\n");
         fs::write(&path, format!("{old}\n{cur}\n")).unwrap();
         let len = fs::metadata(&path).unwrap().len();
         let (at, turn) = read_turn(&path, len, None);
@@ -1551,7 +1868,11 @@ mod tests {
         let turn = turn.unwrap();
         assert_eq!((turn.input, turn.output), (502, 40));
         // Дописанный ответ: тот же запрос, смещение берётся из кеша.
-        fs::write(&path, format!("{old}\n{cur}\n{}\n", reply_line("msg_2", 2, 600, 15))).unwrap();
+        fs::write(
+            &path,
+            format!("{old}\n{cur}\n{}\n", reply_line("msg_2", 2, 600, 15)),
+        )
+        .unwrap();
         let len = fs::metadata(&path).unwrap().len();
         let (at2, turn2) = read_turn(&path, len, at);
         assert_eq!(at2, at);
@@ -1618,18 +1939,27 @@ mod tests {
     #[test]
     fn launch_models_are_aliases() {
         let list = launch_models();
-        assert!(list.iter().any(|m| m.id == "sonnet" && m.provider == "claude"));
+        assert!(list
+            .iter()
+            .any(|m| m.id == "sonnet" && m.provider == "claude"));
         assert!(model_arg("").unwrap().is_none());
         assert_eq!(model_arg(" sonnet ").unwrap().as_deref(), Some("sonnet"));
-        assert_eq!(model_arg("sonnet[1m]").unwrap().as_deref(), Some("sonnet[1m]"));
+        assert_eq!(
+            model_arg("sonnet[1m]").unwrap().as_deref(),
+            Some("sonnet[1m]")
+        );
         assert!(model_arg("--help").is_err());
         assert!(model_arg("two words").is_err());
     }
 
     #[test]
     fn reads_front_matter() {
-        let text = "---\nname: review\ndescription: \"Смотрит дифф\"\nargument-hint: [файл]\n---\n\nТело";
-        assert_eq!(front_matter(text, "description").as_deref(), Some("Смотрит дифф"));
+        let text =
+            "---\nname: review\ndescription: \"Смотрит дифф\"\nargument-hint: [файл]\n---\n\nТело";
+        assert_eq!(
+            front_matter(text, "description").as_deref(),
+            Some("Смотрит дифф")
+        );
         assert_eq!(front_matter(text, "name").as_deref(), Some("review"));
         assert_eq!(front_matter(text, "missing"), None);
         assert_eq!(front_matter("без заголовка", "name"), None);
@@ -1645,11 +1975,23 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
         };
-        write(&home.join("commands/review.md"), "---\ndescription: Своя команда\n---\n");
-        write(&home.join("commands/front/review.md"), "---\ndescription: Вложенная\n---\n");
-        write(&project.join(".claude/commands/review.md"), "---\ndescription: Команда проекта\n---\n");
+        write(
+            &home.join("commands/review.md"),
+            "---\ndescription: Своя команда\n---\n",
+        );
+        write(
+            &home.join("commands/front/review.md"),
+            "---\ndescription: Вложенная\n---\n",
+        );
+        write(
+            &project.join(".claude/commands/review.md"),
+            "---\ndescription: Команда проекта\n---\n",
+        );
         write(&project.join(".claude/commands/only-project.md"), "");
-        write(&home.join("skills/human-text/SKILL.md"), "---\nname: human-text\ndescription: Текст\n---\n");
+        write(
+            &home.join("skills/human-text/SKILL.md"),
+            "---\nname: human-text\ndescription: Текст\n---\n",
+        );
         write(&home.join("skills/no-front/SKILL.md"), "---\n---\n");
         write(&home.join("skills/broken/SKILL.md"), "без заголовка");
 
@@ -1676,7 +2018,10 @@ mod tests {
     #[test]
     fn live_session_uses_current_cwd() {
         // Вошла в worktree: и показ, и передача — из worktree.
-        assert_eq!(live_cwd("D:\\p", Some("D:\\p\\.claude\\worktrees\\opt")), "D:\\p\\.claude\\worktrees\\opt");
+        assert_eq!(
+            live_cwd("D:\\p", Some("D:\\p\\.claude\\worktrees\\opt")),
+            "D:\\p\\.claude\\worktrees\\opt"
+        );
         // Транскрипта ещё нет или в нём нет каталога — каталог запуска.
         assert_eq!(live_cwd("D:\\p", None), "D:\\p");
         assert_eq!(live_cwd("D:\\p", Some("")), "D:\\p");
@@ -1690,14 +2035,23 @@ mod tests {
             r#"{"parentUuid":"p","isSidechain":false,"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Created worktree at D:\\p\\.claude\\worktrees\\opt","tool_use_id":"t1"}]},"uuid":"u1","timestamp":"2026-10-28T22:06:20.000Z","toolUseResult":{"worktreePath":"D:\\p\\.claude\\worktrees\\opt","worktreeBranch":"worktree-opt","message":"Created worktree"},"cwd":"D:\\p"}"#,
             &mut items,
         );
-        let got: Vec<_> = items.iter().map(|i| (i.id.as_str(), i.kind.as_str(), i.text.as_str())).collect();
-        assert_eq!(got.last(), Some(&("u1:cwd", "cwd", "D:\\p\\.claude\\worktrees\\opt")));
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i.id.as_str(), i.kind.as_str(), i.text.as_str()))
+            .collect();
+        assert_eq!(
+            got.last(),
+            Some(&("u1:cwd", "cwd", "D:\\p\\.claude\\worktrees\\opt"))
+        );
         items.clear();
         parse_line(
             r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"ok","tool_use_id":"t2"}]},"uuid":"u2","timestamp":"2026-10-28T23:00:00.000Z","toolUseResult":{"originalCwd":"D:\\p","worktreePath":"D:\\p\\.claude\\worktrees\\opt"}}"#,
             &mut items,
         );
-        assert_eq!(items.last().map(|i| (i.kind.as_str(), i.text.as_str())), Some(("cwd", "D:\\p")));
+        assert_eq!(
+            items.last().map(|i| (i.kind.as_str(), i.text.as_str())),
+            Some(("cwd", "D:\\p"))
+        );
         items.clear();
         // Обычный результат инструмента отметки не даёт.
         parse_line(
@@ -1714,7 +2068,17 @@ mod tests {
             r#"{"parentUuid":"p","isSidechain":false,"attachment":{"type":"queued_command","prompt":"статус?","source_uuid":"src","commandMode":"prompt","origin":{"kind":"human"},"timestamp":"2026-11-15T10:47:21.483Z","humanTurn":true},"type":"attachment","uuid":"a1","timestamp":"2026-11-15T10:47:21.483Z"}"#,
             &mut items,
         );
-        let got: Vec<_> = items.iter().map(|i| (i.id.as_str(), i.role.as_str(), i.kind.as_str(), i.text.as_str())).collect();
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| {
+                (
+                    i.id.as_str(),
+                    i.role.as_str(),
+                    i.kind.as_str(),
+                    i.text.as_str(),
+                )
+            })
+            .collect();
         assert_eq!(got, [("a1:queued", "user", "text", "статус?")]);
         assert!(items[0].ts > 0);
     }
@@ -1728,7 +2092,10 @@ mod tests {
             r#"{"type":"attachment","uuid":"a2","attachment":{"type":"queued_command","prompt":"<task-notification><status>failed</status></task-notification>","origin":{"kind":"task-notification"},"timestamp":"2026-11-15T10:47:21.483Z"}}"#,
             &mut items,
         );
-        let got: Vec<_> = items.iter().map(|i| (i.id.as_str(), i.role.as_str(), i.kind.as_str())).collect();
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i.id.as_str(), i.role.as_str(), i.kind.as_str()))
+            .collect();
         assert_eq!(got, [("a2:queued", "system", "notice")]);
         items.clear();
         // Вложение без известного источника, пустой текст и служебная ветка
@@ -1758,12 +2125,24 @@ mod tests {
                 serde_json::to_string(note).unwrap()
             )
         };
-        parse_line(&line(r#""origin":{"kind":"task-notification"},"#), &mut items);
+        parse_line(
+            &line(r#""origin":{"kind":"task-notification"},"#),
+            &mut items,
+        );
         // Старый транскрипт без `origin` — по тегу.
         parse_line(&line(""), &mut items);
-        parse_line(r#"{"type":"user","uuid":"h","origin":{"kind":"human"},"message":{"role":"user","content":"<b>моё</b>"}}"#, &mut items);
-        let got: Vec<_> = items.iter().map(|i| (i.role.as_str(), i.kind.as_str())).collect();
-        assert_eq!(got, [("system", "notice"), ("system", "notice"), ("user", "text")]);
+        parse_line(
+            r#"{"type":"user","uuid":"h","origin":{"kind":"human"},"message":{"role":"user","content":"<b>моё</b>"}}"#,
+            &mut items,
+        );
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i.role.as_str(), i.kind.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [("system", "notice"), ("system", "notice"), ("user", "text")]
+        );
         assert_eq!(items[0].text, note);
     }
 
@@ -1778,8 +2157,17 @@ mod tests {
             r#"{"type":"user","uuid":"d","isCompactSummary":true,"message":{"role":"user","content":[{"type":"text","text":"Summary"}]}}"#,
             &mut items,
         );
-        let got: Vec<_> = items.iter().map(|i| (i.role.as_str(), i.kind.as_str(), i.tool.as_deref())).collect();
-        assert_eq!(got, [("system", "notice", Some("compact")), ("system", "notice", Some("compact"))]);
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i.role.as_str(), i.kind.as_str(), i.tool.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("system", "notice", Some("compact")),
+                ("system", "notice", Some("compact"))
+            ]
+        );
         assert_eq!(items[1].text, "Summary");
     }
 
@@ -1787,8 +2175,14 @@ mod tests {
     fn reads_line_model() {
         let line = r#"{"type":"assistant","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"\"model\":\"x\""}]}}"#;
         assert_eq!(line_model(line).as_deref(), Some("claude-opus-5-5"));
-        assert_eq!(line_model(r#"{"type":"assistant","message":{"model":"<synthetic>"}}"#), None);
-        assert_eq!(line_model(r#"{"type":"user","message":{"model":"claude-opus-5-5"}}"#), None);
+        assert_eq!(
+            line_model(r#"{"type":"assistant","message":{"model":"<synthetic>"}}"#),
+            None
+        );
+        assert_eq!(
+            line_model(r#"{"type":"user","message":{"model":"claude-opus-5-5"}}"#),
+            None
+        );
     }
 
     #[test]
@@ -1798,11 +2192,18 @@ mod tests {
             r#"{"type":"user","uuid":"u4","timestamp":"2026-11-05T10:06:22.084Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"ok"}]},"toolUseResult":{"filePath":"D:\\p\\a.rs","oldString":"x","newString":"y","structuredPatch":[{"oldStart":3,"oldLines":2,"newStart":3,"newLines":3,"lines":[" ctx","-old","+new","+more"]}]}}"#,
             &mut items,
         );
-        let got: Vec<_> = items.iter().map(|i| (i.id.as_str(), i.kind.as_str(), i.text.as_str())).collect();
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i.id.as_str(), i.kind.as_str(), i.text.as_str()))
+            .collect();
         assert_eq!(
             got,
             [
-                ("u4:diff", "diff", "--- a/D:/p/a.rs\n+++ b/D:/p/a.rs\n@@ -3,2 +3,3 @@\n ctx\n-old\n+new\n+more\n"),
+                (
+                    "u4:diff",
+                    "diff",
+                    "--- a/D:/p/a.rs\n+++ b/D:/p/a.rs\n@@ -3,2 +3,3 @@\n ctx\n-old\n+new\n+more\n"
+                ),
                 ("u4:0", "tool_result", "ok"),
             ]
         );
@@ -1816,7 +2217,10 @@ mod tests {
             &mut items,
         );
         assert_eq!(items[0].kind, "diff");
-        assert_eq!(items[0].text, "--- /dev/null\n+++ b/D:/p/new.txt\n@@ -0,0 +1,2 @@\n+a\n+b\n");
+        assert_eq!(
+            items[0].text,
+            "--- /dev/null\n+++ b/D:/p/new.txt\n@@ -0,0 +1,2 @@\n+a\n+b\n"
+        );
     }
 
     #[test]
@@ -1839,7 +2243,10 @@ mod tests {
             r#"{"type":"user","uuid":"u3","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[{"type":"text","text":"out"}]}]}}"#,
             &mut items,
         );
-        let got: Vec<_> = items.iter().map(|i| (i.id.as_str(), i.kind.as_str(), i.text.as_str())).collect();
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i.id.as_str(), i.kind.as_str(), i.text.as_str()))
+            .collect();
         assert_eq!(
             got,
             [
@@ -1855,7 +2262,8 @@ mod tests {
     /// Без `close` удаляется только закрытая сессия: открытую в терминале трогать нельзя.
     #[tokio::test]
     async fn deletes_closed_transcript() {
-        let dir = std::env::temp_dir().join(format!("aipanel-claude-delete-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("aipanel-claude-delete-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let project = dir.join("projects").join("p");
         let sessions = dir.join("sessions");
@@ -1863,11 +2271,18 @@ mod tests {
         fs::create_dir_all(&sessions).unwrap();
         let sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
         let path = project.join(format!("{sid}.jsonl"));
-        fs::write(&path, "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n").unwrap();
+        fs::write(
+            &path,
+            "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n",
+        )
+        .unwrap();
         // Рядом Claude Code хранит транскрипты подпроцессов.
         fs::create_dir_all(project.join(sid).join("subagents")).unwrap();
 
-        let cfg = ClaudeCfg { home: Some(dir.clone()), ..ClaudeCfg::default() };
+        let cfg = ClaudeCfg {
+            home: Some(dir.clone()),
+            ..ClaudeCfg::default()
+        };
         let claude = Claude::new(cfg, Arc::new(Notify::new()));
         assert_eq!(claude.scan().len(), 1);
 
@@ -1896,16 +2311,24 @@ mod tests {
     /// в Claude Code: следующий обзор сессий показывает новое имя.
     #[test]
     fn rename_appends_custom_title() {
-        let dir = std::env::temp_dir().join(format!("aipanel-claude-rename-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("aipanel-claude-rename-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let project = dir.join("projects").join("p");
         fs::create_dir_all(&project).unwrap();
         let sid = "cccccccc-dddd-eeee-ffff-000000000000";
         let path = project.join(format!("{sid}.jsonl"));
         // Недописанный транскрипт: последняя строка без перевода строки.
-        fs::write(&path, r#"{"type":"user","message":{"role":"user","content":"hi"}}"#).unwrap();
+        fs::write(
+            &path,
+            r#"{"type":"user","message":{"role":"user","content":"hi"}}"#,
+        )
+        .unwrap();
 
-        let cfg = ClaudeCfg { home: Some(dir.clone()), ..ClaudeCfg::default() };
+        let cfg = ClaudeCfg {
+            home: Some(dir.clone()),
+            ..ClaudeCfg::default()
+        };
         let claude = Claude::new(cfg, Arc::new(Notify::new()));
         claude.rename(sid, "  Новое имя  ").unwrap();
         assert_eq!(claude.scan()[0].title, "Новое имя");
@@ -1937,7 +2360,10 @@ mod tests {
 
         // Долгий процесс вместо Claude Code в терминале.
         let mut child = if cfg!(windows) {
-            std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(Stdio::null()).spawn()
+            std::process::Command::new("ping")
+                .args(["-n", "60", "127.0.0.1"])
+                .stdout(Stdio::null())
+                .spawn()
         } else {
             std::process::Command::new("sleep").arg("60").spawn()
         }
@@ -1949,7 +2375,10 @@ mod tests {
         )
         .unwrap();
 
-        let cfg = ClaudeCfg { home: Some(dir.clone()), ..ClaudeCfg::default() };
+        let cfg = ClaudeCfg {
+            home: Some(dir.clone()),
+            ..ClaudeCfg::default()
+        };
         let claude = Claude::new(cfg, Arc::new(Notify::new()));
         assert!(claude.scan()[0].live);
 
@@ -1990,7 +2419,10 @@ mod tests {
         )
         .unwrap();
 
-        let cfg = ClaudeCfg { home: Some(dir.clone()), ..ClaudeCfg::default() };
+        let cfg = ClaudeCfg {
+            home: Some(dir.clone()),
+            ..ClaudeCfg::default()
+        };
         let claude = Claude::new(cfg, Arc::new(Notify::new()));
 
         // Открытая сессия: время из реестра (оно новее последней записи), а не mtime.
@@ -2034,7 +2466,10 @@ mod tests {
         )
         .unwrap();
 
-        let cfg = ClaudeCfg { home: Some(dir.join(".claude")), ..ClaudeCfg::default() };
+        let cfg = ClaudeCfg {
+            home: Some(dir.join(".claude")),
+            ..ClaudeCfg::default()
+        };
         let claude = Claude::new(cfg, Arc::new(Notify::new()));
         claude.trust_dir(r"D:\Projects\demo").unwrap();
 
@@ -2042,8 +2477,14 @@ mod tests {
         assert_eq!(saved["numStartups"], 730);
         // Вторая запись не появилась: правилась существующая, несмотря на регистр.
         assert_eq!(saved["projects"].as_object().unwrap().len(), 2);
-        assert_eq!(saved["projects"]["D:/projects/demo"]["hasTrustDialogAccepted"], true);
-        assert_eq!(saved["projects"]["D:/projects/demo"]["allowedTools"], serde_json::json!([]));
+        assert_eq!(
+            saved["projects"]["D:/projects/demo"]["hasTrustDialogAccepted"],
+            true
+        );
+        assert_eq!(
+            saved["projects"]["D:/projects/demo"]["allowedTools"],
+            serde_json::json!([])
+        );
         assert!(!dir.join(".claude.aipanel-tmp").exists());
 
         let _ = fs::remove_dir_all(&dir);
@@ -2052,10 +2493,14 @@ mod tests {
     /// Без файла настроек доверие не трогаем: Claude Code заводит его сам.
     #[test]
     fn skips_trust_without_settings_file() {
-        let dir = std::env::temp_dir().join(format!("aipanel-claude-nosettings-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("aipanel-claude-nosettings-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(".claude")).unwrap();
-        let cfg = ClaudeCfg { home: Some(dir.join(".claude")), ..ClaudeCfg::default() };
+        let cfg = ClaudeCfg {
+            home: Some(dir.join(".claude")),
+            ..ClaudeCfg::default()
+        };
         let claude = Claude::new(cfg, Arc::new(Notify::new()));
         assert!(claude.trust_dir(r"D:\Projects\demo").is_ok());
         assert!(!dir.join(".claude.json").exists());
@@ -2076,7 +2521,12 @@ mod tests {
                 r#"{{"type":"user","uuid":"{uuid}","timestamp":"2026-11-15T10:00:00.000Z","message":{{"role":"user","content":"{text}"}}}}"#
             )
         };
-        let body = format!("{}\n{}\n{}\n", line("u1", "первый"), line("u2", "второй"), line("u3", "третий"));
+        let body = format!(
+            "{}\n{}\n{}\n",
+            line("u1", "первый"),
+            line("u2", "второй"),
+            line("u3", "третий")
+        );
         fs::write(&path, &body).unwrap();
         let len = body.len() as u64;
 
@@ -2089,7 +2539,8 @@ mod tests {
         assert_eq!(begin, third);
 
         // Назад от начала оставшегося читается остальное и без повторов.
-        let (older, _, older_begin) = read_items(&path, 0, begin, false, usize::MAX, ParseOpts::default());
+        let (older, _, older_begin) =
+            read_items(&path, 0, begin, false, usize::MAX, ParseOpts::default());
         let ids: Vec<_> = older.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, ["u1:0", "u2:0"]);
         assert_eq!(older_begin, 0);
@@ -2097,7 +2548,8 @@ mod tests {
         // Кусок без целой строки элементов не даёт и байт не съедает: догрузка
         // продолжит читать с того же места.
         let cut = third + 5;
-        let (empty, consumed, begin) = read_items(&path, cut, len - 1, false, usize::MAX, ParseOpts::default());
+        let (empty, consumed, begin) =
+            read_items(&path, cut, len - 1, false, usize::MAX, ParseOpts::default());
         assert!(empty.is_empty());
         assert_eq!((consumed, begin), (0, cut));
         let _ = fs::remove_dir_all(&dir);
@@ -2113,7 +2565,9 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("s.jsonl");
         let op = |op: &str, content: &str| {
-            format!(r#"{{"type":"queue-operation","operation":"{op}","timestamp":"2026-11-16T10:00:00.000Z","content":"{content}"}}"#)
+            format!(
+                r#"{{"type":"queue-operation","operation":"{op}","timestamp":"2026-11-16T10:00:00.000Z","content":"{content}"}}"#
+            )
         };
         let dequeue = r#"{"type":"queue-operation","operation":"dequeue","timestamp":"2026-11-16T10:00:01.000Z"}"#;
         let first = format!(
@@ -2135,7 +2589,10 @@ mod tests {
             Some(&mut queue),
             &mut ParseOpts::default(),
         );
-        let got: Vec<_> = items.iter().map(|i| (i.kind.as_str(), i.text.as_str())).collect();
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i.kind.as_str(), i.text.as_str()))
+            .collect();
         assert_eq!(got, [("queued", "статус?"), ("queued", "третье")]);
         assert!(drop.is_empty());
         let status = items[0].id.clone();
@@ -2196,14 +2653,20 @@ mod tests {
         // когда строка самого вызова осталась за пределами прочитанного куска.
         let mut sub_of = HashMap::new();
         sub_of.insert("toolu_1".to_owned(), "a1".to_owned());
-        let mut opts = ParseOpts { subs: Some(&sub_of), ..Default::default() };
+        let mut opts = ParseOpts {
+            subs: Some(&sub_of),
+            ..Default::default()
+        };
         let mut items = Vec::new();
         for line in [call, result] {
             parse_line_opts(line, &mut items, &mut opts);
         }
         assert_eq!(items[0].sub.as_deref(), Some("a1"));
         assert_eq!(items[1].sub.as_deref(), Some("a1"));
-        let mut opts = ParseOpts { subs: Some(&sub_of), ..Default::default() };
+        let mut opts = ParseOpts {
+            subs: Some(&sub_of),
+            ..Default::default()
+        };
         let mut items = Vec::new();
         parse_line_opts(result, &mut items, &mut opts);
         assert_eq!(items.len(), 1);
@@ -2212,7 +2675,10 @@ mod tests {
 
         // Фоновый запуск: результат — отметка о запуске, а не итог подагента.
         let background = r#"{"type":"user","uuid":"u2","timestamp":"2026-11-15T10:01:00.000Z","toolUseResult":{"backgroundTaskId":"bpn1"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"text","text":"running in background"}]}]}}"#;
-        let mut opts = ParseOpts { subs: Some(&sub_of), ..Default::default() };
+        let mut opts = ParseOpts {
+            subs: Some(&sub_of),
+            ..Default::default()
+        };
         let mut items = Vec::new();
         parse_line_opts(background, &mut items, &mut opts);
         assert!(items.is_empty());
@@ -2220,7 +2686,14 @@ mod tests {
         // Записи подагента: в его транскрипте все строки `isSidechain`.
         let side = r#"{"type":"assistant","isSidechain":true,"uuid":"s1","timestamp":"2026-11-15T10:00:01.000Z","message":{"role":"assistant","content":[{"type":"text","text":"ищу"}]}}"#;
         let mut items = Vec::new();
-        parse_line_opts(side, &mut items, &mut ParseOpts { sidechain: true, ..Default::default() });
+        parse_line_opts(
+            side,
+            &mut items,
+            &mut ParseOpts {
+                sidechain: true,
+                ..Default::default()
+            },
+        );
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].id, "s1:0");
         // Та же строка в ленте сессии не показывается: её пишет подагент.
@@ -2229,4 +2702,3 @@ mod tests {
         assert!(items.is_empty());
     }
 }
-

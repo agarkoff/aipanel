@@ -94,7 +94,8 @@ impl Store {
 
     fn save(&self) -> Result<(), String> {
         if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
         }
         let text = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
         // Через временный файл: оборванная запись не оставит половину состояния.
@@ -111,7 +112,10 @@ mod tests {
     fn tmp(name: &str) -> PathBuf {
         static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        std::env::temp_dir().join(format!("aipanel-list-{name}-{}-{n}.json", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "aipanel-list-{name}-{}-{n}.json",
+            std::process::id()
+        ))
     }
 
     #[test]
@@ -121,13 +125,22 @@ mod tests {
         store.pin("claude:a", true).unwrap();
         store.pin("opencode:b", true).unwrap();
         // Свежий закреп встаёт в начало, повторный — не дублируется.
-        assert_eq!(store.list().0, vec!["opencode:b".to_string(), "claude:a".to_string()]);
+        assert_eq!(
+            store.list().0,
+            vec!["opencode:b".to_string(), "claude:a".to_string()]
+        );
         store.pin("claude:a", true).unwrap();
-        assert_eq!(store.list().0, vec!["claude:a".to_string(), "opencode:b".to_string()]);
+        assert_eq!(
+            store.list().0,
+            vec!["claude:a".to_string(), "opencode:b".to_string()]
+        );
         // Файл читается заново: закреп переживает перезапуск агента.
         assert_eq!(Store::at(path.clone()).list().0[0], "claude:a");
         store.pin("claude:a", false).unwrap();
-        assert_eq!(Store::at(path.clone()).list().0, vec!["opencode:b".to_string()]);
+        assert_eq!(
+            Store::at(path.clone()).list().0,
+            vec!["opencode:b".to_string()]
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -137,13 +150,21 @@ mod tests {
         let mut store = Store::at(path.clone());
         store.collapse("dir:c:\\work\\api", true).unwrap();
         store.collapse("dir:c:\\work\\api", true).unwrap();
-        store.collapse("repo:git.example.ru/root/ai-panel", true).unwrap();
+        store
+            .collapse("repo:git.example.ru/root/ai-panel", true)
+            .unwrap();
         assert_eq!(
             Store::at(path.clone()).list().1,
-            vec!["dir:c:\\work\\api".to_string(), "repo:git.example.ru/root/ai-panel".to_string()]
+            vec![
+                "dir:c:\\work\\api".to_string(),
+                "repo:git.example.ru/root/ai-panel".to_string()
+            ]
         );
         store.collapse("dir:c:\\work\\api", false).unwrap();
-        assert_eq!(Store::at(path.clone()).list().1, vec!["repo:git.example.ru/root/ai-panel".to_string()]);
+        assert_eq!(
+            Store::at(path.clone()).list().1,
+            vec!["repo:git.example.ru/root/ai-panel".to_string()]
+        );
         let _ = std::fs::remove_file(&path);
     }
 

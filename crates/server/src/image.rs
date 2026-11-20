@@ -27,26 +27,48 @@ pub(crate) struct ImageQuery {
 }
 
 /// Картинка с машины агента по пути из ленты сессии.
-pub(crate) async fn image(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<ImageQuery>) -> Response {
+pub(crate) async fn image(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(q): Query<ImageQuery>,
+) -> Response {
     let Some(owner) = app.authed(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let path = q.path.trim().to_owned();
-    if path.is_empty() || path.len() > 4096 || path.chars().any(char::is_control) || q.session.len() > 256 {
+    if path.is_empty()
+        || path.len() > 4096
+        || path.chars().any(char::is_control)
+        || q.session.len() > 256
+    {
         return image_error(StatusCode::BAD_REQUEST, "некорректный путь");
     }
     let (tx, rx) = oneshot::channel();
     let id = {
         let mut inner = app.lock();
         if inner.images.len() >= MAX_IMAGE_WAITS {
-            return image_error(StatusCode::TOO_MANY_REQUESTS, "слишком много картинок загружается сразу");
+            return image_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "слишком много картинок загружается сразу",
+            );
         }
         let id = format!("img:{}", inner.id());
-        let msg = ServerMsg::ReadImage { id: id.clone(), session: q.session, path };
+        let msg = ServerMsg::ReadImage {
+            id: id.clone(),
+            session: q.session,
+            path,
+        };
         if !inner.to_agent(&owner, &q.agent, msg) {
             return image_error(StatusCode::BAD_GATEWAY, "агент не в сети");
         }
-        inner.images.insert(id.clone(), ImageWait { owner, agent: q.agent, tx });
+        inner.images.insert(
+            id.clone(),
+            ImageWait {
+                owner,
+                agent: q.agent,
+                tx,
+            },
+        );
         id
     };
     let result = tokio::time::timeout(IMAGE_TIMEOUT, rx).await;
@@ -67,16 +89,30 @@ pub(crate) fn image_response(mime: &str, bytes: Vec<u8>) -> Response {
     if let Ok(v) = HeaderValue::from_str(mime) {
         h.insert(header::CONTENT_TYPE, v);
     }
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=300"));
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=300"),
+    );
     // SVG, открытый отдельной вкладкой, мог бы выполнить скрипт на домене панели:
     // sandbox и пустой default-src это запрещают.
     h.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"),
+        HeaderValue::from_static(
+            "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+        ),
     );
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    h.insert(header::CONTENT_DISPOSITION, HeaderValue::from_static("inline"));
-    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("inline"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
     resp
 }
 

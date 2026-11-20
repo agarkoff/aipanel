@@ -8,11 +8,11 @@ mod config;
 mod dirs;
 mod drafts;
 mod favorites;
-mod liststate;
 mod handoff;
 mod image;
 mod install;
 mod launch;
+mod liststate;
 mod opencode;
 mod platform;
 mod push;
@@ -28,13 +28,16 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, AtomicI64, AtomicUsize, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
 };
 
-use aipanel_proto::{AgentMsg, Favorite, Limits, ServerMsg, SessionInfo, MAX_DRAFT_TEXT, MAX_ITEM_ID, MAX_PROJECT_KEY};
+use aipanel_proto::{
+    AgentMsg, Favorite, Limits, ServerMsg, SessionInfo, MAX_DRAFT_TEXT, MAX_ITEM_ID,
+    MAX_PROJECT_KEY,
+};
 use futures_util::{SinkExt, StreamExt};
 use tokio::{
     net::TcpStream,
@@ -104,7 +107,11 @@ fn split_key(key: &str) -> Result<(&str, &str), String> {
 /// Идентификатор попадает в имя файла, аргумент команды и URL,
 /// поэтому от сервера принимаются только безопасные символы.
 fn safe_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// Что можно положить в избранное: сообщение человека или ответ агента и его
@@ -148,7 +155,9 @@ impl Agent {
                 let task = tokio::spawn(async move {
                     let out = me.out.clone();
                     if let Ok((backend, id)) = me.session(&key) {
-                        backend.watch_sub(key.clone(), id.to_owned(), sub, out).await;
+                        backend
+                            .watch_sub(key.clone(), id.to_owned(), sub, out)
+                            .await;
                     }
                 });
                 if let Some(old) = self.sub_watchers.lock().unwrap().insert(sub_key, task) {
@@ -168,8 +177,18 @@ impl Agent {
                         Err(e) => Err(e),
                     };
                     let msg = match result {
-                        Ok((items, more)) => AgentMsg::Older { session, items, more, error: None },
-                        Err(e) => AgentMsg::Older { session, items: Vec::new(), more: false, error: Some(e) },
+                        Ok((items, more)) => AgentMsg::Older {
+                            session,
+                            items,
+                            more,
+                            error: None,
+                        },
+                        Err(e) => AgentMsg::Older {
+                            session,
+                            items: Vec::new(),
+                            more: false,
+                            error: Some(e),
+                        },
                     };
                     let _ = me.out.send(msg);
                 });
@@ -179,23 +198,52 @@ impl Agent {
                 if let Err(e) = self.push.lock().unwrap().set(sub, on) {
                     util::log(&format!("push: {e}"));
                 } else {
-                    util::log(&format!("push: подписка {} {endpoint}", if on { "сохранена" } else { "удалена" }));
+                    util::log(&format!(
+                        "push: подписка {} {endpoint}",
+                        if on {
+                            "сохранена"
+                        } else {
+                            "удалена"
+                        }
+                    ));
                 }
             }
             ServerMsg::Favorites { session } => {
                 let items = self.favorites.lock().unwrap().list(&session);
                 let _ = self.out.send(AgentMsg::Favorites { session, items });
             }
-            ServerMsg::Favorite { session, item, on, ts, role, text, of } => {
+            ServerMsg::Favorite {
+                session,
+                item,
+                on,
+                ts,
+                role,
+                text,
+                of,
+            } => {
                 // В избранном — только сообщения переписки: вызовы инструментов
                 // и служебные строки туда не попадают.
                 if !valid_favorite(&item, &role) || !(of.is_empty() || valid_favorite(&of, &role)) {
-                    util::log(&format!("favorite: некорректное сообщение «{item}» ({role})"));
+                    util::log(&format!(
+                        "favorite: некорректное сообщение «{item}» ({role})"
+                    ));
                     return;
                 }
                 let (items, error) = {
                     let mut store = self.favorites.lock().unwrap();
-                    let error = store.set(&session, Favorite { id: item, ts, role, text, of }, on).err();
+                    let error = store
+                        .set(
+                            &session,
+                            Favorite {
+                                id: item,
+                                ts,
+                                role,
+                                text,
+                                of,
+                            },
+                            on,
+                        )
+                        .err();
                     (store.list(&session), error)
                 };
                 if let Some(e) = error {
@@ -221,7 +269,12 @@ impl Agent {
                 } else {
                     text
                 };
-                let error = self.drafts.lock().unwrap().set(&session, text.clone(), util::now_ms()).err();
+                let error = self
+                    .drafts
+                    .lock()
+                    .unwrap()
+                    .set(&session, text.clone(), util::now_ms())
+                    .err();
                 if let Some(e) = error {
                     util::log(&format!("draft: {e}"));
                 }
@@ -243,10 +296,17 @@ impl Agent {
                     return;
                 }
                 let Some(pos) = pos.clean() else {
-                    util::log(&format!("scroll: некорректное место чтения сессии {session}"));
+                    util::log(&format!(
+                        "scroll: некорректное место чтения сессии {session}"
+                    ));
                     return;
                 };
-                if let Err(e) = self.scroll.lock().unwrap().set_session(&session, pos, util::now_ms()) {
+                if let Err(e) =
+                    self.scroll
+                        .lock()
+                        .unwrap()
+                        .set_session(&session, pos, util::now_ms())
+                {
                     util::log(&format!("scroll: {e}"));
                 }
             }
@@ -343,7 +403,12 @@ impl Agent {
                     let _ = me.out.send(AgentMsg::Models { session, models });
                 });
             }
-            ServerMsg::SetModel { id, session, provider, model } => {
+            ServerMsg::SetModel {
+                id,
+                session,
+                provider,
+                model,
+            } => {
                 let me = Arc::clone(self);
                 tokio::spawn(async move {
                     let result = match me.session(&session) {
@@ -354,8 +419,11 @@ impl Agent {
                     // подсказке окна запуска. Инструмент виден в ключе сессии.
                     if result.is_ok() {
                         let tool = session.split(':').next().unwrap_or("");
-                        let value =
-                            if provider.is_empty() { model.clone() } else { format!("{provider}/{model}") };
+                        let value = if provider.is_empty() {
+                            model.clone()
+                        } else {
+                            format!("{provider}/{model}")
+                        };
                         if let Err(e) = me.launch.lock().unwrap().note(tool, &value) {
                             util::log(&format!("launch: {e}"));
                         }
@@ -383,7 +451,11 @@ impl Agent {
                     // Недавние берём из своего каталога: подсказка одна на все
                     // устройства, а не своя у каждого браузера.
                     let recents = me.launch.lock().unwrap().recents(&tool);
-                    let _ = me.out.send(AgentMsg::ToolModels { id, models, recents });
+                    let _ = me.out.send(AgentMsg::ToolModels {
+                        id,
+                        models,
+                        recents,
+                    });
                 });
             }
             ServerMsg::LaunchState { id } => {
@@ -402,16 +474,28 @@ impl Agent {
                     // Каталог читается с диска: на сетевом диске это может
                     // занять секунды, и ждать этого в общем потоке нельзя.
                     let asked = path.clone();
-                    let result = tokio::task::spawn_blocking(move || crate::dirs::list(&asked)).await;
+                    let result =
+                        tokio::task::spawn_blocking(move || crate::dirs::list(&asked)).await;
                     let (entries, error) = match result {
                         Ok(Ok(entries)) => (entries, None),
                         Ok(Err(e)) => (Vec::new(), Some(e)),
                         Err(_) => (Vec::new(), Some("не удалось прочитать каталог".into())),
                     };
-                    let _ = me.out.send(AgentMsg::Dirs { id, path, entries, error });
+                    let _ = me.out.send(AgentMsg::Dirs {
+                        id,
+                        path,
+                        entries,
+                        error,
+                    });
                 });
             }
-            ServerMsg::Start { id, tool, cwd, model, create } => {
+            ServerMsg::Start {
+                id,
+                tool,
+                cwd,
+                model,
+                create,
+            } => {
                 let me = Arc::clone(self);
                 tokio::spawn(async move {
                     // Каталог проверяем здесь: `create` приходит только после
@@ -498,11 +582,23 @@ impl Agent {
                     me.finish(id, result.map(|_| None));
                 });
             }
-            ServerMsg::PromptReply { id, session, prompt, kind, decision, answer, message, cancel } => {
+            ServerMsg::PromptReply {
+                id,
+                session,
+                prompt,
+                kind,
+                decision,
+                answer,
+                message,
+                cancel,
+            } => {
                 let me = Arc::clone(self);
                 tokio::spawn(async move {
-                    let result =
-                        me.reply_prompt(&session, &prompt, &kind, &decision, &answer, &message, cancel).await;
+                    let result = me
+                        .reply_prompt(
+                            &session, &prompt, &kind, &decision, &answer, &message, cancel,
+                        )
+                        .await;
                     me.finish(id, result.map(|_| None));
                 });
             }
@@ -511,12 +607,20 @@ impl Agent {
                 let out = self.out.clone();
                 tokio::task::spawn_blocking(move || {
                     let msg = match image::read(cwd.as_deref(), &path) {
-                        Ok((mime, data)) => {
-                            AgentMsg::Image { id, mime: mime.into(), data: aipanel_proto::b64::encode(&data), error: None }
-                        }
+                        Ok((mime, data)) => AgentMsg::Image {
+                            id,
+                            mime: mime.into(),
+                            data: aipanel_proto::b64::encode(&data),
+                            error: None,
+                        },
                         Err(e) => {
                             util::log(&format!("read image failed: {e}"));
-                            AgentMsg::Image { id, mime: String::new(), data: String::new(), error: Some(e) }
+                            AgentMsg::Image {
+                                id,
+                                mime: String::new(),
+                                data: String::new(),
+                                error: Some(e),
+                            }
                         }
                     };
                     let _ = out.send(msg);
@@ -529,10 +633,18 @@ impl Agent {
                 let me = Arc::clone(self);
                 tokio::spawn(async move {
                     let msg = match me.voice.transcribe(&audio).await {
-                        Ok(text) => AgentMsg::Transcript { id, text, error: None },
+                        Ok(text) => AgentMsg::Transcript {
+                            id,
+                            text,
+                            error: None,
+                        },
                         Err(e) => {
                             util::log(&format!("voice: {e}"));
-                            AgentMsg::Transcript { id, text: String::new(), error: Some(e) }
+                            AgentMsg::Transcript {
+                                id,
+                                text: String::new(),
+                                error: Some(e),
+                            }
                         }
                     };
                     let _ = me.out.send(msg);
@@ -602,7 +714,9 @@ impl Agent {
             return Err("слишком длинное сообщение к запросу".into());
         }
         let (backend, id) = self.session(session)?;
-        backend.reply_prompt(id, prompt, kind, decision, answer, message, cancel).await
+        backend
+            .reply_prompt(id, prompt, kind, decision, answer, message, cancel)
+            .await
     }
 
     /// Убирает сообщение из очереди opencode, пока оно не отправлено.
@@ -637,7 +751,12 @@ impl Agent {
             Ok(session) => (true, session, None),
             Err(e) => (false, None, Some(e)),
         };
-        let _ = self.out.send(AgentMsg::Result { id, ok, error, session });
+        let _ = self.out.send(AgentMsg::Result {
+            id,
+            ok,
+            error,
+            session,
+        });
         self.rescan.notify_one();
     }
 
@@ -674,9 +793,14 @@ async fn scanner(agent: Arc<Agent>) {
             .unwrap_or_default();
             list.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
             agent.sessions.store(list.len(), Ordering::Relaxed);
-            *agent.cwds.lock().unwrap() = list.iter().map(|s| (s.key.clone(), s.cwd.clone())).collect();
+            *agent.cwds.lock().unwrap() = list
+                .iter()
+                .map(|s| (s.key.clone(), s.cwd.clone()))
+                .collect();
             if agent.force.swap(false, Ordering::Relaxed) || list != last {
-                let _ = agent.out.send(AgentMsg::Sessions { sessions: list.clone() });
+                let _ = agent.out.send(AgentMsg::Sessions {
+                    sessions: list.clone(),
+                });
                 last = list;
             }
         }
@@ -704,7 +828,11 @@ struct LimitSource {
 
 impl LimitSource {
     fn new() -> Self {
-        Self { last: None, next: Instant::now(), backoff: LIMITS_EVERY }
+        Self {
+            last: None,
+            next: Instant::now(),
+            backoff: LIMITS_EVERY,
+        }
     }
 
     fn due(&self) -> bool {
@@ -727,7 +855,10 @@ impl LimitSource {
 
     /// Что показать сейчас: последний удачный ответ, пока он не слишком стар.
     fn current(&self, now: i64) -> Option<Limits> {
-        let l = self.last.as_ref().filter(|l| now - l.updated_at < LIMITS_KEEP_MS)?;
+        let l = self
+            .last
+            .as_ref()
+            .filter(|l| now - l.updated_at < LIMITS_KEEP_MS)?;
         Some(refresh_expired(l.clone(), now))
     }
 }
@@ -761,7 +892,9 @@ async fn limits_watcher(agent: Arc<Agent>) {
                 if !backend.enabled() {
                     continue;
                 }
-                let source = sources.entry(backend.tool()).or_insert_with(LimitSource::new);
+                let source = sources
+                    .entry(backend.tool())
+                    .or_insert_with(LimitSource::new);
                 if source.due() {
                     source.record(backend.limits().await);
                 }
@@ -771,12 +904,18 @@ async fn limits_watcher(agent: Arc<Agent>) {
                 .backends
                 .iter()
                 .filter(|backend| backend.enabled())
-                .filter_map(|backend| sources.get(backend.tool()).and_then(|source| source.current(now)))
+                .filter_map(|backend| {
+                    sources
+                        .get(backend.tool())
+                        .and_then(|source| source.current(now))
+                })
                 .collect();
             // После подключения сервер ничего не знает о лимитах: отправляем
             // список, даже если он не изменился.
             if agent.force_limits.swap(false, Ordering::Relaxed) || list != last {
-                let _ = agent.out.send(AgentMsg::Limits { limits: list.clone() });
+                let _ = agent.out.send(AgentMsg::Limits {
+                    limits: list.clone(),
+                });
                 last = list;
             }
         }
@@ -789,13 +928,22 @@ async fn limits_watcher(agent: Arc<Agent>) {
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 async fn connect(cfg: &Config) -> Result<Ws, String> {
-    let mut req = cfg.server.as_str().into_client_request().map_err(|e| e.to_string())?;
-    let auth = format!("Bearer {}", cfg.token).parse().map_err(|_| "token contains invalid characters".to_owned())?;
-    req.headers_mut().insert("Authorization", auth);
-    let (ws, _) = tokio::time::timeout(Duration::from_secs(20), tokio_tungstenite::connect_async(req))
-        .await
-        .map_err(|_| "timeout".to_owned())?
+    let mut req = cfg
+        .server
+        .as_str()
+        .into_client_request()
         .map_err(|e| e.to_string())?;
+    let auth = format!("Bearer {}", cfg.token)
+        .parse()
+        .map_err(|_| "token contains invalid characters".to_owned())?;
+    req.headers_mut().insert("Authorization", auth);
+    let (ws, _) = tokio::time::timeout(
+        Duration::from_secs(20),
+        tokio_tungstenite::connect_async(req),
+    )
+    .await
+    .map_err(|_| "timeout".to_owned())?
+    .map_err(|e| e.to_string())?;
     Ok(ws)
 }
 
@@ -815,14 +963,20 @@ async fn session(agent: &Arc<Agent>, ws: Ws, rx: &mut mpsc::UnboundedReceiver<Ag
     }
     // Подписки на push-уведомления: сервер их не хранит и после перезапуска
     // узнаёт от агентов.
-    let subs = AgentMsg::PushSubs { subs: agent.push.lock().unwrap().list() };
+    let subs = AgentMsg::PushSubs {
+        subs: agent.push.lock().unwrap().list(),
+    };
     if sink.send(text_msg(&subs)).await.is_err() {
         return;
     }
     // Состояние списка сессий (закреплённые и свёрнутые проекты) тоже живёт
     // у агента: так его видят все браузеры и устройства.
     let (pins, closed) = agent.liststate.lock().unwrap().list();
-    if sink.send(text_msg(&AgentMsg::SessionList { pins, closed })).await.is_err() {
+    if sink
+        .send(text_msg(&AgentMsg::SessionList { pins, closed }))
+        .await
+        .is_err()
+    {
         return;
     }
     // Место прокрутки списка сессий тоже живёт у агента: после перезапуска
@@ -833,14 +987,20 @@ async fn session(agent: &Arc<Agent>, ws: Ws, rx: &mut mpsc::UnboundedReceiver<Ag
     // встанут все задачи, которым нужен тот же мьютекс.
     let list_scroll = agent.scroll.lock().unwrap().list();
     if let Some((pos, ts)) = list_scroll {
-        if sink.send(text_msg(&AgentMsg::ListScroll { pos, ts })).await.is_err() {
+        if sink
+            .send(text_msg(&AgentMsg::ListScroll { pos, ts }))
+            .await
+            .is_err()
+        {
             return;
         }
     }
     agent.force.store(true, Ordering::Relaxed);
     agent.force_limits.store(true, Ordering::Relaxed);
     agent.online.store(true, Ordering::Relaxed);
-    agent.connected_since.store(util::now_ms(), Ordering::Relaxed);
+    agent
+        .connected_since
+        .store(util::now_ms(), Ordering::Relaxed);
     agent.rescan.notify_one();
     agent.limits_now.notify_one();
 
@@ -944,7 +1104,10 @@ fn watchdog() {
         }
         let path = util::aipanel_dir().join("hang.dmp");
         match platform::dump_self(&path) {
-            Ok(()) => util::log(&format!("сторож: агент не отвечал 45 с, дамп {}", path.display())),
+            Ok(()) => util::log(&format!(
+                "сторож: агент не отвечал 45 с, дамп {}",
+                path.display()
+            )),
             Err(e) => util::log(&format!("сторож: агент не отвечал 45 с, дамп не снят: {e}")),
         }
         restart_self();
@@ -962,7 +1125,9 @@ fn restart_self() {
     let _ = std::fs::remove_file(util::aipanel_dir().join("agent.json"));
     let mut cmd = std::process::Command::new(exe);
     cmd.args(args);
-    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     platform::detach(&mut cmd);
     if let Err(e) = cmd.spawn() {
         util::log(&format!("сторож: не удалось запустить замену: {e}"));
@@ -975,7 +1140,10 @@ async fn run(cfg: Config) {
     let limits_now = Arc::new(Notify::new());
     let agent = Arc::new(Agent {
         backends: vec![
-            Box::new(Arc::new(Claude::new(cfg.claude.clone(), Arc::clone(&rescan)))) as Box<dyn Backend>,
+            Box::new(Arc::new(Claude::new(
+                cfg.claude.clone(),
+                Arc::clone(&rescan),
+            ))) as Box<dyn Backend>,
             Box::new(Arc::new(OpenCode::new(cfg.opencode.clone()))) as Box<dyn Backend>,
         ],
         voice: voice::Voice::new(&cfg.voice),
@@ -1022,7 +1190,10 @@ async fn run(cfg: Config) {
             }
             Err(e) => {
                 if last_failure.as_deref() != Some(e.as_str()) {
-                    util::log(&format!("connect to {} failed: {e} (повторы не пишутся)", agent.cfg.server));
+                    util::log(&format!(
+                        "connect to {} failed: {e} (повторы не пишутся)",
+                        agent.cfg.server
+                    ));
                 }
                 last_failure = Some(e.clone());
                 *agent.last_error.lock().unwrap() = e;
@@ -1036,7 +1207,10 @@ async fn run(cfg: Config) {
 
 /// Значение флага вида `--config <путь>` / `--home <путь>`.
 fn arg_value(args: &[String], flag: &str) -> Option<String> {
-    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
 }
 
 fn main() {
@@ -1134,19 +1308,28 @@ fn main() {
     };
     // Два агента на одной машине вытесняли бы друг друга на сервере.
     if let Some(other) = status::running() {
-        eprintln!("agent is already running (pid {}); use `aipanel-agent status` or `stop`", other.pid);
+        eprintln!(
+            "agent is already running (pid {}); use `aipanel-agent status` or `stop`",
+            other.pid
+        );
         // В лог не пишется: автозапуск вызывает status каждые несколько минут.
         std::process::exit(3);
     }
     platform::set_terminal_profile(&cfg.terminal_profile);
     platform::set_terminal_window(cfg.terminal_new_window());
-    if cfg.server.starts_with("ws://") && !cfg.server.contains("://localhost") && !cfg.server.contains("://127.0.0.1") {
+    if cfg.server.starts_with("ws://")
+        && !cfg.server.contains("://localhost")
+        && !cfg.server.contains("://127.0.0.1")
+    {
         util::log("warning: ws:// is unencrypted, the agent token is sent in clear text; use wss:// outside localhost");
     }
 
     // Сторож живёт отдельным потоком ОС: задача рантайма зависла бы вместе с ним.
     let _ = ARGS.set(args.clone());
-    if let Err(e) = std::thread::Builder::new().name("aipanel-watchdog".into()).spawn(watchdog) {
+    if let Err(e) = std::thread::Builder::new()
+        .name("aipanel-watchdog".into())
+        .spawn(watchdog)
+    {
         util::log(&format!("сторож не запустился: {e}"));
     }
 
@@ -1173,7 +1356,11 @@ mod tests {
         Limits {
             tool: "claude".into(),
             title: "Claude Code".into(),
-            meters: vec![Meter { label: "5 ч".into(), left: 0, resets_at }],
+            meters: vec![Meter {
+                label: "5 ч".into(),
+                left: 0,
+                resets_at,
+            }],
             updated_at,
         }
     }
