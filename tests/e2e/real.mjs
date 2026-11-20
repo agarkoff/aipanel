@@ -504,6 +504,46 @@ enabled = false
     await waitFor(`document.querySelector('#composer').hidden === false`, 5000),
   );
 
+  // Ссылка в адресе ведёт в панель подагента, и F5 на ней открывает панель
+  // заново: лента подагента приходит, а не остаётся на «Загрузка…». Подписка на
+  // ленту подагента уходит агенту только после подписки на сессию, поэтому
+  // порядок этих двух сообщений и проверяется.
+  await evaluate(`(() => { document.querySelector('#feed .sub-card').click(); return true; })()`);
+  check(
+    'подагент: панель открылась до перезагрузки',
+    await waitFor(`(document.querySelector('#sub-feed')?.innerText || '').includes(${JSON.stringify(SUB_REPLY)})`, 10000),
+    await evaluate(`document.querySelector('#sub-feed')?.innerText || ''`),
+  );
+  await send('Page.reload', { ignoreCache: true });
+  check(
+    'подагент: F5 на ссылке открывает панель подагента с лентой',
+    await waitFor(
+      `(() => {
+         const panel = document.querySelector('#sub-view');
+         const t = document.querySelector('#sub-feed')?.innerText || '';
+         return panel && !panel.hidden && t.includes(${JSON.stringify(SUB_REPLY)})
+           && location.hash.includes('sub=${SUB_ID}');
+       })()`,
+      30000,
+    ),
+    await evaluate(`(() => ({
+      hash: location.hash,
+      panel: document.querySelector('#sub-view')?.hidden,
+      sub: document.querySelector('#sub-feed')?.innerText || '',
+    }))()`),
+  );
+  await evaluate(`(() => { document.querySelector('#sub-view-back').click(); return true; })()`);
+  check(
+    'подагент: после F5 панель закрывается, лента сессии на месте',
+    await waitFor(
+      `(() => {
+         const panel = document.querySelector('#sub-view');
+         return panel && panel.hidden && document.querySelector('#composer').hidden === false;
+       })()`,
+      10000,
+    ),
+  );
+
   // Избранное: звезда в браузере -> агент пишет favorites.json в своём каталоге.
   await evaluate(`(() => { const star = document.querySelector('.fav'); if (star) star.click(); return true; })()`);
   check('звезда избранного нажалась', await waitFor(`!!document.querySelector('.fav[aria-pressed="true"]')`, 10000));
