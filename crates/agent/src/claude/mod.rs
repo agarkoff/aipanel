@@ -450,12 +450,13 @@ impl Claude {
     /// Каталог подагентов сессии: Claude Code кладёт их рядом с транскриптом,
     /// в `<sessionId>/subagents`.
     fn subagent_dir(&self, sid: &str) -> Option<PathBuf> {
-        let path = self
-            .lock()
-            .known
-            .get(sid)
-            .and_then(|k| k.path.clone())
-            .or_else(|| self.find_path(sid))?;
+        // Путь берём из-под блокировки отдельным выражением: `find_path` сам
+        // берёт её, а второй захват `std::sync::Mutex` на том же потоке — вечное
+        // ожидание. Хранитель из временного значения живёт до конца выражения,
+        // поэтому `or_else` с поиском внутри одной цепочки блокировал бы навсегда
+        // весь Claude Code: и ленту, и список сессий.
+        let known = self.lock().known.get(sid).and_then(|k| k.path.clone());
+        let path = known.or_else(|| self.find_path(sid))?;
         Some(path.parent()?.join(sid).join("subagents"))
     }
 
@@ -2700,5 +2701,38 @@ mod tests {
         let mut items = Vec::new();
         parse_line(side, &mut items);
         assert!(items.is_empty());
+    }
+
+    /// Каталог подагентов ищется и тогда, когда путь транскрипта ещё не попал в
+    /// `known`: у только что запущенного агента он пуст, а у новой сессии файл
+    /// появляется через несколько секунд после записи в реестр. Поиск пути идёт
+    /// через ту же блокировку, поэтому второй её захват в том же выражении
+    /// подвешивал Claude Code навсегда: лента вставала на «Загрузка ленты…», и
+    /// не отвечала ни одна сессия Claude, пока агента не перезапустят.
+    #[test]
+    fn subagent_dir_does_not_take_lock_twice() {
+        let dir =
+            std::env::temp_dir().join(format!("aipanel-claude-subdir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let project = dir.join("projects").join("p");
+        fs::create_dir_all(&project).unwrap();
+        let sid = "dddddddd-eeee-ffff-0000-111111111111";
+        fs::write(project.join(format!("{sid}.jsonl")), "{}\n").unwrap();
+        let cfg = ClaudeCfg {
+            home: Some(dir.clone()),
+            ..ClaudeCfg::default()
+        };
+        let claude = Arc::new(Claude::new(cfg, Arc::new(Notify::new())));
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let me = Arc::clone(&claude);
+        std::thread::spawn(move || {
+            let _ = tx.send(me.subagent_dir(sid));
+        });
+        let found = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("subagent_dir встал на собственной блокировке");
+        assert_eq!(found, Some(project.join(sid).join("subagents")));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

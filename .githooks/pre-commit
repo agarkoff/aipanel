@@ -8,4 +8,13 @@ if ! cargo clippy --version >/dev/null 2>&1; then
     exit 1
 fi
 
+# Блокировку не берут дважды в одном операторе: clippy этого не видит (см.
+# AGENTS.md, «Блокировки: одну не берут дважды»), а ошибка вешает весь Claude
+# Code. Проверка секундная, поэтому идёт раньше clippy.
+if ! command -v pwsh >/dev/null 2>&1; then
+    echo "pwsh не найден: проверка блокировок не выполнена" >&2
+    exit 1
+fi
+pwsh -NoProfile -File scripts/check-locks.ps1 || exit 1
+
 cargo clippy --quiet --workspace --all-targets -- -D warnings
