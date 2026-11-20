@@ -409,6 +409,52 @@ pub(super) fn read_range(path: &Path, start: u64, end: u64) -> Vec<u8> {
     buf
 }
 
+/// Сообщения транскрипта, в которых есть `query_lower`, от новых к старым.
+///
+/// Читается хвост файла: поиск нужен в первую очередь по недавнему, а
+/// транскрипты бывают в сотни мегабайт. `stop` проверяется между строками:
+/// пока идёт чтение, в панели могли набрать другой запрос.
+pub(super) fn search_items(
+    path: &Path,
+    query_lower: &str,
+    limit: usize,
+    max_bytes: u64,
+    stop: &dyn Fn() -> bool,
+) -> Vec<Item> {
+    let Ok(len) = fs::metadata(path).map(|m| m.len()) else {
+        return Vec::new();
+    };
+    let start = len.saturating_sub(max_bytes);
+    let buf = read_range(path, start, len);
+    let mut out = Vec::new();
+    let mut opts = ParseOpts::default();
+    let lines: Vec<&[u8]> = buf.split(|b| *b == b'\n').collect();
+    // Первая строка куска может начинаться с середины: её пропускаем.
+    for (i, line) in lines.iter().enumerate().rev() {
+        if stop() || out.len() >= limit {
+            break;
+        }
+        if i == 0 && start > 0 {
+            continue;
+        }
+        let Ok(line) = std::str::from_utf8(line) else {
+            continue;
+        };
+        let mut items = Vec::new();
+        parse_line_opts(line, &mut items, &mut opts);
+        // В строке элементы идут в порядке письма; в списке нужны новые первыми.
+        for item in items.iter().rev() {
+            if out.len() >= limit {
+                break;
+            }
+            if crate::search::find_ci(&crate::search::plain(&item.text), query_lower).is_some() {
+                out.push(item.clone());
+            }
+        }
+    }
+    out
+}
+
 /// Что разбирать при чтении строк транскрипта.
 #[derive(Default)]
 pub(super) struct ParseOpts<'a> {

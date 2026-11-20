@@ -21,6 +21,7 @@ mod push;
 mod repo;
 mod screen;
 mod scroll;
+mod search;
 mod status;
 mod tasks;
 mod util;
@@ -37,8 +38,8 @@ use std::{
 };
 
 use aipanel_proto::{
-    AgentMsg, Favorite, Limits, ServerMsg, SessionInfo, MAX_DRAFT_TEXT, MAX_ITEM_ID,
-    MAX_PROJECT_KEY,
+    AgentMsg, Favorite, Limits, SearchHit, ServerMsg, SessionInfo, MAX_DRAFT_TEXT, MAX_ITEM_ID,
+    MAX_PROJECT_KEY, MAX_SEARCH_HITS,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::{
@@ -405,6 +406,13 @@ impl Agent {
                     let _ = me.out.send(AgentMsg::Models { session, models });
                 });
             }
+            ServerMsg::Search { id, query } => {
+                let me = Arc::clone(self);
+                tokio::spawn(async move {
+                    let (hits, error) = me.search_all(&query).await;
+                    let _ = me.out.send(AgentMsg::Search { id, hits, error });
+                });
+            }
             ServerMsg::SetModel {
                 id,
                 session,
@@ -716,6 +724,44 @@ impl Agent {
                 });
             }
         }
+    }
+
+    /// Поиск по всем инструментам сразу. Запрос приводится к нижнему регистру
+    /// один раз: инструменты ищут без учёта регистра.
+    async fn search_all(&self, query: &str) -> (Vec<SearchHit>, Option<String>) {
+        let query = query.to_lowercase();
+        if query.trim().chars().count() < 2 {
+            return (Vec::new(), None);
+        }
+        // Новый запрос отменяет прежний: пока человек печатает, старый ответ уже
+        // никому не нужен.
+        for backend in &self.backends {
+            backend.cancel_search();
+        }
+        // Инструменты ищут параллельно: длинный хвост Claude Code не должен
+        // задерживать ответ opencode и наоборот.
+        let mut tasks = Vec::new();
+        for backend in &self.backends {
+            if backend.enabled() {
+                tasks.push(backend.search(&query));
+            }
+        }
+        let mut hits = Vec::new();
+        let mut first_error = None;
+        for result in futures_util::future::join_all(tasks).await {
+            match result {
+                Ok(mut found) => hits.append(&mut found),
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        hits.sort_by_key(|h| std::cmp::Reverse(h.ts));
+        hits.truncate(MAX_SEARCH_HITS);
+        // Ошибку показываем, только если она и есть весь ответ: иначе часть
+        // результатов уже полезна.
+        let error = first_error.filter(|_| hits.is_empty());
+        (hits, error)
     }
 
     /// Инструмент сессии по её ключу `tool:id`.

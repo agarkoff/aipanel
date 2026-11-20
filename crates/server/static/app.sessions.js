@@ -640,6 +640,7 @@ function renderSessions() {
   if (renaming && renaming.place === 'list') return;
   const q = $('filter').value.trim().toLowerCase();
   const plan = [];
+  plan.push(...searchPlan(q));
   if (!agents.length) {
     plan.push(emptyEntry('empty:agents', 'Нет подключённых агентов. Запустите aipanel-agent на своей машине.'));
   } else {
@@ -1448,7 +1449,7 @@ function updateSessionUrl() {
   if (location.hash !== hash) history.replaceState(history.state, '', hash);
 }
 
-function select(agent, session, sub) {
+function select(agent, session, sub, item) {
   // Открытие сессии из списка закрывает Release Notes.
   hideNotes();
   // Недописанное в прежней сессии сохраняем до смены selected — ключ берётся
@@ -1463,6 +1464,9 @@ function select(agent, session, sub) {
   dropRename();
   selected = { agent, session };
   lastViewed = selected;
+  // Открыли найденное сообщение: после первой ленты перейдём к нему, а не к
+  // сохранённому месту чтения.
+  pendingJump = item ? { key: sessionTag(agent, session), id: item, pages: 0 } : null;
   // Сессию могли открыть не из списка: её проект должен быть раскрыт, иначе
   // строка останется за плюсиком.
   const opened = agents.find((a) => a.name === agent);
@@ -1489,9 +1493,14 @@ function select(agent, session, sub) {
   // Где человек остановился в этой сессии, знает агент: место приходит раньше
   // ленты, поэтому сначала ждём его, а не открываем конец. Без ответа (старый
   // агент) лента откроется с конца, как раньше.
-  feedRestore = { key: sessionTag(agent, session), pos: undefined, ready: false, tries: 0, timer: null };
-  feedSentPlace = '';
-  askFeedPlace(agent, session);
+  if (item) {
+    // Переходим к найденному сообщению: сохранённое место чтения здесь не нужно.
+    feedRestore = null;
+  } else {
+    feedRestore = { key: sessionTag(agent, session), pos: undefined, ready: false, tries: 0, timer: null };
+    feedSentPlace = '';
+    askFeedPlace(agent, session);
+  }
   setHint('');
   $('app').classList.add('viewing');
   // Адрес — ссылка на этот чат; вкладка подагента уже в нём, если её просили.
@@ -1522,6 +1531,7 @@ function closeView(keepUrl) {
   // Место чтения ленты — тоже до того, как сессия перестала быть открытой.
   flushFeedPlace();
   feedRestore = null;
+  pendingJump = null;
   clearTimeout(feedSaveTimer);
   feedSaveTimer = null;
   dropRename();

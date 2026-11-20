@@ -100,6 +100,33 @@ pub struct Item {
     pub after: Option<String>,
 }
 
+/// Сообщение сессии, в котором нашёлся текст поиска. По `item` панель открывает
+/// сессию на найденном сообщении.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SearchHit {
+    /// Ключ сессии `tool:id`.
+    pub session: String,
+    /// id элемента ленты: по нему панель переходит к сообщению.
+    pub item: String,
+    /// мс с эпохи Unix, 0 если неизвестно.
+    pub ts: i64,
+    /// `user`, `assistant` или `system`.
+    pub role: String,
+    /// `text`, `thinking`, `tool_use`, `tool_result`, `diff` и т.п.
+    pub kind: String,
+    /// Кусок текста вокруг совпадения.
+    pub text: String,
+}
+
+/// Наибольшая длина поискового запроса в символах.
+pub const MAX_SEARCH_QUERY: usize = 200;
+
+/// Сколько совпадений агент присылает на один запрос: в списке видны последние.
+pub const MAX_SEARCH_HITS: usize = 100;
+
+/// Наибольшая длина куска сообщения в результате поиска.
+pub const MAX_SEARCH_TEXT: usize = 300;
+
 /// Остаток одного окна лимита подписки (сессия, неделя, месяц).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Meter {
@@ -317,6 +344,15 @@ pub enum AgentMsg {
     },
     Sessions {
         sessions: Vec<SessionInfo>,
+    },
+    /// Результат поиска по тексту сессий (`ServerMsg::Search`): последние
+    /// совпадения, новые первыми. Пустой `error` — поиск дошёл до конца.
+    Search {
+        id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hits: Vec<SearchHit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     /// Текущий остаток лимитов подписок на машине агента. Полный список: он
     /// заменяет показанный ранее.
@@ -1235,6 +1271,12 @@ pub enum ServerMsg {
     /// Прислать команды сессии `session`: их список зависит от инструмента и каталога.
     Commands {
         session: String,
+    },
+    /// Найти `query` в тексте всех сессий этой машины. Ответ —
+    /// `AgentMsg::Search` с последними совпадениями.
+    Search {
+        id: String,
+        query: String,
     },
     /// Прочитать картинку `path` с машины агента: путь из ленты сессии `session`,
     /// относительный считается от её каталога. Ответ — `AgentMsg::Image`.

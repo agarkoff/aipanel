@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Instant};
 
 use aipanel_proto::{
     PushSub, ScrollPos, ServerMsg, MAX_ATTACH_BYTES, MAX_AUDIO_BYTES, MAX_DRAFT_TEXT,
-    MAX_FAVORITE_TEXT, MAX_ITEM_ID, MAX_PROJECT_KEY, MAX_PUSH_SUBS,
+    MAX_FAVORITE_TEXT, MAX_ITEM_ID, MAX_PROJECT_KEY, MAX_PUSH_SUBS, MAX_SEARCH_QUERY,
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
@@ -128,6 +128,13 @@ pub(crate) enum BrowserMsg {
     Commands {
         agent: String,
         session: String,
+    },
+    /// Найти `q` в тексте всех сессий агента. Ответ приходит тому браузеру,
+    /// который спросил: `search` с совпадениями.
+    Search {
+        id: String,
+        agent: String,
+        q: String,
     },
     /// Попросить у агента модели для окна «Новая сессия».
     ToolModels {
@@ -483,6 +490,36 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 return;
             };
             inner.to_agent(&owner, &agent, ServerMsg::Models { session });
+        }
+        BrowserMsg::Search { id, agent, q } => {
+            let q = q.trim().to_owned();
+            let len = q.chars().count();
+            if !(2..=MAX_SEARCH_QUERY).contains(&len) {
+                reply(
+                    &inner,
+                    browser,
+                    &id,
+                    "поисковый запрос пуст или слишком длинный",
+                );
+                return;
+            }
+            // Пока человек печатает, запросов уходит несколько; ответы на
+            // прежние уже никому не нужны. Убираем их ожидание, иначе старый
+            // агент, который команду не знает, оставлял бы его навсегда.
+            // Запросы к разным агентам одного поиска идут с одним id и ждут
+            // ответа каждый: удаляются только прежние.
+            inner.pending.retain(|_, p| {
+                !(p.browser == browser && p.id.starts_with("search:") && p.id != id)
+            });
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Search { id: cmd, query: q },
+            );
         }
         BrowserMsg::SetModel {
             id,

@@ -8,7 +8,7 @@
 
 use std::{future::Future, pin::Pin};
 
-use aipanel_proto::{AgentMsg, Command, Item, Limits, ModelInfo, SessionInfo};
+use aipanel_proto::{AgentMsg, Command, Item, Limits, ModelInfo, SearchHit, SessionInfo};
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -49,6 +49,11 @@ pub trait Backend: Send + Sync {
     ) -> Fut<'a, Result<Option<Item>, String>>;
     fn commands<'a>(&'a self, id: &'a str) -> Fut<'a, Vec<Command>>;
     fn models<'a>(&'a self, id: &'a str) -> Fut<'a, Vec<ModelInfo>>;
+    /// Найти `query` в тексте всех сессий этого инструмента. Совпадения идут
+    /// от новых к старым; `Err` — инструмент не смог искать вовсе.
+    fn search<'a>(&'a self, query: &'a str) -> Fut<'a, Result<Vec<SearchHit>, String>>;
+    /// Отменить прежний поиск: его результаты опоздали, а новый запрос важнее.
+    fn cancel_search(&self) {}
     /// Модели для окна новой сессии: сессии ещё нет, но каталог уже известен.
     fn launch_models<'a>(&'a self, cwd: &'a str) -> Fut<'a, Vec<ModelInfo>>;
     fn set_model<'a>(

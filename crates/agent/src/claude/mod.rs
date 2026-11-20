@@ -13,13 +13,16 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
     time::{Duration, Instant, SystemTime},
 };
 
 use aipanel_proto::{
-    AgentMsg, BgTask, Command, Item, Limits, ModelInfo, Prompt, SessionInfo, Subagent,
-    MAX_SUBAGENTS, MAX_TITLE,
+    AgentMsg, BgTask, Command, Item, Limits, ModelInfo, Prompt, SearchHit, SessionInfo, Subagent,
+    MAX_SEARCH_HITS, MAX_SUBAGENTS, MAX_TITLE,
 };
 use serde_json::Value;
 use tokio::{
@@ -35,8 +38,8 @@ use crate::{
 };
 
 use transcript::{
-    last_update, read_feed, read_items, scan_ask, scan_tasks, sub_turn, tail_meta, turn_usage,
-    ParseOpts, Queue, SubTurn, TailMeta, TurnCache,
+    last_update, read_feed, read_items, scan_ask, scan_tasks, search_items, sub_turn, tail_meta,
+    turn_usage, ParseOpts, Queue, SubTurn, TailMeta, TurnCache,
 };
 
 const TAIL_META_BYTES: u64 = 256 * 1024;
@@ -59,6 +62,14 @@ const TURN_CHUNK: u64 = 1024 * 1024;
 const HISTORY_ITEMS: usize = 200;
 const TEXT_LIMIT: usize = 20_000;
 const RESULT_LIMIT: usize = 4_000;
+/// Сколько хвоста транскрипта одной сессии просматривает поиск и сколько
+/// последних совпадений из неё берёт. Старое начало файла не читается: поиск
+/// нужен в первую очередь по недавней переписке, а файлы бывают огромными.
+const SEARCH_BYTES: u64 = 16 * 1024 * 1024;
+const SEARCH_PER_SESSION: usize = 8;
+/// Предел времени на поиск по всем сессиям: ответ в панель должен прийти,
+/// даже когда транскриптов много.
+const SEARCH_TIME: Duration = Duration::from_secs(6);
 const NESTED_SESSION_ENV: [&str; 8] = [
     "CLAUDECODE",
     "CLAUDE_PID",
@@ -146,6 +157,9 @@ pub struct Claude {
     rescan: Arc<Notify>,
     /// Запросы остатка лимитов на api.anthropic.com (не к локальным файлам).
     http: reqwest::Client,
+    /// Номер поиска: новый запрос отменяет прежний, чтобы старый не дочитывал
+    /// транскрипты впустую.
+    search_gen: AtomicU64,
     st: Mutex<St>,
 }
 
@@ -164,6 +178,7 @@ impl Claude {
             home,
             rescan,
             http,
+            search_gen: AtomicU64::new(0),
             st: Mutex::new(St::default()),
         }
     }
@@ -447,6 +462,51 @@ impl Claude {
         st.turns.retain(|p, _| used.contains(p));
         st.known = known;
         out
+    }
+
+    /// Поиск по тексту переписки всех сессий этой машины. Читает хвосты
+    /// транскриптов (см. [`SEARCH_BYTES`]) от новых записей к старым.
+    pub fn search_sessions(&self, query_lower: &str) -> Vec<SearchHit> {
+        if query_lower.trim().is_empty() {
+            return Vec::new();
+        }
+        let gen = self.search_gen.load(Ordering::Relaxed);
+        let deadline = Instant::now() + SEARCH_TIME;
+        // Список тот же, что в панели: поиск не должен находить сессии, которых
+        // в списке нет.
+        let mut sessions = self.scan();
+        sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
+        let paths = {
+            let st = self.lock();
+            st.transcripts.clone()
+        };
+        let mut hits = Vec::new();
+        for s in sessions {
+            if self.search_gen.load(Ordering::Relaxed) != gen
+                || hits.len() >= MAX_SEARCH_HITS
+                || Instant::now() >= deadline
+            {
+                break;
+            }
+            let Some(id) = s.key.strip_prefix("claude:") else {
+                continue;
+            };
+            let Some(path) = paths.get(id) else {
+                continue;
+            };
+            let limit = SEARCH_PER_SESSION.min(MAX_SEARCH_HITS - hits.len());
+            let items = search_items(path, query_lower, limit, SEARCH_BYTES, &|| {
+                self.search_gen.load(Ordering::Relaxed) != gen
+            });
+            for item in items {
+                if let Some(hit) = crate::search::hit(&s.key, &item, query_lower) {
+                    hits.push(hit);
+                }
+            }
+        }
+        hits.sort_by_key(|h| std::cmp::Reverse(h.ts));
+        hits.truncate(MAX_SEARCH_HITS);
+        hits
     }
 
     fn find_path(&self, sid: &str) -> Option<PathBuf> {
@@ -1724,6 +1784,22 @@ impl Backend for Arc<Claude> {
         Box::pin(async move { Vec::new() })
     }
 
+    fn search<'a>(&'a self, query: &'a str) -> Fut<'a, Result<Vec<SearchHit>, String>> {
+        let me = Arc::clone(self);
+        let query = query.to_owned();
+        Box::pin(async move {
+            // Чтение транскриптов — обычная работа с файлами: в отдельной задаче
+            // она не держит поток, который разбирает команды панели.
+            tokio::task::spawn_blocking(move || me.search_sessions(&query))
+                .await
+                .map_err(|e| format!("поиск прервался: {e}"))
+        })
+    }
+
+    fn cancel_search(&self) {
+        self.search_gen.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn launch_models<'a>(&'a self, _cwd: &'a str) -> Fut<'a, Vec<ModelInfo>> {
         // CLI принимает алиасы (`--model`), каталог на список не влияет.
         Box::pin(async move { crate::claude::launch_models() })
@@ -2589,6 +2665,48 @@ mod tests {
             read_items(&path, cut, len - 1, false, usize::MAX, ParseOpts::default());
         assert!(empty.is_empty());
         assert_eq!((consumed, begin), (0, cut));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Поиск по транскрипту отдаёт совпадения от новых к старым, учитывает
+    /// предел и умеет остановиться, когда панель уже спросила другое.
+    #[test]
+    fn search_reads_transcript_from_the_end() {
+        let dir =
+            std::env::temp_dir().join(format!("aipanel-claude-search-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let line = |uuid: &str, text: &str| {
+            format!(
+                r#"{{"type":"user","uuid":"{uuid}","timestamp":"2026-11-15T10:00:00.000Z","message":{{"role":"user","content":"{text}"}}}}"#
+            )
+        };
+        let body = format!(
+            "{}\n{}\n{}\n",
+            line("u1", "Иголка в старом сообщении"),
+            line("u2", "здесь иголки нет"),
+            line("u3", "ещё иголка, уже новая"),
+        );
+        fs::write(&path, &body).unwrap();
+        let len = body.len() as u64;
+
+        let found = search_items(&path, "иголка", 10, len, &|| false);
+        let ids: Vec<_> = found.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["u3:0", "u1:0"]);
+
+        // Предел обрезает хвост: первым идёт всё равно самое новое совпадение.
+        let one = search_items(&path, "иголка", 1, len, &|| false);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].id, "u3:0");
+
+        // Хвост из одних строк без совпадения ничего не находит.
+        let small = search_items(&path, "иголка", 10, 40, &|| false);
+        assert!(small.is_empty());
+
+        // Поиск, отменённый до начала, не читает файл.
+        let stopped = search_items(&path, "иголка", 10, len, &|| true);
+        assert!(stopped.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -8,7 +8,8 @@ use std::{
 
 use aipanel_proto::{
     AgentMsg, PushSub, ServerMsg, IMAGE_MIMES, MAX_CLOSED_PROJECTS, MAX_FAVORITES, MAX_IMAGE_BYTES,
-    MAX_MODEL_RECENTS, MAX_PINS, MAX_PUSH_SUBS, MAX_SCREENS, MAX_SCREEN_BYTES,
+    MAX_ITEM_ID, MAX_MODEL_RECENTS, MAX_PINS, MAX_PUSH_SUBS, MAX_SCREENS, MAX_SCREEN_BYTES,
+    MAX_SEARCH_HITS, MAX_SEARCH_TEXT,
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
@@ -467,6 +468,42 @@ pub(crate) fn on_agent_msg(
                     && matches!(&b.watching, Some((a, s)) if a == agent && *s == session)
                 {
                     let _ = b.tx.try_send(text.clone());
+                }
+            }
+        }
+        AgentMsg::Search {
+            id,
+            mut hits,
+            error,
+        } => {
+            hits.truncate(MAX_SEARCH_HITS);
+            hits.retain(|h| {
+                crate::ws_browser::valid_session(&h.session)
+                    && !h.item.is_empty()
+                    && h.item.chars().count() <= MAX_ITEM_ID
+                    && !h.item.chars().any(char::is_control)
+                    && matches!(h.role.as_str(), "user" | "assistant" | "system")
+            });
+            for h in &mut hits {
+                h.text = truncate(std::mem::take(&mut h.text), MAX_SEARCH_TEXT);
+            }
+            // Ответ на конкретный запрос браузера: поиск не привязан к открытой
+            // сессии, поэтому рассылать его всем незачем.
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if allowed {
+                if let Some(p) = inner.pending.remove(&id) {
+                    if let Some(b) = inner.browsers.get(&p.browser) {
+                        let _ = b.tx.try_send(
+                            json!({
+                                "t": "search", "id": p.id, "agent": agent,
+                                "hits": hits, "error": error.map(|e| truncate(e, 300)),
+                            })
+                            .to_string(),
+                        );
+                    }
                 }
             }
         }

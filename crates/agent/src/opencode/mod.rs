@@ -10,12 +10,16 @@ use std::{
     collections::{hash_map::DefaultHasher, HashMap, HashSet},
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 
 use aipanel_proto::{
-    AgentMsg, BgTask, Command, Item, Limits, ModelInfo, SessionInfo, Subagent, TurnUsage, MAX_TITLE,
+    AgentMsg, BgTask, Command, Item, Limits, ModelInfo, SearchHit, SessionInfo, Subagent,
+    TurnUsage, MAX_SEARCH_HITS, MAX_TITLE,
 };
 use serde_json::{json, Value};
 use tokio::sync::mpsc::{self, UnboundedSender};
@@ -54,6 +58,14 @@ const PAGE: usize = 100;
 /// Сколько сессий opencode запрашивается, когда нужны дочерние (подагенты):
 /// подпись и id подагента есть только в списке сессий.
 const SUBAGENT_SESSIONS: usize = 100;
+/// Сколько совпадений берётся из одной сессии: остальные вытесняются
+/// совпадениями из других, иначе одна длинная переписка заняла бы весь список.
+const SEARCH_PER_SESSION: usize = 8;
+/// Сколько страниц сообщений просматривает поиск в одной сессии и сколько
+/// времени тратит на все. Страницы идут по курсору; предел нужен, чтобы одна
+/// огромная сессия не задерживала ответ.
+const SEARCH_PAGES: usize = 40;
+const SEARCH_TIME: Duration = Duration::from_secs(8);
 /// Пока окно запускается, повторное сообщение в ту же сессию не открывает второе окно.
 const LAUNCH_GUARD: Duration = Duration::from_secs(25);
 
@@ -325,6 +337,9 @@ pub struct OpenCode {
     turn_limit_logged: Mutex<HashMap<String, Instant>>,
     /// Накопленная стоимость страницы хода за текущее окно.
     turn_cost: Mutex<TurnCost>,
+    /// Номер поиска: новый запрос отменяет прежний, чтобы старый не дочитывал
+    /// страницы впустую.
+    search_gen: AtomicU64,
 }
 
 /// Место, с которого продолжается догрузка ранних сообщений сессии.
@@ -381,6 +396,7 @@ impl OpenCode {
             sub_inputs: Mutex::new(HashMap::new()),
             turn_limit_logged: Mutex::new(HashMap::new()),
             turn_cost: Mutex::new(TurnCost::default()),
+            search_gen: AtomicU64::new(0),
         }
     }
 
@@ -804,6 +820,118 @@ impl OpenCode {
             });
         }
         out
+    }
+
+    /// Поиск по тексту переписки всех сессий opencode. Страницы сообщений идут
+    /// по курсору от новых к старым; предел времени и числа страниц не даёт
+    /// одной длинной сессии задержать ответ.
+    pub async fn search_sessions(&self, query_lower: &str) -> Result<Vec<SearchHit>, String> {
+        if query_lower.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let gen = self.search_gen.load(Ordering::Relaxed);
+        let list = self
+            .get(&format!("/api/session?limit={}", self.cfg.max_sessions))
+            .await?;
+        let mut sessions: Vec<(String, i64)> = list["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|s| s["parentID"].as_str().is_none_or(str::is_empty))
+            .filter_map(|s| {
+                let id = s["id"].as_str()?.to_owned();
+                Some((id, s["time"]["updated"].as_i64().unwrap_or(0)))
+            })
+            .collect();
+        sessions.sort_by_key(|(_, ts)| std::cmp::Reverse(*ts));
+        let deadline = Instant::now() + SEARCH_TIME;
+        let mut hits = Vec::new();
+        let mut first_error: Option<String> = None;
+        for (id, _) in sessions {
+            if self.search_gen.load(Ordering::Relaxed) != gen
+                || hits.len() >= MAX_SEARCH_HITS
+                || Instant::now() >= deadline
+            {
+                break;
+            }
+            let key = format!("opencode:{id}");
+            let mut cursor: Option<String> = None;
+            let mut own = 0usize;
+            for _ in 0..SEARCH_PAGES {
+                if self.search_gen.load(Ordering::Relaxed) != gen
+                    || hits.len() >= MAX_SEARCH_HITS
+                    || own >= SEARCH_PER_SESSION
+                    || Instant::now() >= deadline
+                {
+                    break;
+                }
+                let limit = PAGE.to_string();
+                let path = format!("/api/session/{id}/message");
+                let result = match cursor.as_deref() {
+                    Some(c) => {
+                        self.call_with(
+                            reqwest::Method::GET,
+                            &path,
+                            &[("limit", limit.as_str()), ("cursor", c)],
+                            None,
+                        )
+                        .await
+                    }
+                    None => {
+                        self.call_with(
+                            reqwest::Method::GET,
+                            &path,
+                            &[("limit", limit.as_str()), ("order", "desc")],
+                            None,
+                        )
+                        .await
+                    }
+                };
+                let v = match result {
+                    Ok(v) => v,
+                    Err(e) => {
+                        first_error.get_or_insert(e);
+                        break;
+                    }
+                };
+                let data = v["data"].as_array().map_or(&[][..], Vec::as_slice);
+                for m in data.iter().rev() {
+                    let mut items = Vec::new();
+                    convert(m, &mut items);
+                    for item in &items {
+                        if let Some(hit) = crate::search::hit(&key, item, query_lower) {
+                            hits.push(hit);
+                            own += 1;
+                            if own >= SEARCH_PER_SESSION || hits.len() >= MAX_SEARCH_HITS {
+                                break;
+                            }
+                        }
+                    }
+                    if own >= SEARCH_PER_SESSION || hits.len() >= MAX_SEARCH_HITS {
+                        break;
+                    }
+                }
+                // Неполная страница — конец переписки. Курсора может не быть
+                // вовсе: тогда старые версии opencode догрузку не предлагают.
+                let full = data.len() >= PAGE;
+                cursor = v["cursor"]["next"]
+                    .as_str()
+                    .filter(|c| !c.is_empty())
+                    .filter(|_| full)
+                    .map(str::to_owned);
+                if cursor.is_none() {
+                    break;
+                }
+            }
+        }
+        if hits.is_empty() {
+            if let Some(e) = first_error {
+                return Err(e);
+            }
+        }
+        hits.sort_by_key(|h| std::cmp::Reverse(h.ts));
+        hits.truncate(MAX_SEARCH_HITS);
+        Ok(hits)
     }
 
     /// Сессии, которые ждут ответа пользователя: разрешение на действие или
@@ -1867,6 +1995,16 @@ impl Backend for Arc<OpenCode> {
 
     fn models<'a>(&'a self, id: &'a str) -> Fut<'a, Vec<ModelInfo>> {
         Box::pin(async move { OpenCode::models(self, id).await })
+    }
+
+    fn search<'a>(&'a self, query: &'a str) -> Fut<'a, Result<Vec<SearchHit>, String>> {
+        let me = Arc::clone(self);
+        let query = query.to_owned();
+        Box::pin(async move { me.search_sessions(&query).await })
+    }
+
+    fn cancel_search(&self) {
+        self.search_gen.fetch_add(1, Ordering::Relaxed);
     }
 
     fn launch_models<'a>(&'a self, cwd: &'a str) -> Fut<'a, Vec<ModelInfo>> {

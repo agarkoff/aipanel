@@ -1625,6 +1625,92 @@ mod tests {
     }
 
     #[test]
+    fn search_goes_to_agent_and_answer_to_browser() {
+        let (btx, mut brx) = mpsc::channel::<String>(4);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        let mut agent = entry();
+        agent.tx = Some(atx);
+        inner.agents.insert(("alice".into(), "pc".into()), agent);
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Search {
+                id: "search:1".into(),
+                agent: "pc".into(),
+                q: "иголка".into(),
+            },
+        );
+        let cmd = match arx.try_recv().unwrap() {
+            ServerMsg::Search { id, query } => {
+                assert_eq!(query, "иголка");
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        assert!(cmd.starts_with("1:"), "не тот ключ ответа: {cmd}");
+        assert_eq!(app.lock().pending.len(), 1);
+
+        // Новый запрос снимает ожидание прежнего: ответ на него уже не нужен.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Search {
+                id: "search:2".into(),
+                agent: "pc".into(),
+                q: "иголка".into(),
+            },
+        );
+        assert_eq!(
+            app.lock().pending.len(),
+            1,
+            "прежний поиск остался ждать ответа"
+        );
+        let second = match arx.try_recv().unwrap() {
+            ServerMsg::Search { id, .. } => id,
+            other => panic!("{other:?}"),
+        };
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Search {
+                id: second,
+                hits: vec![aipanel_proto::SearchHit {
+                    session: "claude:s1".into(),
+                    item: "m:0".into(),
+                    ts: 1,
+                    role: "user".into(),
+                    kind: "text".into(),
+                    text: "здесь иголка".into(),
+                }],
+                error: None,
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("\"t\":\"search\""));
+        assert!(out.contains("\"id\":\"search:2\""));
+        assert!(out.contains("здесь иголка"));
+        assert!(app.lock().pending.is_empty());
+    }
+
+    #[test]
     fn image_answer_only_from_asked_agent_and_known_type() {
         let (tx, mut rx) = oneshot::channel();
         let mut inner = Inner::default();

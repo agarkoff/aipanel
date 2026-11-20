@@ -130,6 +130,7 @@ function onMessage(msg) {
     agents = msg.agents;
     noteListPlace(msg.scroll);
     noteSessions(agents);
+    refreshSearchAgents();
     renderSessions();
     restoreListPlace();
     renderHeader();
@@ -179,6 +180,8 @@ function onMessage(msg) {
     if (modelsSession && msg.agent === modelsSession.agent && msg.session === modelsSession.session) {
       renderModels(modelsSession);
     }
+  } else if (msg.t === 'search') {
+    onSearchResult(msg);
   } else if (msg.t === 'tool_models') {
     const req = launchModelsRequest;
     if (!req || msg.id !== req.id) return;

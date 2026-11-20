@@ -27,6 +27,7 @@ pwsh scripts/check-locks.ps1                  # всегда: блокировк
 node tests/ui/feed.mjs                        # если менялась crates/server/static
 node tests/ui/rename.mjs                      # если менялось переименование сессий
 node tests/ui/sessions.mjs                    # если менялся список сессий
+node tests/ui/search.mjs                      # если менялся поиск по переписке
 node tests/ui/scroll.mjs                      # если менялось место чтения (прокрутка)
 node tests/ui/releases.mjs                    # если менялись Release Notes и шапка
 node tests/e2e/real.mjs                       # если менялись агент, сервер или протокол
