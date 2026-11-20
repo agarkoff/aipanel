@@ -1962,6 +1962,67 @@ try {
   check('дифф правки подсвечен по языку файла', hl.diffKw.join() === 'def,pass,def,pass' && hl.diffRow === '+def b(): pass', hl);
   check('блок кода в ответе подсвечен', hl.mdKw.join() === 'val', hl);
 
+  // Размышление приходит кусками: агент присылает его целиком и всё длиннее.
+  // Блок прокрутки внутри него (на телефоне у него своя полоса) должен
+  // остаться тем же, а прокрутка — на месте. Иначе читающего длинное
+  // размышление каждый раз выбрасывало бы наверх.
+  const thinking = await evaluate(`(() => {
+    const item = (id, extra) => ({ id, ts: 0, role: 'assistant', kind: 'thinking',
+      text: 'строка размышления\\n\\n'.repeat(60) + 'продолжение\\n\\n'.repeat(extra) });
+    applyHistory({ items: [item('th1', 0)] });
+    const box = document.querySelector('#feed .item[data-id="th1"] .body');
+    box.scrollTop = 120;
+    const r = { scrollable: box.scrollHeight > box.clientHeight, before: box.scrollTop };
+    const length = box.textContent.length;
+    applyHistory({ items: [item('th1', 10)] });
+    const after = document.querySelector('#feed .item[data-id="th1"] .body');
+    r.sameBox = after === box;
+    r.top = after.scrollTop;
+    r.grew = after.textContent.length > length;
+    // Кто читает с конца блока, за дописанным следует сам.
+    applyHistory({ items: [item('th2', 0)] });
+    const tail = document.querySelector('#feed .item[data-id="th2"] .body');
+    tail.scrollTop = tail.scrollHeight;
+    applyHistory({ items: [item('th2', 10)] });
+    const grown = document.querySelector('#feed .item[data-id="th2"] .body');
+    r.follows = grown === tail && grown.scrollTop === grown.scrollHeight - grown.clientHeight;
+    applyHistory({ items: [], drop: ['th1', 'th2'] });
+    return r;
+  })()`);
+  check('размышление: длинный текст прокручивается внутри блока', thinking.scrollable && thinking.before > 0, thinking);
+  check('размышление: дописанное не подменяет блок прокрутки', thinking.sameBox && thinking.grew, thinking);
+  check('размышление: прокрутка остаётся на месте', thinking.top === thinking.before, thinking);
+  check('размышление: у конца блока дописанное видно сразу', thinking.follows, thinking);
+
+  // Дописанный кусок открытого вызова инструмента: строка следует за текстом,
+  // подсветка строится заново (старая была бы от прежних аргументов).
+  const refillHl = await evaluate(`(() => {
+    const item = (text) => ({ id: 'tu1', ts: 0, role: 'assistant', kind: 'tool_use', tool: 'bash', text });
+    applyHistory({ items: [item('echo один')] });
+    const node = document.querySelector('#feed .item[data-id="tu1"]');
+    const details = node.querySelector('details');
+    details.open = true;
+    details.dispatchEvent(new Event('toggle'));
+    const before = node.querySelector('.body').classList.contains('hl');
+    applyHistory({ items: [item('echo два && make')] });
+    const after = document.querySelector('#feed .item[data-id="tu1"]');
+    const body = after.querySelector('.body');
+    const r = {
+      same: after === node,
+      before,
+      hl: body.classList.contains('hl'),
+      text: body.textContent,
+      label: after.querySelector('summary').textContent,
+      time: !!after.querySelector('summary .call-time'),
+    };
+    applyHistory({ items: [], drop: ['tu1'] });
+    return r;
+  })()`);
+  check('вызов инструмента: дописанный текст подсвечен заново',
+    refillHl.same && refillHl.before && refillHl.hl && refillHl.text.includes('два'), refillHl);
+  check('вызов инструмента: строка и время вызова на месте',
+    refillHl.label === 'bash: echo два && make' && refillHl.time, refillHl);
+
   // Время вызова инструмента: пока команда идёт, под её строкой тикает таймер
   // (справа снизу), а после результата он пропадает и длительность показывается
   // справа от строки — только пока на неё наведена мышь.
@@ -2529,13 +2590,25 @@ try {
     const subText = document.getElementById('sub-feed').textContent;
     // Избранное относится к сессии: у подагента звёзд нет.
     const favs = document.querySelectorAll('#sub-feed .fav').length;
+    // Дописанное размышление в панели подагента обновляется на месте.
+    const subThink = (extra) => ({ id: 's3', ts: 3, role: 'assistant', kind: 'thinking',
+      text: 'шаг размышления\\n\\n'.repeat(60) + 'продолжение\\n\\n'.repeat(extra) });
+    emit({ t: 'sub_history', ...msg, sub: 'a1', reset: false, more: false, items: [subThink(0)] });
+    await wait(20);
+    const subBox = document.querySelector('#sub-feed .item[data-id="s3"] .body');
+    subBox.scrollTop = 90;
+    const subWasScrolled = subBox.scrollTop;
+    emit({ t: 'sub_history', ...msg, sub: 'a1', reset: false, more: false, items: [subThink(10)] });
+    await wait(20);
+    const subFilled = document.querySelector('#sub-feed .item[data-id="s3"] .body');
+    const subFill = { same: subFilled === subBox, before: subWasScrolled, top: subFilled.scrollTop };
     document.getElementById('sub-view-back').click();
     await wait(20);
     return {
       mainBefore, itemCount, cards: cards.length, cardText, cardMeta, cardSub,
       result: resultLabel ? resultLabel.textContent : '', noStrip,
       watch, panelShown, mainStill, scrollBefore, scrollAfter, composerHidden, panelTitle, panelMeta,
-      subItems, subText, favs,
+      subItems, subText, favs, subFill,
       panelHidden: document.getElementById('sub-view').hidden,
       composerBack: document.getElementById('composer').hidden,
       unwatched: window.__subWatched.some((m) => m.t === 'unwatch_sub' && m.sub === 'a1'),
@@ -2560,6 +2633,8 @@ try {
       && subs.panelMeta.includes('работает') && subs.panelMeta.includes('↑ 1.2k'), subs);
   check('подагенты: лента подагента видна, звёзд избранного нет',
     subs.subItems === 2 && subs.subText.includes('Причину нашёл') && subs.favs === 0, subs);
+  check('подагенты: дописанное размышление не подменяет блок прокрутки',
+    subs.subFill.same && subs.subFill.before > 0 && subs.subFill.top === subs.subFill.before, subs);
   check('подагенты: поле ввода скрыто на время панели и возвращается после',
     subs.composerHidden === true && subs.composerBack === false, subs);
   check('подагенты: панель закрывается и отписывается, адрес чист',

@@ -398,6 +398,9 @@ function mdOptions() {
 // ленте большинство из них так и не откроют. До этого в узле — тот же текст,
 // так что поиск по странице его находит.
 function highlightOnOpen(details, body, build) {
+  // Узел могли обновить на месте: обработчик с прежним текстом больше не нужен,
+  // иначе он подсветит старое и отменит новое.
+  if (details.hlToggle) details.removeEventListener('toggle', details.hlToggle);
   let done = false;
   const run = () => {
     if (done || !details.open) return;
@@ -414,6 +417,7 @@ function highlightOnOpen(details, body, build) {
     }
   };
   details.addEventListener('toggle', run);
+  details.hlToggle = run;
   run();
 }
 
@@ -595,7 +599,8 @@ function buildItem(item, call, opts = {}) {
     const details = el('details');
     const body = el('div', 'body', item.text);
     details.append(el('summary', noticeFailed(item.text) ? 'failed' : '', noticeLabel(item.text)), body);
-    highlightOnOpen(details, body, () => Highlight.fragment(item.text, 'xml'));
+    details.hlBuild = () => Highlight.fragment(item.text, 'xml');
+    highlightOnOpen(details, body, details.hlBuild);
     node.append(details);
   } else if (item.kind === 'cwd') {
     // Сессия сменила каталог (вошла в worktree или вышла из него): с этого
@@ -645,10 +650,11 @@ function buildItem(item, call, opts = {}) {
     // Размышления раскрыты по умолчанию; вызовы инструментов и результаты свёрнуты.
     if (item.kind === 'thinking') details.open = true;
     if (item.kind === 'tool_use' && !ask) {
-      highlightOnOpen(details, body, () => Highlight.toolInput(item.text, item.tool));
+      details.hlBuild = () => Highlight.toolInput(item.text, item.tool);
     } else if (item.kind === 'tool_result') {
-      highlightOnOpen(details, body, () => Highlight.toolResult(item.text, call && call.tool, call && call.text));
+      details.hlBuild = () => Highlight.toolResult(item.text, call && call.tool, call && call.text);
     }
+    if (details.hlBuild) highlightOnOpen(details, body, details.hlBuild);
     node.append(details);
     if (timed) node.classList.add('timed');
     // Картинки из аргументов и вывода инструмента — под его строкой, их видно
@@ -676,6 +682,48 @@ function buildItem(item, call, opts = {}) {
   return node;
 }
 
+// Классы узла без `hl`: подсветку панель дописывает сама, и устроен блок от
+// этого не иначе.
+const baseClass = (node) => [...node.classList].filter((c) => c !== 'hl').join(' ');
+
+// Лента перерисовывает элемент целиком на каждом куске текста (размышление,
+// вывод инструмента дописываются). Если устроен он так же, как прежде, меняем
+// содержимое старого узла, а сам `<details>` с его полосой прокрутки оставляем:
+// на телефоне замена узла обрывает прокрутку под пальцем, а новая полоса
+// начинается с верха — читающего длинное размышление выбрасывало бы наверх.
+// Возвращает false, если старый узел устроен иначе: тогда его заменяют.
+function refillItem(old, node) {
+  const was = old.querySelector('details');
+  const now = node.querySelector('details');
+  if (!was || !now || baseClass(was) !== baseClass(now)) return false;
+  const wasBody = was.querySelector('.body, .diff-body');
+  const nowBody = now.querySelector('.body, .diff-body');
+  if (!wasBody || !nowBody || baseClass(wasBody) !== baseClass(nowBody)) return false;
+  // Строка меняется вместе с текстом (у вызова — аргументы), но время вызова
+  // панель дописала сама, и оно остаётся справа от новой строки.
+  const wasSummary = was.querySelector('summary');
+  const nowSummary = now.querySelector('summary');
+  if (wasSummary && nowSummary) {
+    const time = wasSummary.querySelector('.call-time');
+    wasSummary.replaceChildren(...nowSummary.childNodes, ...(time ? [time] : []));
+    wasSummary.className = nowSummary.className;
+  }
+  // Полоса могла быть уже подсвечена: текст пришёл новый, подсветку снимаем
+  // и вешаем заново — `highlightOnOpen` сначала убирает прежний обработчик.
+  wasBody.classList.remove('hl');
+  // Пока человек у конца блока, дописанное видно сразу; отвёл полосу вверх
+  // читать — остаётся там, где читает (как лента за своим концом).
+  const followBody = wasBody.scrollHeight - wasBody.scrollTop - wasBody.clientHeight < 24;
+  wasBody.replaceChildren(...nowBody.childNodes);
+  if (followBody) wasBody.scrollTop = wasBody.scrollHeight;
+  if (now.hlBuild) highlightOnOpen(was, wasBody, now.hlBuild);
+  // Рядом с `<details>` стоит остальное: картинки вывода инструмента, таймер
+  // идущей команды. Берём их из нового узла, иначе они остались бы старыми.
+  for (const child of [...old.children]) if (child !== was) child.remove();
+  for (const child of [...node.children]) if (child !== now) old.append(child);
+  return true;
+}
+
 // Один элемент ленты. `target` — куда его поставить: сама лента для обычных
 // обновлений или фрагмент перед ней, когда догружаются ранние сообщения.
 function placeItem(item, target) {
@@ -687,18 +735,20 @@ function placeItem(item, target) {
   const call = item.kind === 'tool_result' ? callFor(item, !old) : null;
   if (call) endCallTime(call.id, item.ts);
   const node = buildItem(item, call);
-  if (item.id === flashId) node.classList.add('flash');
+  let placed = node;
   if (old) {
     const oldDetails = old.querySelector('details');
     const newDetails = node.querySelector('details');
     if (oldDetails && newDetails) newDetails.open = oldDetails.open;
     renderMarkdown.keepOpenImages(old, node);
-    old.replaceWith(node);
+    if (refillItem(old, node)) placed = old;
+    else old.replaceWith(node);
   } else {
     target.append(node);
   }
-  nodes.set(item.id, node);
-  refreshCallTime(item.id, node);
+  if (item.id === flashId) placed.classList.add('flash');
+  nodes.set(item.id, placed);
+  refreshCallTime(item.id, placed);
   // Конец вызова: его строка могла быть нарисована раньше — снимаем таймер
   // и готовим время к показу при наведении.
   if (call) refreshCallTime(call.id);

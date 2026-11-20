@@ -300,15 +300,19 @@ function placeSubItem(item, isNew) {
   let call = null;
   if (item.kind === 'tool_result') call = subCallFor(item, isNew);
   const node = buildItem(item, call, { sub: true });
+  let placed = node;
   if (old) {
     const was = old.querySelector('details');
     const now = node.querySelector('details');
     if (was && now) now.open = was.open;
-    old.replaceWith(node);
+    // Дописанный кусок обновляем на месте: иначе блок прокрутки внутри
+    // размышления начинался бы с верха на каждом обновлении.
+    if (refillItem(old, node)) placed = old;
+    else old.replaceWith(node);
   } else {
     $('sub-feed').append(node);
   }
-  subNodes.set(item.id, node);
+  subNodes.set(item.id, placed);
 }
 
 // Вызов инструмента для его результата: у opencode id результата — id вызова с
