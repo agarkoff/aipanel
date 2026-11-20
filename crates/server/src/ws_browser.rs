@@ -275,7 +275,10 @@ pub(crate) async fn browser_ws(
     {
         app.lock().origin = Some(origin.to_owned());
     }
-    ws.max_message_size(1 << 20)
+    // Голосовая запись приходит в base64: 1,2 МБ звука — это 1,6 МБ строки,
+    // плюс обёртка сообщения. Остальные команды браузера много меньше, свой
+    // предел у каждой из них есть в обработчике.
+    ws.max_message_size(2 << 20)
         .on_upgrade(move |socket| browser_conn(app, owner, socket))
 }
 
