@@ -34,6 +34,22 @@ pwsh scripts/check-storage.ps1
 
 Скрипт смотрит файлы под git (и новые, ещё не закоммиченные), ищет `localStorage`, `sessionStorage`, `indexedDB`, печатает `файл:строка` и завершается с кодом 1, если нашёл обращение вне allowlist или лишнюю запись в нём. Документация (`*.md`) не проверяется: она называет эти API по имени нарочно. Комментарий в коде тоже считается обращением — упоминать API в пояснении незачем, достаточно сказать «память браузера».
 
+## Коммит с предупреждениями clippy невозможен
+
+Хук `.githooks/pre-commit` прогоняет перед каждым коммитом
+
+```sh
+cargo clippy --quiet --workspace --all-targets -- -D warnings
+```
+
+и не даёт закоммитить, если есть хоть одно предупреждение. Хук лежит в репозитории, но git выполняет хуки только после того, как их включат в клоне:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+Настройка одна на клон и общая для всех его worktree. Проверка идёт по рабочему дереву (git не собирает индекс), поэтому незакоммиченные правки тоже должны быть чистыми. Если clippy не установлен, хук останавливает коммит и подсказывает `rustup component add clippy`; молча пропускать проверку нельзя — тогда правило ничего не значит. Обход — `git commit --no-verify`, только осознанно.
+
 ## После изменений обязательно пересобирать
 
 - **Агент.** Протокол (`crates/proto`) общий для сервера и агента. После правок протокола, команд или логики агента пересобрать его:
@@ -45,7 +61,7 @@ pwsh scripts/check-storage.ps1
   ```sh
   cargo build --release -p aipanel-server   # или docker compose up -d --build
   ```
-- **Перед коммитом:** `cargo test --workspace`; для скриптов панели — `node --check` каждому файлу `crates/server/static/app.*.js`; `pwsh scripts/check-private.ps1`; `pwsh scripts/check-storage.ps1`.
+- **Перед коммитом:** `cargo test --workspace`; `cargo clippy --workspace --all-targets -- -D warnings` (то же делает хук, см. выше); для скриптов панели — `node --check` каждому файлу `crates/server/static/app.*.js`; `pwsh scripts/check-private.ps1`; `pwsh scripts/check-storage.ps1`.
 
 ## Переводы строк
 

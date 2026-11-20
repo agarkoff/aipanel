@@ -6,6 +6,7 @@
 
 ```sh
 cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings   # то же делает хук .githooks/pre-commit
 pwsh scripts/check-private.ps1                # приватные адреса и пути — в .local, не в репозитории
 pwsh scripts/check-storage.ps1                # всегда: хранилища в браузере быть не должно
 node tests/ui/feed.mjs                        # если менялась crates/server/static

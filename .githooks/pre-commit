@@ -1,0 +1,11 @@
+#!/bin/sh
+# Предупреждения clippy в историю не пускаем: они копятся, и их перестают
+# замечать. Проверка идёт по рабочему дереву, а не по индексу.
+# Осознанный обход — только `git commit --no-verify`.
+
+if ! cargo clippy --version >/dev/null 2>&1; then
+    echo "clippy не установлен: rustup component add clippy" >&2
+    exit 1
+fi
+
+cargo clippy --quiet --workspace --all-targets -- -D warnings
