@@ -2,6 +2,7 @@
 name = "aipanel-server"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 aipanel-proto = { path = "../proto" }
