@@ -41,6 +41,12 @@ resume_args = []
 #trust_dirs = true
 trust_dirs = false
 
+# Ставить в ~/.claude/settings.json хук PermissionRequest: тогда разрешение на вызов
+# инструмента приходит в панель карточкой, и ответить можно с любого устройства.
+# Если сессию в панели не открыли за 45 секунд, вопрос показывается в окне
+# Claude Code, как раньше. Команды руками: install-claude-hook / uninstall-claude-hook.
+#permission_hook = true
+
 [opencode]
 enabled = true
 # Программа opencode: ею запускается окно, если windows = true. Если её нет в PATH,

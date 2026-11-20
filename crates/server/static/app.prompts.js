@@ -1,12 +1,10 @@
 'use strict';
 
-// Запросы opencode: разрешения и формы с вариантами над полем ввода.
-// Это полный список — новый запрос заменяет показанные карточки.
+// Запросы инструментов: разрешения и формы с вариантами над полем ввода.
+// Это полный список — новый запрос заменяет показанные карточки. Приходят они
+// от opencode (его API) и от Claude Code (хук PermissionRequest).
 
-// ------------------------------------------------------------ запросы opencode
-
-// Разрешения и формы opencode приходят отдельным сообщением и показываются над
-// полем ввода. Это полный список: новый заменяет показанные карточки.
+// ------------------------------------------------------------ запросы инструментов
 
 function clearPrompts() {
   promptSig = '';
@@ -50,7 +48,7 @@ function buildPrompt(prompt) {
   const card = el('div', `prompt ${prompt.kind}`);
   card.dataset.prompt = prompt.id;
   card.append(
-    el('div', 'prompt-title', prompt.title || (prompt.kind === 'permission' ? 'opencode просит разрешение' : 'Вопрос opencode')),
+    el('div', 'prompt-title', prompt.title || (prompt.kind === 'permission' ? 'Требуется разрешение' : 'Вопрос инструмента')),
   );
   if (prompt.text) card.append(el('div', 'prompt-text', prompt.text));
   if (prompt.kind === 'permission') buildPermission(card, prompt);
@@ -72,7 +70,7 @@ function buildPermission(card, prompt) {
   };
   button('Разрешить', 'primary', 'once');
   if (prompt.save && prompt.save.length) {
-    button('Разрешить всегда', '', 'always', `Сохранит правило: ${prompt.save.join(', ')}`);
+    button('Разрешить всегда', '', 'always', `Применит: ${prompt.save.join(', ')}`);
   }
   button('Отклонить', 'danger', 'reject');
   card.append(actions);
@@ -456,7 +454,7 @@ function sendPromptReply(prompt, payload) {
     return;
   }
   promptSending.add(prompt.id);
-  promptReplyIds.set(id, prompt.id);
+  promptReplyIds.set(id, { id: prompt.id, kind: prompt.kind });
   setPromptBusy(prompt.id, true);
   setHint(payload.cancel ? 'Отменяем запрос…' : 'Отправляем ответ…');
 }
@@ -469,7 +467,8 @@ function setPromptBusy(id, busy) {
 }
 
 function onPromptResult(msg) {
-  const promptId = promptReplyIds.get(msg.id);
+  const sent = promptReplyIds.get(msg.id);
+  const promptId = sent && sent.id;
   promptReplyIds.delete(msg.id);
   if (msg.ok) {
     // Карточка исчезнет со следующим обновлением списка. До этого не даём
@@ -481,7 +480,12 @@ function onPromptResult(msg) {
       }, 8000);
     }
     const cur = current();
-    setHint(cur && cur.session.tool === 'claude' ? 'Ответ введён в окно Claude Code.' : 'Ответ отправлен в opencode.');
+    if (cur && cur.session.tool === 'claude') {
+      // Разрешение получает сам Claude Code, вопрос — окно его консоли.
+      setHint(sent && sent.kind === 'permission' ? 'Разрешение отправлено в Claude Code.' : 'Ответ введён в окно Claude Code.');
+    } else {
+      setHint('Ответ отправлен в opencode.');
+    }
     return;
   }
   if (promptId) {

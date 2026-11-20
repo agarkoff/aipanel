@@ -27,6 +27,10 @@ pub struct Status {
     pub connected_since: i64,
     pub last_error: String,
     pub sessions: usize,
+    /// Ключи сессий, открытых сейчас в панели (`tool:id`). По ним хук
+    /// разрешений Claude Code понимает, ждать ли ответа из панели.
+    #[serde(default)]
+    pub watching: Vec<String>,
     pub updated: i64,
 }
 
@@ -47,7 +51,14 @@ pub fn write(status: &Status) {
 
 /// Работающий агент: файл состояния свежий и процесс жив.
 pub fn running() -> Option<Status> {
-    let status: Status = serde_json::from_str(&std::fs::read_to_string(path()).ok()?).ok()?;
+    running_in(&aipanel_dir())
+}
+
+/// То же для каталога агента `dir`: на одной машине могут работать несколько
+/// копий (локальная и удалённая панели), и хук разрешений спрашивает каждую.
+pub fn running_in(dir: &std::path::Path) -> Option<Status> {
+    let status: Status =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("agent.json")).ok()?).ok()?;
     (now_ms() - status.updated < FRESH_MS && crate::platform::pid_alive(status.pid))
         .then_some(status)
 }

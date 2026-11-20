@@ -286,6 +286,9 @@ impl Claude {
     }
 
     pub fn scan(&self) -> Vec<SessionInfo> {
+        // Сессии, которые ждут разрешения в хуке: пока ответа нет, ход стоит,
+        // и в списке они выглядят как «ждёт ответа», а не «работает».
+        let pending = crate::perm::pending_sessions();
         let mut st = self.lock();
         if st
             .listed_at
@@ -342,12 +345,19 @@ impl Claude {
                 }
                 let cwd = live_cwd(v["cwd"].as_str().unwrap_or_default(), meta.cwd.as_deref());
                 let name = v["name"].as_str().unwrap_or(sid);
+                // Разрешение ждёт ответа в хуке: ход стоит, хотя Claude Code
+                // считает себя работающим.
+                let shown = if pending.contains(sid) {
+                    "waiting".to_owned()
+                } else {
+                    status.clone()
+                };
                 out.push(SessionInfo {
                     key: format!("claude:{sid}"),
                     tool: "claude".into(),
                     title: meta.title.unwrap_or_else(|| name.to_owned()),
                     cwd: cwd.clone(),
-                    status: status.clone(),
+                    status: shown,
                     live: true,
                     updated_at: updated,
                     delivery: if cfg!(windows) { "console" } else { "none" }.into(),
@@ -1059,6 +1069,24 @@ impl Claude {
         fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// Ставит в настройки Claude Code хук `PermissionRequest` (см. `perm.rs`):
+    /// пока он работает, разрешение на вызов инструмента можно выдать из панели.
+    /// `true` — настройки изменились.
+    pub fn install_permission_hook(&self) -> Result<bool, String> {
+        // Без каталога данных Claude Code настройки писать некуда — и незачем:
+        // на этой машине его, похоже, нет.
+        if !self.home.is_dir() {
+            return Ok(false);
+        }
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("не удалось определить путь к программе: {e}"))?;
+        crate::perm::install(
+            &self.home.join("settings.json"),
+            &exe,
+            &crate::util::aipanel_dir(),
+        )
+    }
+
     /// Открывает новую сессию; `prompt` уходит её первым сообщением, `model` —
     /// алиас или полное имя для `--model` (пусто — модель по умолчанию).
     pub fn start_with_prompt(
@@ -1129,32 +1157,47 @@ impl Claude {
         }
     }
 
-    /// Вопрос для панели: только пока окно сессии открыто и ждёт выбора. Вызов
-    /// без результата в транскрипте закрытой сессии ответа уже не получит.
+    /// Вопросы для панели: вопрос `AskUserQuestion`, который ждёт ответа, и
+    /// запросы разрешения, которые ждут ответа в хуке `PermissionRequest`.
     fn ask_prompts(&self, sid: &str, pending: Option<&crate::ask::Ask>) -> Vec<Prompt> {
-        let mut st = self.lock();
-        let waiting = st
-            .known
-            .get(sid)
-            .is_some_and(|k| k.pid.is_some() && k.status == "waiting");
-        if let Some(ask) = pending.filter(|_| waiting && cfg!(windows)) {
-            st.asks.insert(sid.to_owned(), ask.clone());
-            vec![crate::ask::prompt(ask)]
-        } else {
-            st.asks.remove(sid);
-            Vec::new()
+        let mut prompts = Vec::new();
+        {
+            let mut st = self.lock();
+            let waiting = st
+                .known
+                .get(sid)
+                .is_some_and(|k| k.pid.is_some() && k.status == "waiting");
+            if let Some(ask) = pending.filter(|_| waiting && cfg!(windows)) {
+                st.asks.insert(sid.to_owned(), ask.clone());
+                prompts.push(crate::ask::prompt(ask));
+            } else {
+                st.asks.remove(sid);
+            }
         }
+        prompts.extend(crate::perm::scan(sid));
+        prompts
     }
 
-    /// Ответ на вопрос `prompt` из панели: ввод в меню окна нажатиями клавиш.
-    /// `cancel` — закрыть меню (Esc), Claude получит отказ отвечать.
+    /// Ответ на вопрос `prompt` из панели. Вопрос с вариантами вводится в меню
+    /// окна нажатиями клавиш (`cancel` — Esc, Claude получит отказ отвечать),
+    /// разрешение уходит хуку файлом, и Claude Code получает его сам.
+    #[allow(clippy::too_many_arguments)]
     pub async fn reply_prompt(
         &self,
         sid: &str,
         prompt: &str,
+        kind: &str,
+        decision: &str,
         answer: &Value,
+        message: &str,
         cancel: bool,
     ) -> Result<(), String> {
+        if kind == "permission" {
+            return crate::perm::answer(sid, prompt, decision, message);
+        }
+        if kind != "form" {
+            return Err("на этот запрос из панели не ответить".into());
+        }
         let (ask, pid) = {
             let st = self.lock();
             let ask = st.asks.get(sid).filter(|a| a.id == prompt).cloned();
@@ -1748,17 +1791,13 @@ impl Backend for Arc<Claude> {
         id: &'a str,
         prompt: &'a str,
         kind: &'a str,
-        _decision: &'a str,
+        decision: &'a str,
         answer: &'a Value,
-        _message: &'a str,
+        message: &'a str,
         cancel: bool,
     ) -> Fut<'a, Result<(), String>> {
         Box::pin(async move {
-            // У Claude Code из панели отвечают только на вопросы с вариантами.
-            if kind != "form" {
-                return Err("на этот запрос из панели не ответить".into());
-            }
-            Claude::reply_prompt(self, id, prompt, answer, cancel).await
+            Claude::reply_prompt(self, id, prompt, kind, decision, answer, message, cancel).await
         })
     }
 

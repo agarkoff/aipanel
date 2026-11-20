@@ -222,11 +222,14 @@ pub struct PromptField {
     pub when: Vec<PromptWhen>,
 }
 
-/// Запрос opencode, который ждёт ответа в окне программы: разрешение на действие
-/// или форма с вопросом и вариантами ответа.
+/// Запрос инструмента, который ждёт ответа в окне программы: разрешение на
+/// действие или форма с вопросом и вариантами ответа. Приходит от opencode и от
+/// Claude Code (через хук `PermissionRequest`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Prompt {
-    /// `per_…` для разрешения, `frm_…` для формы.
+    /// Идентификатор от инструмента: `per_…` у разрешения opencode, `frm_…` у
+    /// формы opencode, `toolu_…` у вопроса Claude Code, `p…` у разрешения
+    /// Claude Code.
     pub id: String,
     /// `permission` или `form`.
     pub kind: String,
@@ -339,8 +342,8 @@ pub enum AgentMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
-    /// Запросы opencode, ожидающие ответа в этой сессии. Полный список: клиент
-    /// заменяет им показанные ранее запросы.
+    /// Запросы инструментов, ожидающие ответа в этой сессии. Полный список:
+    /// клиент заменяет им показанные ранее запросы.
     Prompts {
         session: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1154,8 +1157,9 @@ pub enum ServerMsg {
         session: String,
         cwd: String,
     },
-    /// Ответить на запрос opencode `prompt`: разрешение (`decision`), форма
-    /// (`answer`) или отмена формы (`cancel`).
+    /// Ответить на запрос инструмента `prompt`: разрешение (`decision`), форма
+    /// (`answer`) или отмена формы (`cancel`). У Claude Code так отвечают на
+    /// вопрос `AskUserQuestion` (ввод в окно) и на разрешение из хука.
     PromptReply {
         id: String,
         session: String,

@@ -14,6 +14,7 @@ mod install;
 mod launch;
 mod liststate;
 mod opencode;
+mod perm;
 mod platform;
 mod push;
 mod repo;
@@ -1041,6 +1042,9 @@ async fn session(agent: &Arc<Agent>, ws: Ws, rx: &mut mpsc::UnboundedReceiver<Ag
 /// Раз в 2 секунды обновляет файл состояния для команд `status` и `stop`.
 async fn status_writer(agent: Arc<Agent>) {
     loop {
+        // Какие сессии открыты в панели: по этому списку хук разрешений решает,
+        // ждать ответа из панели или показать вопрос в окне Claude Code.
+        let watching = agent.watchers.lock().unwrap().keys().cloned().collect();
         status::write(&status::Status {
             pid: std::process::id(),
             version: env!("CARGO_PKG_VERSION").into(),
@@ -1050,6 +1054,7 @@ async fn status_writer(agent: Arc<Agent>) {
             connected_since: agent.connected_since.load(Ordering::Relaxed),
             last_error: agent.last_error.lock().unwrap().clone(),
             sessions: agent.sessions.load(Ordering::Relaxed),
+            watching,
             updated: util::now_ms(),
         });
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -1138,12 +1143,19 @@ async fn run(cfg: Config) {
     let (out, mut rx) = mpsc::unbounded_channel();
     let rescan = Arc::new(Notify::new());
     let limits_now = Arc::new(Notify::new());
+    let claude = Arc::new(Claude::new(cfg.claude.clone(), Arc::clone(&rescan)));
+    // Разрешения Claude Code из панели приходят хуком. Ставим его при каждом
+    // запуске: путь к exe и каталог данных могли измениться.
+    if cfg.claude.enabled && cfg.claude.permission_hook {
+        match claude.install_permission_hook() {
+            Ok(true) => util::log("Claude Code: хук разрешений установлен"),
+            Ok(false) => {}
+            Err(e) => util::log(&format!("Claude Code: хук разрешений не установлен: {e}")),
+        }
+    }
     let agent = Arc::new(Agent {
         backends: vec![
-            Box::new(Arc::new(Claude::new(
-                cfg.claude.clone(),
-                Arc::clone(&rescan),
-            ))) as Box<dyn Backend>,
+            Box::new(claude) as Box<dyn Backend>,
             Box::new(Arc::new(OpenCode::new(cfg.opencode.clone()))) as Box<dyn Backend>,
         ],
         voice: voice::Voice::new(&cfg.voice),
@@ -1213,12 +1225,56 @@ fn arg_value(args: &[String], flag: &str) -> Option<String> {
         .cloned()
 }
 
+/// `install-claude-hook` / `uninstall-claude-hook`: хук разрешений в настройках
+/// Claude Code. Код выхода — как у консольных команд: 0 — сделано, 1 — ошибка.
+fn claude_hook_cmd(cfg: &Config, install: bool) -> i32 {
+    let home = cfg
+        .claude
+        .home
+        .clone()
+        .unwrap_or_else(|| util::home_dir().join(".claude"));
+    let settings = home.join("settings.json");
+    let result = if install {
+        std::env::current_exe()
+            .map_err(|e| format!("не удалось определить путь к программе: {e}"))
+            .and_then(|exe| perm::install(&settings, &exe, &util::aipanel_dir()))
+    } else {
+        perm::uninstall(&settings)
+    };
+    match result {
+        Ok(true) => {
+            println!(
+                "Хук разрешений {}: {}",
+                if install {
+                    "установлен"
+                } else {
+                    "убран"
+                },
+                settings.display()
+            );
+            0
+        }
+        Ok(false) => {
+            println!(
+                "Хук разрешений {}: {}",
+                if install {
+                    "уже установлен"
+                } else {
+                    "не установлен"
+                },
+                settings.display()
+            );
+            0
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            1
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-
-    // Снимок экрана одинаков на всех режимах: координаты и размеры мониторов
-    // нужны настоящие, а не уменьшенные масштабом Windows.
-    screen::enable_dpi_awareness();
 
     // Второй экземпляр агента (например, для удалённой панели) живёт в своём
     // каталоге состояния: так его лог, pid-файл и статус не пересекаются с
@@ -1226,6 +1282,19 @@ fn main() {
     if let Some(home) = arg_value(&args, "--home") {
         util::set_aipanel_dir(PathBuf::from(home));
     }
+
+    // Хук Claude Code `PermissionRequest` (см. perm.rs): решение печатается в
+    // stdout, поэтому другие сообщения сюда писать нельзя. Проверяется до всего
+    // остального: Claude Code ждёт этот процесс на каждом разрешении.
+    if args.first().map(String::as_str) == Some("hook")
+        && args.get(1).map(String::as_str) == Some("permission")
+    {
+        std::process::exit(perm::hook_main());
+    }
+
+    // Снимок экрана одинаков на всех режимах: координаты и размеры мониторов
+    // нужны настоящие, а не уменьшенные масштабом Windows.
+    screen::enable_dpi_awareness();
 
     // Агент запущен без окна: паника уходит в невидимый stderr и пропадает
     // вместе с задачей, которая упала. Пишем её в `agent.log`, иначе причину
@@ -1306,6 +1375,15 @@ fn main() {
             std::process::exit(2);
         }
     };
+
+    // Хук разрешений Claude Code руками: агент ставит его и сам при запуске,
+    // а эти команды нужны, когда ставят заранее или убирают совсем.
+    match args.first().map(String::as_str) {
+        Some("install-claude-hook") => std::process::exit(claude_hook_cmd(&cfg, true)),
+        Some("uninstall-claude-hook") => std::process::exit(claude_hook_cmd(&cfg, false)),
+        _ => {}
+    }
+
     // Два агента на одной машине вытесняли бы друг друга на сервере.
     if let Some(other) = status::running() {
         eprintln!(

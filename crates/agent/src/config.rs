@@ -40,6 +40,9 @@ pub struct ClaudeCfg {
     /// Иначе Claude Code спрашивает «Is this a project you created or one you trust?»
     /// и до ответа не заводит сессию — из панели, особенно с телефона, ответить нечем.
     pub trust_dirs: bool,
+    /// Ставить хук `PermissionRequest`, чтобы разрешения Claude Code можно было
+    /// выдавать из панели. Хук прописывается в `~/.claude/settings.json`.
+    pub permission_hook: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -105,6 +108,7 @@ impl Default for ClaudeCfg {
             max_recent: 30,
             resume_args: Vec::new(),
             trust_dirs: false,
+            permission_hook: true,
         }
     }
 }
