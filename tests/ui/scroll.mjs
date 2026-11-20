@@ -49,7 +49,9 @@ for (let i = 0; i < 40; i++) {
     key: `opencode:s${i}`,
     tool: 'opencode',
     title: `Сессия ${i}`,
-    cwd: 'C:\\work\\api',
+    // Восемь сессий на проект: список показывает первые пять, остальные прячет
+    // за «Ещё» — сохранённая строка должна быть показана и без нажатия на неё.
+    cwd: `C:\\work\\p${Math.floor(i / 8)}`,
     status: 'idle',
     live: true,
     updated_at: now - i * 60e3,
@@ -72,8 +74,9 @@ for (let i = 1; i <= 100; i++) {
   });
 }
 
-// Сохранённое место списка: строка двадцатой сессии чуть ниже верхней кромки.
-const listScroll = { id: 'row:pc\nopencode:s20', off: 6, top: 1300, end: false, ts: 7 };
+// Сохранённое место списка: строка восьмой сессии — она в проекте восьмая,
+// поэтому без показа «Ещё» её не нашлось бы — чуть ниже верхней кромки.
+const listScroll = { id: 'row:pc\nopencode:s7', off: 6, top: 500, end: false, ts: 7 };
 
 const stub = `
 (() => {
@@ -83,6 +86,13 @@ const stub = `
   window.__places = [];
   window.__feedPos = null;
   window.__socket = null;
+  // Сообщение списка агентов: так сервер повторяет последнее сохранённое место
+  // с каждым обновлением, даже если человек уже прокрутил список дальше.
+  window.__agentsMsg = (scroll) => ({
+    t: 'agents',
+    agents: [{ name: 'pc', online: true, os: 'win', version: 'test', sessions, pins: [], closed: [] }],
+    scroll,
+  });
   class FakeSocket {
     static OPEN = 1;
     constructor() {
@@ -91,9 +101,7 @@ const stub = `
       setTimeout(() => {
         this.readyState = 1;
         if (this.onopen) this.onopen();
-        this.emit({ t: 'agents',
-          agents: [{ name: 'pc', online: true, os: 'win', version: 'test', sessions, pins: [], closed: [] }],
-          scroll: listScroll });
+        this.emit(window.__agentsMsg(listScroll));
       }, 0);
     }
     send(text) {
@@ -270,17 +278,21 @@ try {
   });
   await send('Page.navigate', { url: pageUrl });
 
-  if (!(await waitFor(`document.querySelectorAll('#sessions .session').length === ${sessions.length}`))) {
+  // Список показывает первые пять сессий проекта, остальные прячет за «Ещё».
+  // Сохранённая строка должна быть показана, иначе встать на неё некуда.
+  const atSaved = `[...document.querySelectorAll('#sessions .session-row .name')].some(
+    (n) => n.textContent === 'Сессия 7')`;
+  if (!(await waitFor(atSaved))) {
     throw new Error('список сессий не появился');
   }
   await sleep(300);
 
   // Сохранённое место списка применяется сразу, как только список отрисован:
-  // строка s30 стоит чуть ниже верхней кромки, а не список с начала.
+  // строка s7 стоит чуть ниже верхней кромки, а не список с начала.
   const listAt = await evaluate(`(() => {
     const box = document.getElementById('sessions');
     const row = [...box.querySelectorAll('.session-row')].find(
-      (n) => n.querySelector('.name') && n.querySelector('.name').textContent === 'Сессия 20',
+      (n) => n.querySelector('.name') && n.querySelector('.name').textContent === 'Сессия 7',
     );
     const b = row.getBoundingClientRect();
     const top = box.getBoundingClientRect().top;
@@ -288,10 +300,12 @@ try {
       off: +(b.top - top).toFixed(1),
       top: Math.round(box.scrollTop),
       scrollable: box.scrollHeight > box.clientHeight,
+      rows: box.querySelectorAll('.session-row').length,
     };
   })()`);
   check('список прокручивается (тест на месте)', listAt.scrollable, listAt);
   check('список открылся на сохранённом месте', Math.abs(listAt.off - listScroll.off) <= 2, listAt);
+  check('проект показал сохранённую строку, хотя остальные за «Ещё»', listAt.rows < sessions.length, listAt);
 
   // Прокрутка списка уходит агенту: место запомнится на диске, а не в браузере.
   await evaluate(`(() => {
@@ -306,6 +320,23 @@ try {
     !!listSaved && typeof listSaved.pos.top === 'number' && listSaved.pos.top > 0 && !listSaved.pos.end,
     listSaved,
   );
+
+  // Обновления агентов приходят и во время прокрутки: в них место, сохранённое
+  // раньше, — на телефоне оно возвращало список назад под пальцем.
+  const listBefore = await evaluate(`(() => {
+    const box = document.getElementById('sessions');
+    box.dispatchEvent(new Event('touchstart', { bubbles: true }));
+    box.scrollTop = 900;
+    box.dispatchEvent(new Event('scroll'));
+    return Math.round(box.scrollTop);
+  })()`);
+  await evaluate(`window.__socket.emit(window.__agentsMsg(${JSON.stringify({ ...listScroll, ts: 99 })}))`);
+  await sleep(300);
+  const listAfter = await evaluate(`Math.round(document.getElementById('sessions').scrollTop)`);
+  check('обновление списка не возвращает прокрутку назад', Math.abs(listAfter - listBefore) <= 2, {
+    listBefore,
+    listAfter,
+  });
 
   // ------------------------------------------------------------ лента сессии
   // Место чтения ленты тоже приходит от агента: сессию открывают и по ссылке,

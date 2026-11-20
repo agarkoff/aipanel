@@ -426,13 +426,24 @@ function sessionsWord(n) {
 function projectRows(agent, project, q) {
   if (q) return Infinity;
   let limit = PROJECT_ROWS + (projectShown.get(project.id) || 0);
-  // Открытую сессию её же проект не прячет: строка должна быть видна.
-  const mark = selected || lastViewed;
-  if (mark && mark.agent === agent.name) {
-    const at = project.items.filter((i) => !i.pinned).findIndex((i) => i.s.key === mark.session);
+  // Видимая строка нужна и открытой сессии, и месту списка, которое ещё не
+  // применено: список открывается на сохранённой строке, а её «Ещё» спрятал бы.
+  const show = (session) => {
+    const at = project.items.filter((i) => !i.pinned).findIndex((i) => i.s.key === session);
     if (at >= limit) limit = at + 1;
-  }
+  };
+  const mark = selected || lastViewed;
+  if (mark && mark.agent === agent.name) show(mark.session);
+  const wanted = listRestoreKey(agent.name);
+  if (wanted) show(wanted);
   return limit;
+}
+
+// Сессия из ещё не применённого места списка: его id — `row:<агент>\n<сессия>`.
+function listRestoreKey(agentName) {
+  const id = listRestore && listRestore.id;
+  const prefix = `row:${agentName}\n`;
+  return id && id.startsWith(prefix) ? id.slice(prefix.length) : '';
 }
 
 // Короткая строка под пятой сессией проекта: шеврон вниз догружает следующую
@@ -682,9 +693,21 @@ $('filter').addEventListener('input', renderSessions);
 // (`scroll.json`): список открывается там же, где его оставили, — и на телефоне,
 // и после перезапуска панели. Живёт оно не у одной сессии, поэтому у агентов
 // оно одно на всех: последнее записанное.
+
+// Подпись места: по ней видно, что пришедшая запись — эхо собственной отправки.
+function listPlaceSig(pos) {
+  return `${pos.end ? 1 : 0}|${pos.id || ''}|${Math.round(pos.off || 0)}|${Math.round(pos.top || 0)}`;
+}
+
+// Место пришло от агента. Ставим его, только пока список двигал не читатель:
+// агент присылает своё место с каждым обновлением списка, а оно отстаёт на
+// время сохранения, и на телефоне такой возврат выдёргивал список из-под
+// пальца. Эхо собственной записи не ставим отдельно: список уже на нём.
 function noteListPlace(pos) {
   if (!pos || typeof pos.ts !== 'number' || pos.ts <= listPlaceTs) return;
   listPlaceTs = pos.ts;
+  if (listTouched) return;
+  if (listSentPlace && listPlaceSig(pos) === listSentPlace) return;
   listRestore = pos;
 }
 
@@ -695,7 +718,6 @@ function restoreListPlace() {
   if (!listRestore || !box.clientHeight) return;
   const pos = listRestore;
   listRestore = null;
-  listSentPlace = '';
   const node = pos.id ? listNodes.get(pos.id) : null;
   if (pos.end) {
     box.scrollTop = box.scrollHeight;
@@ -705,6 +727,9 @@ function restoreListPlace() {
   } else if (pos.top > 0) {
     box.scrollTop = pos.top;
   }
+  // Это место уже записано у агента: отправлять его обратно незачем, а его эхо
+  // не должно приниматься за чужое.
+  listSentPlace = listPlaceSig(pos);
 }
 
 // Что сейчас у верхней кромки списка: строка и её смещение. В конец — признаком,
@@ -735,9 +760,24 @@ function saveListPlace() {
   if (!box.clientHeight) return;
   const pos = listPlaceOf(box);
   if (!pos) return;
-  const sig = `${pos.end ? 1 : 0}|${pos.id}|${Math.round(pos.off)}|${Math.round(pos.top)}`;
+  const sig = listPlaceSig(pos);
   if (sig === listSentPlace) return;
   if (send({ t: 'list_scroll', pos })) listSentPlace = sig;
+}
+
+// Читатель сам тронул список — пальцем, колесом или клавишами. Пока он остаётся
+// в списке, место — его: запись агента (она всегда отстаёт на время сохранения)
+// не должна возвращать список назад под пальцем. Возврат из сессии снимает
+// отметку — там список снова открывают заново, на последнем сохранённом месте.
+const listTouchedBy = () => {
+  listTouched = true;
+  listRestore = null;
+};
+for (const ev of ['touchstart', 'wheel']) {
+  $('sessions').addEventListener(ev, listTouchedBy, { passive: true });
+}
+for (const ev of ['pointerdown', 'keydown']) {
+  $('sessions').addEventListener(ev, listTouchedBy);
 }
 
 $('sessions').addEventListener(
@@ -1512,7 +1552,9 @@ function closeView(keepUrl) {
   renderSessions();
   renderHeader();
   // Место списка, сохранённое на другом устройстве, применяем, когда он снова
-  // виден: пока была открыта сессия, измерить его было нельзя.
+  // виден: пока была открыта сессия, измерить его было нельзя. Список при этом
+  // снова открывают заново, поэтому отметку «читатель двигал его сам» снимаем.
+  listTouched = false;
   restoreListPlace();
   // На телефоне список был скрыт; прокручиваем к сессии, из которой вышли.
   const mark = document.querySelector('#sessions .session.active');
