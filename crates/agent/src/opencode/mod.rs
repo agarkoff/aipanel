@@ -705,10 +705,8 @@ impl OpenCode {
                 self.call_with(reqwest::Method::GET, "/api/permission/request", &query, None),
                 self.call_with(reqwest::Method::GET, "/api/form", &query, None),
             );
-            for v in [&perms, &forms] {
-                if let Ok(v) = v {
-                    out.extend(prompt_session_ids(v).map(str::to_owned));
-                }
+            for v in [perms, forms].into_iter().flatten() {
+                out.extend(prompt_session_ids(&v).map(str::to_owned));
             }
         }
         out

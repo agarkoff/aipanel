@@ -16,7 +16,9 @@ use aipanel_proto::RepoInfo;
 
 const TTL: Duration = Duration::from_secs(15);
 
-static CACHE: Mutex<Option<HashMap<String, (Instant, Option<RepoInfo>)>>> = Mutex::new(None);
+type Cache = HashMap<String, (Instant, Option<RepoInfo>)>;
+
+static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 
 /// Репозиторий, в котором лежит `cwd`; `None` — обычный каталог (или его нет).
 pub fn info(cwd: &str) -> Option<RepoInfo> {

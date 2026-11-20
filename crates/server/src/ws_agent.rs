@@ -311,9 +311,7 @@ pub(crate) fn on_agent_msg(app: &App, owner: &str, agent: &str, msg: AgentMsg) -
             // Место списка приходит от агента после `Hello`: сервер не хранит
             // диск и после перезапуска узнаёт его отсюда. Более старое место от
             // агента, который был не в сети, ничего не меняет.
-            let Some(pos) = pos.clean() else {
-                return None;
-            };
+            let pos = pos.clean()?;
             if inner.list_scroll.get(owner).is_some_and(|(was, _)| *was >= ts) {
                 return None;
             }

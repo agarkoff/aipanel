@@ -547,26 +547,24 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
         }
         // Итог фонового подагента: opencode присылает его synthetic-сообщением,
         // внутри `<subagent …>…</subagent>`. В ленте это «Итог» под карточкой.
-        Some("synthetic") => {
-            if m["metadata"]["source"].as_str() == Some("subagent") {
-                let child = m["metadata"]["childID"].as_str().filter(|s| !s.is_empty());
-                let raw = m["text"].as_str().unwrap_or_default();
-                let text = subagent_inner(raw);
-                if !text.trim().is_empty() {
-                    let suffix = match child {
-                        Some(child) => format!("sub:{child}"),
-                        None => format!("sub:{ts}"),
-                    };
-                    push(
-                        suffix,
-                        ts,
-                        "tool",
-                        "subagent_result",
-                        truncate(&text, RESULT_LIMIT),
-                        None,
-                        child.map(str::to_owned),
-                    );
-                }
+        Some("synthetic") if m["metadata"]["source"].as_str() == Some("subagent") => {
+            let child = m["metadata"]["childID"].as_str().filter(|s| !s.is_empty());
+            let raw = m["text"].as_str().unwrap_or_default();
+            let text = subagent_inner(raw);
+            if !text.trim().is_empty() {
+                let suffix = match child {
+                    Some(child) => format!("sub:{child}"),
+                    None => format!("sub:{ts}"),
+                };
+                push(
+                    suffix,
+                    ts,
+                    "tool",
+                    "subagent_result",
+                    truncate(&text, RESULT_LIMIT),
+                    None,
+                    child.map(str::to_owned),
+                );
             }
         }
         // Сообщение типа idle повторяет ошибку предыдущего ответа, поэтому не показывается.

@@ -672,7 +672,7 @@ async fn scanner(agent: Arc<Agent>) {
             })
             .await
             .unwrap_or_default();
-            list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+            list.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
             agent.sessions.store(list.len(), Ordering::Relaxed);
             *agent.cwds.lock().unwrap() = list.iter().map(|s| (s.key.clone(), s.cwd.clone())).collect();
             if agent.force.swap(false, Ordering::Relaxed) || list != last {

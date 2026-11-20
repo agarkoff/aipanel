@@ -140,7 +140,7 @@ mod tests {
         assert_eq!(store.session("claude:a"), Some(pos("m3", -12.5, 340.0)));
         let again = Store::at(path.clone());
         assert_eq!(again.session("claude:a"), Some(pos("m3", -12.5, 340.0)));
-        assert_eq!(again.session("opencode:b").unwrap().end, true);
+        assert!(again.session("opencode:b").unwrap().end);
         let _ = std::fs::remove_file(&path);
     }
 

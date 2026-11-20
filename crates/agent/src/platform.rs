@@ -77,18 +77,18 @@ mod imp {
             match c {
                 '\\' => backslashes += 1,
                 '"' => {
-                    out.extend(std::iter::repeat('\\').take(backslashes * 2 + 1));
+                    out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
                     out.push('"');
                     backslashes = 0;
                 }
                 _ => {
-                    out.extend(std::iter::repeat('\\').take(backslashes));
+                    out.extend(std::iter::repeat_n('\\', backslashes));
                     out.push(c);
                     backslashes = 0;
                 }
             }
         }
-        out.extend(std::iter::repeat('\\').take(backslashes * 2));
+        out.extend(std::iter::repeat_n('\\', backslashes * 2));
         out.push('"');
     }
 
@@ -141,7 +141,7 @@ mod imp {
             MiniDumpWriteDump(
                 windows_sys::Win32::System::Threading::GetCurrentProcess(),
                 std::process::id(),
-                file.as_raw_handle() as *mut std::ffi::c_void,
+                file.as_raw_handle(),
                 WITH_THREAD_INFO,
                 std::ptr::null(),
                 std::ptr::null(),

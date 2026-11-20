@@ -244,7 +244,7 @@ mod imp {
             // GDI отдаёт BGRA, а PNG без прозрачности ждёт RGB.
             let bgra = std::slice::from_raw_parts(bits as *const u8, width as usize * height as usize * 4);
             let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
-            for px in bgra.chunks_exact(4) {
+            for px in bgra.as_chunks::<4>().0 {
                 rgb.extend_from_slice(&[px[2], px[1], px[0]]);
             }
 

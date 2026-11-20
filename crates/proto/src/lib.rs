@@ -920,7 +920,7 @@ pub mod b64 {
 
     pub fn decode(text: &str) -> Option<Vec<u8>> {
         let s = text.as_bytes();
-        if s.len() % 4 != 0 {
+        if !s.len().is_multiple_of(4) {
             return None;
         }
         let val = |c: u8| -> Option<u32> {
