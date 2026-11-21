@@ -21,15 +21,43 @@ const JUMP_PAGES = 20;
 let searchState = null;
 let searchTimer = 0;
 let searchSeq = 0;
+/// Включён ли поиск по тексту переписки. По умолчанию выключен: поле ищет
+/// только по названию и каталогу, пока не нажали «в чатах».
+let chatSearchOn = false;
 /// Сообщение, к которому нужно перейти после открытия сессии:
 /// `{ key, id, pages }` (key — `sessionTag`, id — элемент ленты).
 let pendingJump = null;
 
 // Поле поиска: фильтр списка уже отработал, здесь — запрос к агентам.
 $('filter').addEventListener('input', onSearchInput);
+$('filter-chats').addEventListener('click', toggleChatSearch);
+
+function toggleChatSearch() {
+  chatSearchOn = !chatSearchOn;
+  const btn = $('filter-chats');
+  btn.classList.toggle('on', chatSearchOn);
+  btn.setAttribute('aria-pressed', String(chatSearchOn));
+  $('filter').placeholder = chatSearchOn
+    ? 'Название, каталог, переписка'
+    : 'Название или каталог';
+  if (!chatSearchOn) {
+    stopSearch();
+    renderSessions();
+    return;
+  }
+  // Запрос уже набран: включаем поиск по переписке сразу, не дожидаясь ввода.
+  onSearchInput();
+}
 
 function onSearchInput() {
   const q = $('filter').value.trim();
+  if (!chatSearchOn) {
+    if (searchState || searchTimer) {
+      stopSearch();
+      renderSessions();
+    }
+    return;
+  }
   if (searchState && searchState.q === q) return;
   clearTimeout(searchTimer);
   searchTimer = 0;
@@ -46,9 +74,18 @@ function onSearchInput() {
   searchTimer = setTimeout(() => runSearch(seq), SEARCH_DEBOUNCE);
 }
 
+// Поиск выключили: ответы на прежние запросы больше не нужны, ждать их незачем.
+function stopSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = 0;
+  clearSearchTimers();
+  searchSeq += 1;
+  searchState = null;
+}
+
 // Агент появился или исчез: искать у нового тоже нужно, а исчезнувший не ответит.
 function refreshSearchAgents() {
-  if (!searchState) return;
+  if (!chatSearchOn || !searchState) return;
   if (addSearchAgents()) {
     renderSessions();
     if (!searchTimer) searchTimer = setTimeout(() => runSearch(searchSeq), SEARCH_DEBOUNCE);
@@ -165,6 +202,7 @@ function searchHits() {
 
 // Что показать над списком: ход поиска, найденное и пустой ответ.
 function searchPlan(q) {
+  if (!chatSearchOn) return [];
   const st = searchState;
   if (!st || st.q.toLowerCase() !== q) return [];
   const hits = searchHits();

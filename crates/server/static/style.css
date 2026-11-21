@@ -146,7 +146,25 @@ input, textarea, select {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.filter { margin: 0 14px 8px; width: auto; }
+.filter-box { position: relative; margin: 0 14px 8px; }
+.filter { margin: 0; width: 100%; padding-right: 82px; }
+/* «в чатах» — переключатель внутри поля поиска: серый — ищем только по
+   названию и каталогу, синий — ещё и по тексту переписки. */
+.filter-chats {
+  position: absolute;
+  top: 50%;
+  right: 26px;
+  transform: translateY(-50%);
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
+}
+.filter-chats:hover { background: var(--tool); color: var(--text); }
+.filter-chats.on { color: var(--accent); }
 .new-session {
   display: inline-flex;
   align-items: center;
@@ -1665,7 +1683,9 @@ button .icon { display: none; }
   .sidebar header .link { min-height: 44px; padding: 0 8px; font-size: 15px; }
   .push-btn { width: 44px; height: 44px; }
   .push-btn svg { width: 22px; height: 22px; }
-  .filter { margin: 0 16px 8px; padding: 10px 12px; }
+  .filter-box { margin: 0 16px 8px; }
+  .filter { margin: 0; padding: 10px 96px 10px 12px; }
+  .filter-chats { right: 28px; font-size: 13px; }
   .new-session { width: 32px; height: 32px; }
   .new-session svg { width: 18px; height: 18px; }
   .sessions { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }

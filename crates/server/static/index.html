@@ -46,7 +46,10 @@
       </button>
       <button id="logout" class="link" type="button">Выйти</button>
     </header>
-    <input id="filter" class="filter" type="search" placeholder="Поиск по названию, каталогу и переписке">
+    <div class="filter-box">
+      <input id="filter" class="filter" type="search" placeholder="Название или каталог">
+      <button id="filter-chats" class="filter-chats" type="button" aria-pressed="false" title="Искать по тексту переписки">в чатах</button>
+    </div>
     <div id="sessions" class="sessions"></div>
     <p id="hint-list" class="hint hint-list"></p>
   </aside>

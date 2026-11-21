@@ -255,6 +255,35 @@ try {
   check('список сессий отрисован', ready);
 
   await typeQuery('текст');
+  await sleep(600);
+  const off = await evaluate(`(() => {
+    const b = document.getElementById('filter-chats');
+    return {
+      text: b.textContent,
+      pressed: b.getAttribute('aria-pressed'),
+      on: b.classList.contains('on'),
+      searches: window.__searches,
+      status: !!document.querySelector('#sessions .search-status'),
+      hits: document.querySelectorAll('#sessions .search-hit').length,
+    };
+  })()`);
+  check(
+    'по умолчанию «в чатах» серая и поиск по переписке выключен',
+    off.text === 'в чатах' && off.pressed === 'false' && !off.on && off.searches === 0 && !off.status && off.hits === 0,
+    off,
+  );
+
+  await evaluate(`document.getElementById('filter-chats').click()`);
+  const toggled = await evaluate(`(() => {
+    const b = document.getElementById('filter-chats');
+    return {
+      pressed: b.getAttribute('aria-pressed'),
+      on: b.classList.contains('on'),
+      color: getComputedStyle(b).color,
+    };
+  })()`);
+  check('нажатие включает «в чатах» и делает ссылку синей', toggled.pressed === 'true' && toggled.on, toggled);
+
   const waiting = await evaluate(`document.querySelector('#sessions .search-status')?.textContent || ''`);
   check('пока идёт поиск, это видно', waiting.includes('Ищу в переписке'), waiting);
 
@@ -317,6 +346,24 @@ try {
   const sends = await evaluate(`window.__searches`);
   check('старый агент не получает запрос, а просит обновиться', oldAgent && sends === 2, { oldAgent, sends });
   await evaluate(`window.__agentVersion = '19.13.0'; window.__send(${JSON.stringify(sessions)})`);
+  await typeQuery('');
+  await sleep(80);
+
+  // Выключили «в чатах» — поле снова фильтрует только строки и агентов не спрашивает.
+  await evaluate(`document.getElementById('filter-chats').click()`);
+  await typeQuery('Второй');
+  await sleep(600);
+  const disabled = await evaluate(`({
+    pressed: document.getElementById('filter-chats').getAttribute('aria-pressed'),
+    searches: window.__searches,
+    status: !!document.querySelector('#sessions .search-status'),
+    rows: document.querySelectorAll('#sessions .session-row').length,
+  })`);
+  check(
+    'выключенные «в чатах» не ищут по переписке, а фильтр списка работает',
+    disabled.pressed === 'false' && disabled.searches === 2 && !disabled.status && disabled.rows === 1,
+    disabled,
+  );
   await typeQuery('');
   await sleep(80);
 

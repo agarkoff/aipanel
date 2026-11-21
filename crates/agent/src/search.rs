@@ -107,6 +107,7 @@ mod tests {
             text: text.into(),
             tool: None,
             sub: None,
+            after: None,
         }
     }
 
