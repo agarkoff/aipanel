@@ -310,7 +310,7 @@ function placeSubItem(item, isNew) {
     if (refillItem(old, node)) placed = old;
     else old.replaceWith(node);
   } else {
-    $('sub-feed').append(node);
+    placeAt(item, node, $('sub-feed'), subNodes);
   }
   subNodes.set(item.id, placed);
 }

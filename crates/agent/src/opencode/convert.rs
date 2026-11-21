@@ -288,6 +288,7 @@ pub(super) fn queued_from_prompt(v: &Value, text: &str) -> Option<Item> {
         text: truncate(d["payload"]["text"].as_str().unwrap_or(text), TEXT_LIMIT),
         tool: None,
         sub: None,
+        after: None,
     })
 }
 
@@ -312,6 +313,7 @@ pub(super) fn queued_items(v: &Value, delivered: &HashSet<u64>) -> Vec<Item> {
             text: truncate(text, TEXT_LIMIT),
             tool: None,
             sub: None,
+            after: None,
         });
     }
     out
@@ -400,6 +402,7 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
                 text,
                 tool,
                 sub,
+                after: None,
             });
         }
     };

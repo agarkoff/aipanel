@@ -493,6 +493,7 @@ impl Queue {
                     text: truncate(text, TEXT_LIMIT),
                     tool: None,
                     sub: None,
+                    after: None,
                 });
             }
             Some("dequeue") => gone.extend(self.pending.pop_front().and_then(|(id, _)| id)),
@@ -672,6 +673,7 @@ pub(super) fn push_diff(v: &Value, uuid: &str, ts: i64, out: &mut Vec<Item>) {
         text: truncate(&text, DIFF_LIMIT),
         tool: None,
         sub: None,
+        after: None,
     });
 }
 
@@ -728,6 +730,7 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
             text,
             tool,
             sub,
+            after: None,
         });
     };
     match &v["message"]["content"] {
@@ -911,6 +914,7 @@ pub(super) fn push_cwd_switch(v: &Value, uuid: &str, ts: i64, out: &mut Vec<Item
         text: to.to_owned(),
         tool: None,
         sub: None,
+        after: None,
     });
 }
 
@@ -960,5 +964,6 @@ pub(super) fn parse_queued(line: &str, out: &mut Vec<Item>) {
         text: truncate(text, TEXT_LIMIT),
         tool: None,
         sub: None,
+        after: None,
     });
 }

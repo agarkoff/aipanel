@@ -2097,6 +2097,24 @@ try {
   check('размышление: прокрутка остаётся на месте', thinking.top === thinking.before, thinking);
   check('размышление: у конца блока дописанное видно сразу', thinking.follows, thinking);
 
+  // Поток opencode подключается посреди хода: размышление приходит одним куском
+  // уже после ответа. Агент называет элемент, за которым его поставить (`after`),
+  // и оно встаёт на своё место, а не в конец ленты; неизвестное место — в конец.
+  const late = await evaluate(`(() => {
+    const item = (id, kind, extra) => ({ id, ts: 0, role: 'assistant', kind, text: id, ...extra });
+    applyHistory({ items: [item('l:0', 'text'), item('l:text:0', 'text')] });
+    applyHistory({ items: [item('l:reasoning:0', 'thinking', { after: 'l:0' })] });
+    const ids = [...document.querySelectorAll('#feed .item')]
+      .map((n) => n.dataset.id).filter((id) => id.startsWith('l:'));
+    applyHistory({ items: [item('l:lost', 'text', { after: 'давно-выгружен' })] });
+    const tail = [...document.querySelectorAll('#feed .item')].map((n) => n.dataset.id).pop();
+    applyHistory({ items: [], drop: ['l:0', 'l:text:0', 'l:reasoning:0', 'l:lost'] });
+    return { ids, tail };
+  })()`);
+  check('часть, пришедшая позже следующей, встаёт на своё место',
+    late.ids.join() === 'l:0,l:reasoning:0,l:text:0', late);
+  check('место части неизвестно — она дописана в конец', late.tail === 'l:lost', late);
+
   // Дописанный кусок открытого вызова инструмента: строка следует за текстом,
   // подсветка строится заново (старая была бы от прежних аргументов).
   const refillHl = await evaluate(`(() => {

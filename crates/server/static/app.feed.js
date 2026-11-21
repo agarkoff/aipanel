@@ -726,6 +726,18 @@ function refillItem(old, node) {
   return true;
 }
 
+// Место нового элемента. Агент называет элемент, за которым этот стоит
+// (`after`): часть могла прийти в опрос позже следующей за ней — поток
+// opencode подключается посреди ответа, и его размышление приходит одним
+// куском уже после текста. Без подсказки элемент дописывается в конец: в
+// потоке всё новое идёт по порядку, а последним там всегда последнее.
+// `known` — показанные элементы этой ленты (id -> узел).
+function placeAt(item, node, target, known) {
+  const prev = item.after ? known.get(item.after) : null;
+  if (prev && prev.parentNode === target) prev.after(node);
+  else target.append(node);
+}
+
 // Один элемент ленты. `target` — куда его поставить: сама лента для обычных
 // обновлений или фрагмент перед ней, когда догружаются ранние сообщения.
 function placeItem(item, target) {
@@ -746,7 +758,7 @@ function placeItem(item, target) {
     if (refillItem(old, node)) placed = old;
     else old.replaceWith(node);
   } else {
-    target.append(node);
+    placeAt(item, node, target, nodes);
   }
   if (item.id === flashId) placed.classList.add('flash');
   nodes.set(item.id, placed);
@@ -793,8 +805,17 @@ function cacheDrop(key, id) {
 
 function cachePut(key, item) {
   const items = cacheOf(key);
-  if (!items.has(item.id)) feedOrder.get(key).push(item.id);
+  if (items.has(item.id)) {
+    items.set(item.id, item);
+    return;
+  }
   items.set(item.id, item);
+  const order = feedOrder.get(key);
+  // Место, названное агентом, нужно и кэшу: по этому порядку лента подагента
+  // собирается заново, когда её открывают снова.
+  const at = item.after ? order.indexOf(item.after) : -1;
+  if (at >= 0) order.splice(at + 1, 0, item.id);
+  else order.push(item.id);
 }
 
 // Ранние сообщения вставляются в начало ленты пачкой, в порядке ленты.

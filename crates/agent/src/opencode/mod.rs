@@ -161,8 +161,27 @@ impl Feed {
             text: truncate(&text, TEXT_LIMIT),
             tool: None,
             sub: None,
+            after: None,
         };
+        // Кусок пришёл целиком, а ни одного куска мы не видели: поток
+        // подключился посреди хода или оборвался. Место этой части знает
+        // опрос — он пришлёт её вместе с `after`. Здесь она встала бы после
+        // следующей за ней части: размышление — после ответа.
+        if kind.ends_with(".ended") && !self.sent.contains_key(&item.id) {
+            return None;
+        }
         self.changed(&item).then_some(item)
+    }
+}
+
+/// Место элементов в ленте: каждый стоит за предыдущим. По этому признаку
+/// панель ставит часть, пришедшую позже следующей за ней (опрос принёс
+/// размышление уже после ответа), на её место, а не в конец ленты.
+fn link_after(items: &mut [Item]) {
+    let mut prev: Option<String> = None;
+    for item in items {
+        item.after = prev.take();
+        prev = Some(item.id.clone());
     }
 }
 
@@ -877,6 +896,10 @@ impl OpenCode {
                                 convert(m, &mut items);
                                 tasks.message(m);
                             }
+                            // Место в ленте нужно до отбора изменённых: панель
+                            // поставит новый элемент за названным, даже если
+                            // рядом с ним ничего не изменилось.
+                            link_after(&mut items);
                             items.retain(|it| feed.changed(it));
                             // Первая страница — та, что панель показала сразу:
                             // её курсор начинает догрузку ранних сообщений. Курсор
@@ -899,6 +922,7 @@ impl OpenCode {
                                     text: e,
                                     tool: None,
                                     sub: None,
+                                    after: None,
                                 });
                             }
                         }
@@ -1044,6 +1068,7 @@ impl OpenCode {
                     for m in v["data"].as_array().into_iter().flatten().rev() {
                         convert(m, &mut items);
                     }
+                    link_after(&mut items);
                     items.retain(|it| feed.changed(it));
                     None
                 }
@@ -2422,6 +2447,46 @@ mod tests {
         assert_eq!(t.id, "m:text:0");
         assert_eq!(t.kind, "text");
         assert_eq!(t.text, "ответ");
+    }
+
+    /// Поток подключился посреди хода: кусков размышления мы не видели, а
+    /// пришёл один конец. Отдавать его здесь нельзя — он встал бы после уже
+    /// показанного ответа. Место части знает опрос, он её и пришлёт.
+    #[test]
+    fn unseen_part_waits_for_the_poll() {
+        let mut feed = Feed::default();
+        let end = |text: &str| {
+            json!({"type":"session.reasoning.ended","created":12,"data":{
+                "sessionID":"s","assistantMessageID":"m","ordinal":0,"text":text
+            }})
+        };
+        assert!(feed.event(&end("итог")).is_none());
+        // Кусок уже показан: конец дописывает его целиком, как и прежде.
+        let delta = json!({"type":"session.reasoning.delta","created":10,"data":{
+            "sessionID":"s","assistantMessageID":"m","ordinal":0,"delta":"ит"
+        }});
+        assert_eq!(feed.event(&delta).unwrap().text, "ит");
+        assert_eq!(feed.event(&end("итог")).unwrap().text, "итог");
+    }
+
+    #[test]
+    fn links_items_to_place_late_parts() {
+        let mut items: Vec<Item> = ["m:0", "m:reasoning:0", "m:text:0"]
+            .iter()
+            .map(|id| Item {
+                id: (*id).to_owned(),
+                ts: 0,
+                role: "assistant".into(),
+                kind: "text".into(),
+                text: String::new(),
+                tool: None,
+                sub: None,
+                after: None,
+            })
+            .collect();
+        link_after(&mut items);
+        let got: Vec<_> = items.iter().map(|i| i.after.as_deref()).collect();
+        assert_eq!(got, [None, Some("m:0"), Some("m:reasoning:0")]);
     }
 
     #[test]

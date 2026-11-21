@@ -1322,6 +1322,7 @@ impl Claude {
                         ),
                         tool: None,
                         sub: None,
+                        after: None,
                     }],
                 });
             }
