@@ -570,11 +570,11 @@ function buildItem(item, call, opts = {}) {
     node.append(el('div', 'body', item.text));
   } else if (item.kind === 'queued') {
     const label = el('div', 'queue-label');
-    // Очередь opencode (`queue:`) ждёт конца ответа и снимается из панели;
-    // очередь Claude Code (`cq:`) модель прочтёт после текущего инструмента,
-    // убрать её можно только в консоли.
+    // Очередь opencode (`queue:`) уходит в ход на границе шага — когда вернётся
+    // текущий инструмент — и снимается из панели; очередь Claude Code (`cq:`)
+    // модель прочтёт после текущего инструмента, убрать её можно только в консоли.
     const own = item.id.startsWith('queue:');
-    label.append(el('span', '', own ? 'В очереди — ждёт завершения текущего ответа' : 'В очереди — модель прочтёт после текущего шага'));
+    label.append(el('span', '', own ? 'В очереди — ждёт конца текущего шага' : 'В очереди — модель прочтёт после текущего шага'));
     if (own) {
       const cancel = el('button', 'queue-cancel');
       cancel.append(icon(['M5 5l6 6', 'M11 5l-6 6']));
