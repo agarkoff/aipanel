@@ -3,7 +3,9 @@
 //! (`launch.json`), а не в браузере: список opencode зависит от машины и
 //! провайдеров, у Claude Code это алиасы CLI, и на телефоне должно подставляться
 //! то же, что на компьютере, — открытой сессии, от которой можно взять
-//! инструмент, там обычно нет.
+//! инструмент, там обычно нет. Модель запуска берёт и продолжение сессии в другом
+//! инструменте: это тот же выбор, что человек видит в окне, а не умолчание
+//! инструмента.
 
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -64,6 +66,25 @@ impl Store {
     /// Модель, которой последний раз запускали сессию `tool`.
     pub fn model(&self, tool: &str) -> &str {
         self.file.models.get(tool).map_or("", String::as_str)
+    }
+
+    /// Модель для новой сессии `tool`: последняя, которой запускали сессию этого
+    /// инструмента, а если запусков ещё не было — свежая из недавних (её
+    /// выбирали у открытой сессии). Пусто — панель моделей этого инструмента ещё
+    /// не видела, и выбор остаётся за самим инструментом.
+    ///
+    /// Модели хранятся по инструменту, поэтому последняя модель Claude никогда не
+    /// уйдёт в opencode: у каждого свой ключ, и подстановка из другого не берётся.
+    pub fn model_for_new(&self, tool: &str) -> &str {
+        let launched = self.model(tool);
+        if !launched.is_empty() {
+            return launched;
+        }
+        self.file
+            .recents
+            .get(tool)
+            .and_then(|list| list.first())
+            .map_or("", String::as_str)
     }
 
     /// Запоминает, чем запустили новую сессию: инструмент, его модель и место
@@ -168,6 +189,24 @@ mod tests {
         // Пустой инструмент ничего не меняет.
         store.remember("", "haiku").unwrap();
         assert_eq!((store.tool(), store.model("claude")), ("claude", "opus"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn new_session_model_prefers_launch_and_keeps_tools_apart() {
+        let path = tmp("new-model");
+        let mut store = Store::at(path.clone());
+        store.remember("claude", "sonnet").unwrap();
+        store.note("opencode", "openai/gpt-6").unwrap();
+        // У opencode запусков не было — берётся свежая из его недавних, а
+        // модель Claude в opencode не подставляется.
+        assert_eq!(store.model_for_new("opencode"), "openai/gpt-6");
+        assert_eq!(store.model_for_new("claude"), "sonnet");
+        // Запуск перебивает недавние.
+        store.remember("opencode", "openai/gpt-5").unwrap();
+        assert_eq!(store.model_for_new("opencode"), "openai/gpt-5");
+        // Ни запусков, ни недавних — выбор остаётся за инструментом.
+        assert_eq!(store.model_for_new("codex"), "");
         let _ = std::fs::remove_file(&path);
     }
 

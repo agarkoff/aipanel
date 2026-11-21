@@ -779,7 +779,20 @@ impl Agent {
         if !target.enabled() {
             return Err(format!("инструмент {tool} выключен в agent.toml"));
         }
-        target.start_with_prompt(&cwd, Some(&text), "").await
+        // Та же модель, что подставлена в окно «Новая сессия»: сохранённый выбор
+        // агента (`launch.json`), а не модель по умолчанию инструмента. Если этим
+        // инструментом из панели ещё не запускали, берётся свежая модель из его
+        // недавних; модель другого инструмента (например, Claude) сюда не попадает.
+        let model = {
+            let store = self
+                .launch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            store.model_for_new(tool).to_owned()
+        };
+        target
+            .start_with_prompt(&cwd, Some(&text), model.as_str())
+            .await
     }
 
     fn finish(&self, id: String, result: Result<Option<String>, String>) {
