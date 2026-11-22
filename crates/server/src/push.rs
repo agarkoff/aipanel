@@ -209,8 +209,10 @@ pub struct StatusEvent {
 /// app.notify.js): сессия начала ждать ответа или закончила ход. Новые сессии
 /// (их не было в прошлом списке) и остальные переходы — не повод для уведомления.
 pub fn status_events(old: &[SessionInfo], new: &[SessionInfo]) -> Vec<StatusEvent> {
-    const BUSY: [&str; 3] = ["busy", "shell", "stalled"];
-    const DONE: [&str; 2] = ["idle", "ready"];
+    // `shell` — ход закончился, а фоновая команда ещё идёт: человеку можно
+    // писать, и о конце хода он должен узнать сразу, не дожидаясь команды.
+    const BUSY: [&str; 2] = ["busy", "stalled"];
+    const DONE: [&str; 3] = ["idle", "ready", "shell"];
     let mut out = Vec::new();
     for s in new {
         let Some(was) = old

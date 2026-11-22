@@ -750,6 +750,8 @@ mod tests {
             session("b", "idle"),
             session("c", "busy"),
             session("d", "busy"),
+            session("f", "busy"),
+            session("g", "shell"),
         ];
         let new = [
             session("a", "idle"),    // ход кончился
@@ -757,12 +759,21 @@ mod tests {
             session("c", "busy"),    // без изменений
             session("d", "stopped"), // окно закрыли — не повод звать
             session("e", "waiting"), // новая сессия: прошлого статуса нет
+            session("f", "shell"),   // ход кончился, команда в фоне ещё идёт
+            session("g", "idle"),    // фоновая команда кончилась — не второй раз
         ];
         let got: Vec<_> = crate::push::status_events(&old, &new)
             .into_iter()
             .map(|e| (e.session, e.waiting))
             .collect();
-        assert_eq!(got, [("a".to_string(), false), ("b".to_string(), true)]);
+        assert_eq!(
+            got,
+            [
+                ("a".to_string(), false),
+                ("b".to_string(), true),
+                ("f".to_string(), false)
+            ]
+        );
         let payload: serde_json::Value = serde_json::from_str(&crate::push::payload(
             "pc",
             &crate::push::status_events(&old, &new)[1],

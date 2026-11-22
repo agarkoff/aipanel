@@ -899,6 +899,30 @@ try {
     badge,
   );
 
+  // Фоновая команда сессии Claude Code: ход закончился, идёт только команда.
+  // Такая сессия стоит среди ждущих ввода, а точка у неё зелёная.
+  await evaluate(`window.__limits = []`);
+  const shellList = sessions().map((s) => ({ ...s }));
+  shellList[0].status = 'shell'; // «Бегунок»: ход кончился, команда осталась в фоне
+  await sendList(shellList);
+  await sleep(150);
+  const shellView = await evaluate(view);
+  const shellDots = await evaluate(
+    `[...document.querySelectorAll('#sessions .session-row')]
+      .map((r) => [r.querySelector('.name').textContent, r.querySelector('.dot').className])`,
+  );
+  check(
+    'фоновая команда: сессия среди ждущих ввода, после занятых',
+    JSON.stringify(shellView.projects.find((p) => p.name === 'api').rows) ===
+      JSON.stringify(['Второй', 'Бегунок']),
+    shellView.projects,
+  );
+  check(
+    'фоновая команда: точка зелёная',
+    shellDots.some(([name, cls]) => name === 'Бегунок' && cls === 'dot idle'),
+    shellDots,
+  );
+
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
 } catch (error) {
   failures.push(String(error));

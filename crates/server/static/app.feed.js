@@ -134,14 +134,14 @@ function renderHeader() {
   // Лимит исчерпан — сессия не спрашивает, а ждёт сброса: плашка тёмно-серая,
   // как у почти неактивной, и говорит почему.
   const limit = agent.online && limitOut(agent, session);
-  badge.className = `badge ${agent.online ? (limit ? 'limit' : session.status) : ''}`;
+  badge.className = `badge ${agent.online ? (limit ? 'limit' : statusLook(session.status)) : ''}`;
   badge.textContent = !agent.online
     ? 'агент не в сети'
     : limit
       ? LIMIT_STATUS
       : STATUS[session.status] || session.status;
   badge.title = limit ? limitHint(agent, session) : '';
-  const busy = agent.online && ['busy', 'shell', 'stalled'].includes(session.status);
+  const busy = agent.online && ['busy', 'stalled'].includes(session.status);
   $('interrupt').hidden = !busy;
   const target = session.tool === 'claude' ? 'opencode' : session.tool === 'opencode' ? 'claude' : null;
   const targetName = target === 'claude' ? 'Claude Code' : 'opencode';
@@ -497,10 +497,12 @@ function callDuration(id) {
 // Сессия сейчас работает. Вызов без результата считается идущим только тогда:
 // незакрытый вызов в простое — прерванный или ещё не разрешённый, и таймер
 // показывал бы не работу команды, а ожидание. Зависшая сессия тоже ничего не
-// выполняет: её команда стоит с того дня, и таймер у неё не идёт.
+// выполняет: её команда стоит с того дня, и таймер у неё не идёт. У `shell` ход
+// закончен и ждёт ввода, пусть фоновая команда и работает: если в ленте остался
+// вызов без результата, он прерван, а не идёт сейчас.
 function callBusy() {
   const cur = current();
-  return Boolean(cur && cur.agent.online && (cur.session.status === 'busy' || cur.session.status === 'shell'));
+  return Boolean(cur && cur.agent.online && cur.session.status === 'busy');
 }
 
 // Время на строке вызова: пока команда идёт — таймер под строкой, после конца —

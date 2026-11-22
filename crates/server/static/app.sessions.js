@@ -17,9 +17,10 @@ function ago(ts) {
 
 function dotClass(agent, s) {
   if (!agent.online) return 'dot';
-  if (s.status === 'busy' || s.status === 'shell' || s.status === 'stalled') return 'dot busy';
+  if (s.status === 'busy' || s.status === 'stalled') return 'dot busy';
   if (s.status === 'waiting') return limitOut(agent, s) ? 'dot limit' : 'dot waiting';
-  if (s.status === 'idle') return 'dot idle';
+  // `shell` — ход закончился, работает только фоновая команда: сессия ждёт ввода.
+  if (s.status === 'idle' || s.status === 'shell') return 'dot idle';
   return 'dot';
 }
 
@@ -84,8 +85,9 @@ function statusGroup(agent, s) {
   // Без связи состояние сессии устарело: держим её в конце, рядом с закрытыми.
   if (!agent.online) return 'off';
   if (s.status === 'waiting') return limitOut(agent, s) ? 'limit' : 'wait';
-  if (s.status === 'busy' || s.status === 'shell' || s.status === 'stalled') return 'busy';
-  if (s.status === 'idle') return 'idle';
+  if (s.status === 'busy' || s.status === 'stalled') return 'busy';
+  // `shell` идёт с ждущими ввода: сообщение можно отправить сразу.
+  if (s.status === 'idle' || s.status === 'shell') return 'idle';
   return 'off';
 }
 
@@ -1158,7 +1160,7 @@ function askMove(agentName, session, cwd, label) {
   }
   const title = session.title || session.key;
   moveIds.set(id, { title, label });
-  const busy = ['busy', 'shell', 'stalled'].includes(session.status);
+  const busy = ['busy', 'stalled'].includes(session.status);
   setHint(`Перемещаем «${title}» в «${label}»${busy ? ' — на границе шага' : ''}…`);
 }
 

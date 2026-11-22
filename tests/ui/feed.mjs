@@ -2154,7 +2154,7 @@ try {
     const start = Date.now() - 12000;
     const call = { id: 't1', ts: start, role: 'assistant', kind: 'tool_use', tool: 'Bash', text: 'npm run build' };
     // Идущая команда: сессия занята, результата ещё нет.
-    load({ status: 'shell' });
+    load({ status: 'busy' });
     applyHistory({ items: [call] });
     await wait(30);
     const node = document.querySelector('#feed .item[data-id="t1"]');
@@ -2176,7 +2176,7 @@ try {
     applyHistory({ items: [call] });
     await wait(30);
     const stalledTimer = !!document.querySelector('#feed .item[data-id="t1"] .call-timer');
-    load({ status: 'shell' });
+    load({ status: 'busy' });
     // Результат пришёл: команда шла 45 секунд.
     applyHistory({ items: [{ ...call }, { id: 't1:r', ts: start + 45000, role: 'tool', kind: 'tool_result', text: 'готово' }] });
     await wait(30);
@@ -2222,6 +2222,31 @@ try {
     window.__sock.emit({ t: 'agents', agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test', sessions: [window.__session] }] });
   })()`);
 
+  // Фоновая команда: ход закончился, а запущенная в фоне команда ещё идёт
+  // (`shell` в реестре Claude Code). Для человека сессия свободна: плашка
+  // «ждёт ввода», «Прервать» не предлагается, таймер вызова не идёт.
+  const shellState = await evaluate(`(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const load = (patch) => window.__sock.emit({ t: 'agents', agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test',
+      sessions: [{ ...window.__session, ...patch }] }] });
+    const call = { id: 't2', ts: Date.now() - 5000, role: 'assistant', kind: 'tool_use', tool: 'Bash', text: 'npm run deploy' };
+    load({ status: 'shell' });
+    applyHistory({ items: [call] });
+    await wait(30);
+    const node = document.querySelector('#feed .item[data-id="t2"]');
+    const r = {
+      badge: document.getElementById('status').textContent,
+      interrupt: document.getElementById('interrupt').hidden,
+      timer: !!node.querySelector('.call-timer'),
+    };
+    applyHistory({ items: [], drop: ['t2'] });
+    load({ status: 'idle' });
+    return r;
+  })()`);
+  check('фоновая команда: плашка «ждёт ввода»', shellState.badge === 'ждёт ввода', shellState);
+  check('фоновая команда: «Прервать» не предлагается', shellState.interrupt, shellState);
+  check('фоновая команда: таймер вызова не идёт', !shellState.timer, shellState);
+
   // Уведомления: конец хода и ожидание выбора. Вторая сессия нужна, чтобы
   // уведомления не гасились как «пользователь смотрит именно эту сессию».
   const notices = await evaluate(`(() => {
@@ -2231,18 +2256,22 @@ try {
     const count = () => window.__notices.length;
     load('busy');
     const busy = count();
+    load('shell');
+    const background = window.__notices.slice(busy).map((n) => n.body || '');
     load('idle');
-    const done = window.__notices.slice(busy).map((n) => n.body || '');
+    const done = window.__notices.slice(busy + background.length).map((n) => n.body || '');
     load('waiting');
     const waitingDot = document.querySelector('#sessions .session .dot').className;
-    const waiting = window.__notices.slice(busy + done.length).map((n) => n.body || '');
+    const waiting = window.__notices.slice(busy + background.length + done.length).map((n) => n.body || '');
     load('idle');
-    const afterAnswer = count() - busy - done.length - waiting.length;
+    const afterAnswer = count() - busy - background.length - done.length - waiting.length;
     window.__sock.emit({ t: 'agents', agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test', sessions: [window.__session] }] });
-    return { busy, done, waitingDot, waiting, afterAnswer };
+    return { busy, background, done, waitingDot, waiting, afterAnswer };
   })()`);
   check('занятая сессия уведомлений не шлёт', notices.busy === 0, notices);
-  check('конец хода — уведомление браузера', notices.done.length === 1 && notices.done[0].includes('ход завершён'), notices);
+  check('фоновая команда: конец хода — уведомление браузера',
+    notices.background.length === 1 && notices.background[0].includes('ход завершён'), notices);
+  check('после фоновой команды простой второго уведомления не шлёт', notices.done.length === 0, notices);
   check('ожидание выбора — красный кружок, не жёлтый', notices.waitingDot === 'dot waiting', notices);
   check('ожидание выбора — уведомление браузера', notices.waiting.length === 1 && notices.waiting[0].includes('ждёт ответа'), notices);
   check('от ответа на выбор уведомления нет', notices.afterAnswer === 0, notices);
