@@ -54,6 +54,8 @@ struct AgentEntry {
     /// Открыта ли правая панель файлов и закреплена ли она: тоже состояние
     /// агента, сервер только передаёт его браузерам.
     files: aipanel_proto::FilesState,
+    /// Открыта ли нижняя панель Git: тоже состояние агента.
+    git: aipanel_proto::GitState,
 }
 
 struct BrowserEntry {
@@ -149,6 +151,7 @@ impl Inner {
                     "pins": a.pins,
                     "closed": a.closed,
                     "files": a.files,
+                    "git": a.git,
                 })
             })
             .collect();
@@ -645,6 +648,7 @@ mod tests {
             pins: Vec::new(),
             closed: Vec::new(),
             files: aipanel_proto::FilesState::default(),
+            git: aipanel_proto::GitState::default(),
         }
     }
 
@@ -734,6 +738,117 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn git_state_reaches_browsers_and_agents() {
+        let (btx, mut brx) = mpsc::channel::<String>(8);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(8);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(&app, 1, BrowserMsg::GitStateSet { open: true });
+        // Панель видит своё состояние сразу: следующее обновление списка
+        // агентов не должно откатить нажатие до ответа агента.
+        let sent = brx.try_recv().expect("нет рассылки браузерам");
+        let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(json["agents"][0]["git"]["open"], true);
+        // Диск есть только у агента: состояние уходит ему на хранение.
+        match arx.try_recv().unwrap() {
+            ServerMsg::GitStateSet { state } => assert!(state.open),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn commits_go_to_the_browser_that_asked() {
+        let (btx, mut brx) = mpsc::channel::<String>(4);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Commits {
+                id: "commits:1".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+            },
+        );
+        let cmd = match arx.try_recv().unwrap() {
+            ServerMsg::Commits { id, session, .. } => {
+                assert_eq!(session, "claude:s1");
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Commits {
+                id: cmd,
+                branch: "master".into(),
+                commits: vec![aipanel_proto::CommitInfo {
+                    hash: "9f442cd0123456789".into(),
+                    short: "9f442cd".into(),
+                    subject: "Панель: коммиты".into(),
+                    author: "Стас".into(),
+                    ts: 1_700_000_000_000,
+                    refs: vec!["master".into()],
+                }],
+                error: None,
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("\"t\":\"commits\""));
+        assert!(out.contains("\"id\":\"commits:1\""));
+        assert!(out.contains("9f442cd"));
+        assert!(out.contains("\"branch\":\"master\""));
+        assert!(app.lock().pending.is_empty());
     }
 
     #[test]

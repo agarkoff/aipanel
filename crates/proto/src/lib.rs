@@ -236,6 +236,35 @@ pub struct FilesState {
     pub pinned: bool,
 }
 
+/// Один коммит истории репозитория сессии — строка нижней панели Git, как в
+/// окне Git в IDEA.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommitInfo {
+    /// Полный хеш: по нему панель узнаёт коммит, не сверяя тему.
+    pub hash: String,
+    /// Короткий хеш для показа: `9f442cd`.
+    pub short: String,
+    /// Первая строка сообщения коммита.
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub author: String,
+    /// Время коммита в миллисекундах с Unix.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ts: i64,
+    /// Ветки и теги на коммите (`master`, `origin/master`, `v1.2`): панель
+    /// рисует их пометками, как IDEA. `HEAD -> master` приходит как `master`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
+}
+
+/// Состояние нижней панели Git: открыта ли она. Хранится у агента (`git.json`),
+/// поэтому панель стоит одинаково во всех браузерах и переживает перезапуск.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitState {
+    #[serde(default)]
+    pub open: bool,
+}
+
 /// Модель, доступная в сессии opencode. Панель показывает их списком по `/models`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelInfo {
@@ -585,6 +614,23 @@ pub enum AgentMsg {
         #[serde(default)]
         state: FilesState,
     },
+    /// История коммитов репозитория сессии для нижней панели Git. Пустая `error`
+    /// — история прочитана; `branch` пуста, если HEAD отсоединён.
+    Commits {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        branch: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        commits: Vec<CommitInfo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Состояние нижней панели Git, сохранённое у агента. Приходит после
+    /// `Hello` и после каждого изменения, как и состояние панели файлов.
+    GitState {
+        #[serde(default)]
+        state: GitState,
+    },
     Result {
         id: String,
         ok: bool,
@@ -894,6 +940,10 @@ pub const MAX_FILE_ICONS: usize = 100;
 /// Сколько ключей значков хранит агент. Значки зависят от расширения, поэтому
 /// предел немалый, но не бесконечный: файл состояния не должен расти вечно.
 pub const MAX_ICON_KEYS: usize = 400;
+
+/// Сколько коммитов агент отдаёт за один раз. История длиннее — уже не список,
+/// а архив: панель показывает до этой границы от HEAD.
+pub const MAX_COMMITS: usize = 500;
 
 /// Наибольшая длина одного значка в base64. PNG 32×32 занимает пару
 /// килобайт; больше — уже не значок.
@@ -1618,6 +1668,19 @@ pub enum ServerMsg {
     /// каждого изменения, как и список сессий.
     FilesStateSet {
         state: FilesState,
+    },
+    /// Прислать историю коммитов репозитория сессии `session` — `limit`
+    /// последних, считая от HEAD. Ответ — `AgentMsg::Commits`.
+    Commits {
+        id: String,
+        session: String,
+        #[serde(default)]
+        limit: u32,
+    },
+    /// Сохранить состояние нижней панели Git (открыта) на машине агента.
+    /// Ответа нет: состояние приходит при подключении и после каждого изменения.
+    GitStateSet {
+        state: GitState,
     },
     /// Переключить сессию `session` на модель `provider`/`model`.
     SetModel {

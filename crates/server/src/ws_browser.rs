@@ -328,6 +328,18 @@ pub(crate) enum BrowserMsg {
         agent: String,
         keys: Vec<String>,
     },
+    /// История коммитов репозитория сессии `session` для нижней панели Git.
+    /// Ответ — `commits`.
+    Commits {
+        id: String,
+        agent: String,
+        session: String,
+    },
+    /// Открыть (`open`) или закрыть нижнюю панель Git. Состояние хранится у
+    /// агента, поэтому панель стоит одинаково во всех браузерах.
+    GitStateSet {
+        open: bool,
+    },
 }
 
 pub(crate) async fn browser_ws(
@@ -864,6 +876,29 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 ServerMsg::FileIcons { id: cmd, keys },
             );
         }
+        BrowserMsg::Commits {
+            id,
+            agent,
+            session,
+        } => {
+            if !valid_session(&session) {
+                reply(&inner, browser, &id, "некорректная сессия");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Commits {
+                    id: cmd,
+                    session,
+                    limit: u32::try_from(aipanel_proto::MAX_COMMITS).unwrap_or(u32::MAX),
+                },
+            );
+        }
         BrowserMsg::Handoff {
             id,
             agent,
@@ -1150,6 +1185,27 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 &owner,
                 &ServerMsg::FilesStateSet {
                     state: aipanel_proto::FilesState { open, pinned },
+                },
+            );
+        }
+        BrowserMsg::GitStateSet { open } => {
+            let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
+                return;
+            };
+            // Как и состояние панели файлов, меняем сразу: иначе следующее
+            // обновление списка агентов откатило бы нажатие до ответа агента.
+            for ((o, _), entry) in &mut inner.agents {
+                if *o == owner {
+                    entry.git = aipanel_proto::GitState { open };
+                }
+            }
+            inner.broadcast_agents();
+            // Диск есть только у агентов: состояние нужно сохранить у всех,
+            // чтобы после перезапуска сервера его отдал любой из них.
+            inner.to_all_agents(
+                &owner,
+                &ServerMsg::GitStateSet {
+                    state: aipanel_proto::GitState { open },
                 },
             );
         }

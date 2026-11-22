@@ -10,6 +10,7 @@ mod dirs;
 mod drafts;
 mod favorites;
 mod files;
+mod git;
 mod handoff;
 mod icons;
 mod image;
@@ -93,6 +94,9 @@ struct Agent {
     /// Состояние правой панели файлов: файл `files.json` в каталоге агента.
     /// Тоже общее для всех устройств.
     files: Mutex<files::state::Store>,
+    /// Состояние нижней панели Git: файл `git.json` в каталоге агента. Тоже
+    /// общее для всех устройств.
+    git: Mutex<git::state::Store>,
     /// Системные значки типов файлов: `icons.json` в каталоге агента. Значок
     /// зависит от типа, поэтому хранится по ключу и спрашивается один раз.
     icons: Mutex<icons::Store>,
@@ -527,6 +531,53 @@ impl Agent {
                     Ok(false) => {}
                     Err(e) => util::log(&format!("files: {e}")),
                 }
+            }
+            ServerMsg::GitStateSet { state } => {
+                let saved = {
+                    let mut store = self.git.lock().unwrap();
+                    store.set(state)
+                };
+                match saved {
+                    Ok(true) => {
+                        let state = {
+                            let store = self.git.lock().unwrap();
+                            store.state()
+                        };
+                        let _ = self.out.send(AgentMsg::GitState { state });
+                    }
+                    Ok(false) => {}
+                    Err(e) => util::log(&format!("git: {e}")),
+                }
+            }
+            ServerMsg::Commits { id, session, limit } => {
+                // Каталог сессии знает только агент: панель его не присылает.
+                let cwd = self.cwds.lock().unwrap().get(&session).cloned();
+                let out = self.out.clone();
+                tokio::task::spawn_blocking(move || {
+                    let msg = match cwd.as_deref() {
+                        Some(cwd) => match git::log(cwd, limit) {
+                            Ok(log) => AgentMsg::Commits {
+                                id,
+                                branch: log.branch,
+                                commits: log.commits,
+                                error: None,
+                            },
+                            Err(e) => AgentMsg::Commits {
+                                id,
+                                branch: String::new(),
+                                commits: Vec::new(),
+                                error: Some(e),
+                            },
+                        },
+                        None => AgentMsg::Commits {
+                            id,
+                            branch: String::new(),
+                            commits: Vec::new(),
+                            error: Some("каталог сессии неизвестен".into()),
+                        },
+                    };
+                    let _ = out.send(msg);
+                });
             }
             ServerMsg::Files { id, session, path } => {
                 // Каталог известной сессии знает сканер: он же считает пути
@@ -1300,6 +1351,15 @@ async fn session(agent: &Arc<Agent>, ws: Ws, rx: &mut mpsc::UnboundedReceiver<Ag
     {
         return;
     }
+    // Открыта ли нижняя панель Git — тоже помнит агент, по тому же правилу.
+    let state = agent.git.lock().unwrap().state();
+    if sink
+        .send(text_msg(&AgentMsg::GitState { state }))
+        .await
+        .is_err()
+    {
+        return;
+    }
     // Место прокрутки списка сессий тоже живёт у агента: после перезапуска
     // сервера он узнаёт его отсюда, а панель открывает список там же, где его
     // оставили.
@@ -1495,6 +1555,7 @@ async fn run(cfg: Config) {
         launch: Mutex::new(launch::Store::open()),
         liststate: Mutex::new(liststate::Store::open()),
         files: Mutex::new(files::state::Store::open()),
+        git: Mutex::new(git::state::Store::open()),
         icons: Mutex::new(icons::Store::open()),
         push: Mutex::new(push::Store::open()),
         scroll: Mutex::new(scroll::Store::open()),

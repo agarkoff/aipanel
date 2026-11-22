@@ -211,6 +211,8 @@ function connect() {
     launchPrefsAsks.clear();
     // Дерево файлов проекта могло измениться, пока панель была без связи.
     reloadFilesOnReconnect();
+    // История Git открытой панели — тоже.
+    reloadGitOnReconnect();
     if (selected) {
       send({ t: 'watch', agent: selected.agent, session: selected.session });
       // Открыта панель подагента: её ленту тоже просим заново.
@@ -276,6 +278,7 @@ function onMessage(msg) {
     renderHeader();
     renderWho();
     applyFilesAgents();
+    applyGitAgents();
     // Сессию могли удалить в другой вкладке: её ленты больше нет.
     const open = selected && agents.find((a) => a.name === selected.agent);
     if (open && !open.sessions.some((s) => s.key === selected.session)) closeView();
@@ -354,6 +357,8 @@ function onMessage(msg) {
     onFileText(msg);
   } else if (msg.t === 'file_icons') {
     onFileIcons(msg);
+  } else if (msg.t === 'commits') {
+    onCommits(msg);
   } else if (msg.t === 'result') {
     if (onPushResult(msg)) return;
     if (launchId && msg.id === launchId) onLaunchResult(msg);
@@ -380,7 +385,9 @@ function onMessage(msg) {
     // показываем — раньше здесь стояло «Доставлено агенту.», и на телефоне
     // оно всплывало внизу списка сессий при старте.
     else if (!onFileTextError(msg.id, msg.error) && !onFilesError(msg.id, msg.error)) {
-      if (!onFileIconsError(msg.id)) onDirsError(msg.id, msg.error);
+      if (!onFileIconsError(msg.id)) {
+        if (!onCommitsError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+      }
     }
   } else if (msg.t === 'attach_ready') {
     onAttachReady(msg);

@@ -1514,6 +1514,8 @@ function select(agent, session, sub, item) {
   resetSubagentView();
   // Файлы проекта — тоже: у новой сессии свой каталог и свои вкладки.
   resetFilesView();
+  // История Git относится к прежнему репозиторию: новой сессии — новая.
+  resetGitView();
   // В поле — черновик открытой сессии, а не текст предыдущей.
   loadDraft();
   clearTimeout(copyIdTimer);
@@ -1558,6 +1560,8 @@ function select(agent, session, sub, item) {
   renderHeader();
   // Панель файлов помнит агент: открываем её, если так оставили на компьютере.
   applyFilesAgents();
+  // История Git — по тому же правилу.
+  applyGitAgents();
   // Поле уже видно: черновик сессии может быть многострочным, и высоту ему
   // нужно посчитать сейчас, а не при первом нажатии клавиши.
   autoGrow();
@@ -1591,6 +1595,7 @@ function closeView(keepUrl) {
   clearTasks();
   resetSubagentView();
   resetFilesView();
+  resetGitView();
   resetPin();
   resetOlder();
   send({ t: 'unwatch' });

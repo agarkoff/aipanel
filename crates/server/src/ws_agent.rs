@@ -126,6 +126,7 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
                 pins: Vec::new(),
                 closed: Vec::new(),
                 files: aipanel_proto::FilesState::default(),
+                git: aipanel_proto::GitState::default(),
             },
         );
         inner.broadcast_agents();
@@ -229,6 +230,12 @@ pub(crate) fn on_agent_msg(
         AgentMsg::FilesState { state } => {
             if let Some(a) = inner.agents.get_mut(&(owner.to_owned(), agent.to_owned())) {
                 a.files = state;
+            }
+            inner.broadcast_agents();
+        }
+        AgentMsg::GitState { state } => {
+            if let Some(a) = inner.agents.get_mut(&(owner.to_owned(), agent.to_owned())) {
+                a.git = state;
             }
             inner.broadcast_agents();
         }
@@ -654,6 +661,51 @@ pub(crate) fn on_agent_msg(
                     if let Some(b) = inner.browsers.get(&p.browser) {
                         let _ = b.tx.try_send(
                             json!({ "t": "file_icons", "id": p.id, "icons": icons }).to_string(),
+                        );
+                    }
+                }
+            }
+        }
+        AgentMsg::Commits {
+            id,
+            branch,
+            commits,
+            error,
+        } => {
+            // Сообщение из истории git уходит в JSON браузера: поля обрезаем,
+            // чтобы одно сообщение не заняло канал целиком.
+            let commits: Vec<_> = commits
+                .into_iter()
+                .take(aipanel_proto::MAX_COMMITS)
+                .map(|c| aipanel_proto::CommitInfo {
+                    hash: truncate(c.hash, 64),
+                    short: truncate(c.short, 40),
+                    subject: truncate(c.subject, 500),
+                    author: truncate(c.author, 200),
+                    ts: c.ts,
+                    refs: c
+                        .refs
+                        .into_iter()
+                        .take(16)
+                        .map(|r| truncate(r, 200))
+                        .collect(),
+                })
+                .collect();
+            // История — только тому браузеру, который открыл панель Git.
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if allowed {
+                if let Some(p) = inner.pending.remove(&id) {
+                    if let Some(b) = inner.browsers.get(&p.browser) {
+                        let _ = b.tx.try_send(
+                            json!({
+                                "t": "commits", "id": p.id,
+                                "branch": truncate(branch, 300),
+                                "commits": commits, "error": error,
+                            })
+                            .to_string(),
                         );
                     }
                 }

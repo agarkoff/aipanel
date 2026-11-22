@@ -3,14 +3,14 @@
 // каталоге, поэтому ничего из машины не читается и не меняется.
 //
 // Проверяется путь, которого не видят тесты со заглушками: вход по паролю,
-// обнаружение сессии агентом, лента из транскрипта, избранное и переименование
-// (браузер -> сервер -> агент -> файл транскрипта -> обратно в список).
+// обнаружение сессии агентом, лента из транскрипта, избранное, переименование и
+// панели файлов и Git (браузер -> сервер -> агент -> каталог сессии -> обратно).
 //
 // Запуск: node tests/e2e/real.mjs
 // Нужны cargo, Chrome (или Edge; путь можно задать в CHROME_PATH) и свободный
 // порт. Без них тест пропускается с кодом 0.
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -37,6 +37,9 @@ const SUB_TOOL_ID = 'toolu_sub1';
 // устройство — как в мессенджере.
 const DRAFT_TEXT = 'черновик с компьютера';
 const DRAFT_PHONE = 'продолжение с телефона';
+// Коммит в каталоге сессии: нижняя панель Git показывает настоящую историю
+// этого репозитория.
+const GIT_SUBJECT = 'Первый коммит e2e';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -99,6 +102,23 @@ fs.mkdirSync(project, { recursive: true });
 fs.mkdirSync(stateHome, { recursive: true });
 fs.mkdirSync(CWD, { recursive: true });
 fs.writeFileSync(path.join(CWD, 'e2e-note.txt'), 'файл из e2e\nвторая строка\n');
+
+// Каталог сессии — настоящий git-репозиторий с одним коммитом: панель Git
+// спрашивает историю у агента, и в ней должен быть этот коммит. Без git
+// проверки панели пропускаются, остальной тест продолжает работать.
+let hasGit = false;
+try {
+  const git = (args) =>
+    execFileSync('git', args, {
+      cwd: CWD,
+      stdio: 'ignore',
+      env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' },
+    });
+  git(['init', '-q', '-b', 'master']);
+  git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'add', 'e2e-note.txt']);
+  git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'commit', '-q', '-m', GIT_SUBJECT]);
+  hasGit = true;
+} catch {}
 
 // Транскрипт в том же виде, в каком его пишет Claude Code: у каждой строки свой
 // uuid (по нему панель различает элементы), каталог для заголовка и токены хода.
@@ -594,7 +614,11 @@ enabled = false
   };
   await evaluate(`(() => { const p = document.querySelector('#sessions .project'); if (p) p.click(); return true; })()`);
   const collapsedText = await readList();
-  check('агент записал свёрнутый проект в свой каталог', collapsedText.includes('dir:'), collapsedText.slice(0, 200));
+  check(
+    'агент записал свёрнутый проект в свой каталог',
+    collapsedText.includes('dir:') || collapsedText.includes('repo:'),
+    collapsedText.slice(0, 200),
+  );
   // Раскрываем обратно и закрепляем сессию: в файле должен появиться её ключ.
   await evaluate(`(() => { const p = document.querySelector('#sessions .project'); if (p) p.click(); return true; })()`);
   await waitFor(`!!document.querySelector('#sessions .session-pin')`, 5000);
@@ -694,6 +718,45 @@ enabled = false
     filesText.slice(0, 200),
   );
   await evaluate(`(() => { document.getElementById('files-close').click(); return true; })()`);
+
+  // Нижняя панель Git: историю читает агент настоящим `git log` в каталоге
+  // сессии, а открытость панели запоминает в git.json.
+  if (hasGit) {
+    await evaluate(`(() => { document.getElementById('git-btn').click(); return true; })()`);
+    check(
+      'Git: история пришла от агента',
+      await waitFor(
+        `(() => {
+           const text = document.querySelector('#git-body')?.innerText || '';
+           return text.includes(${JSON.stringify(GIT_SUBJECT)})
+             && document.getElementById('git-branch')?.textContent === 'master';
+         })()`,
+        15000,
+      ),
+      await evaluate(`document.querySelector('#git-body')?.innerText || ''`),
+    );
+    const gitFile = path.join(stateHome, 'git.json');
+    let gitText = '';
+    for (let i = 0; i < 100; i++) {
+      gitText = fs.existsSync(gitFile) ? fs.readFileSync(gitFile, 'utf8') : '';
+      if (gitText.includes('"open": true')) break;
+      await sleep(100);
+    }
+    check(
+      'Git: агент записал панель в свой каталог',
+      gitText.includes('"open": true'),
+      gitText.slice(0, 200),
+    );
+    await evaluate(`(() => { document.getElementById('git-btn').click(); return true; })()`);
+    check(
+      'Git: панель закрылась и вернула ленту',
+      await waitFor(
+        `document.getElementById('git-view')?.hidden === true
+          && getComputedStyle(document.getElementById('feed')).display !== 'none'`,
+        5000,
+      ),
+    );
+  }
 
   // Черновик: браузер -> агент -> файл drafts.json, затем второе устройство
   // (своя вкладка со своим соединением) видит тот же недописанный текст.
