@@ -644,6 +644,30 @@ pub(crate) fn on_agent_msg(
                 }
             }
         }
+        AgentMsg::FileIcons { id, mut icons } => {
+            icons.truncate(aipanel_proto::MAX_FILE_ICONS);
+            // Только известные ключи и картинки разумного размера: остальное —
+            // испорченное сообщение, а не значок.
+            icons.retain(|i| {
+                aipanel_proto::valid_file_icon_key(&i.key)
+                    && !i.data.is_empty()
+                    && i.data.len() <= aipanel_proto::MAX_ICON_DATA
+            });
+            // Ответ только тому браузеру, который попросил значки.
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if allowed {
+                if let Some(p) = inner.pending.remove(&id) {
+                    if let Some(b) = inner.browsers.get(&p.browser) {
+                        let _ = b.tx.try_send(
+                            json!({ "t": "file_icons", "id": p.id, "icons": icons }).to_string(),
+                        );
+                    }
+                }
+            }
+        }
         AgentMsg::Result {
             id,
             ok,

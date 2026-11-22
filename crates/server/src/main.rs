@@ -762,6 +762,7 @@ mod tests {
                     path: "src/main.rs".into(),
                     dir: false,
                     size: 12,
+                    icon: "ext:rs".into(),
                 }],
                 error: None,
             },
@@ -770,6 +771,87 @@ mod tests {
         assert!(out.contains("\"t\":\"files\""));
         assert!(out.contains("\"id\":\"files:1\""));
         assert!(out.contains("src/main.rs"));
+        assert!(app.lock().pending.is_empty());
+    }
+
+    #[test]
+    fn file_icons_go_to_the_browser_that_asked() {
+        let (btx, mut brx) = mpsc::channel::<String>(4);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::FileIcons {
+                id: "icons:1".into(),
+                agent: "pc".into(),
+                keys: vec![
+                    "ext:rs".into(),
+                    "ext:rs".into(),
+                    "dir".into(),
+                    "ext:a/b".into(),
+                ],
+            },
+        );
+        let cmd = match arx.try_recv().unwrap() {
+            ServerMsg::FileIcons { id, keys } => {
+                assert_eq!(keys, ["dir", "ext:rs"]);
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::FileIcons {
+                id: cmd,
+                icons: vec![
+                    aipanel_proto::FileIcon {
+                        key: "ext:rs".into(),
+                        data: "iVBORw0KGgo=".into(),
+                    },
+                    // Чужой ключ и огромные данные до браузера не доходят.
+                    aipanel_proto::FileIcon {
+                        key: "ext:a/b".into(),
+                        data: "iVBORw0KGgo=".into(),
+                    },
+                    aipanel_proto::FileIcon {
+                        key: "dir".into(),
+                        data: "x".repeat(aipanel_proto::MAX_ICON_DATA + 1),
+                    },
+                ],
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("\"t\":\"file_icons\""));
+        assert!(out.contains("\"id\":\"icons:1\""));
+        assert!(out.contains("ext:rs"));
+        assert!(!out.contains("ext:a/b"));
+        assert!(!out.contains("dir"));
         assert!(app.lock().pending.is_empty());
     }
 

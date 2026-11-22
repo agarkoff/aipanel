@@ -1107,6 +1107,17 @@ input, textarea, select {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
+/* Системный значок типа файла: картинку даёт оболочка Windows, поэтому она
+   цветная; пока картинка не пришла, здесь нарисованный значок. */
+.tree-icon-slot {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+.tree-icon.system { width: 16px; height: 16px; object-fit: contain; }
 
 /* Открытые файлы — вкладки над лентой сессии: на компьютере справа, на
    телефоне на весь блок ленты. */

@@ -35,6 +35,16 @@ const fileTabs = [];
 let fileTab = ''; // путь активной вкладки, '' — файлы не открыты
 const fileReqs = new Map(); // id команды -> { path, agent, session, tab, timer }
 
+// Системные значки типов файлов. В списке каталога приходит только ключ
+// (`ext:rs`, `dir`), а картинка — один раз на ключ и на машину: дальше она
+// лежит здесь и в дереве показывается из памяти. Ключ с именем агента:
+// у разных машин значки разные.
+const fileIcons = new Map(); // "агент\nключ" -> data URL
+const iconPending = new Set(); // ключи, которые спросили, но ответа ещё нет
+const iconMissing = new Set(); // ключи, которых у машины нет
+const iconRequests = new Map(); // id команды -> { agent, keys, timer }
+let iconAskTimer = null;
+
 function wideScreen() {
   return window.matchMedia('(min-width: 1200px)').matches;
 }
@@ -241,6 +251,11 @@ function onFilesError(id, error) {
 function resetFilesTree() {
   for (const req of filesPanel.reqs.values()) clearTimeout(req.timer);
   filesPanel.reqs.clear();
+  for (const req of iconRequests.values()) clearTimeout(req.timer);
+  iconRequests.clear();
+  iconPending.clear();
+  clearTimeout(iconAskTimer);
+  iconAskTimer = null;
   filesPanel.nodes.clear();
   filesPanel.expanded.clear();
   filesPanel.focus = '';
@@ -279,6 +294,122 @@ function filesNote(text, depth, isError) {
   const note = el('div', isError ? 'tree-note error' : 'tree-note', text);
   note.style.paddingLeft = `${6 + depth * 14 + 18}px`;
   return note;
+}
+
+// ------------------------------------------------------------ значки файлов
+
+function iconId(key) {
+  return `${filesPanel.agent}\n${key}`;
+}
+
+// Значок строки: системный, если картинка уже пришла, иначе нарисованный.
+function filesIcon(entry) {
+  const slot = el('span', 'tree-icon-slot');
+  slot.dataset.icon = iconId(entry.icon || (entry.dir ? 'dir' : 'file'));
+  const url = fileIcons.get(slot.dataset.icon);
+  if (url) slot.append(systemIcon(url));
+  else slot.append(treeGlyph(entry.dir ? 'folder' : 'file'));
+  return slot;
+}
+
+function systemIcon(url) {
+  const img = document.createElement('img');
+  img.className = 'tree-icon system';
+  img.src = url;
+  img.width = 16;
+  img.height = 16;
+  img.alt = '';
+  img.draggable = false;
+  return img;
+}
+
+// Спрашиваем только те ключи, которых в кеше нет. Ключи не повторяются ни
+// между раскрытиями папок, ни при обновлении дерева: картинка одна на тип.
+function wantIcons(entries) {
+  if (!entries || !entries.length) return;
+  for (const entry of entries) {
+    // Старый агент присылает записи без ключа: рисованный значок остаётся.
+    if (!entry.icon) continue;
+    const id = iconId(entry.icon);
+    if (fileIcons.has(id) || iconPending.has(id) || iconMissing.has(id)) continue;
+    iconPending.add(id);
+  }
+  askIcons();
+}
+
+// Ответы приходят пачками по MAX_FILE_ICONS ключей; ключи в пачке — одного
+// агента, поэтому и имя машины у них общее.
+function askIcons() {
+  if (iconAskTimer) return;
+  iconAskTimer = setTimeout(() => {
+    iconAskTimer = null;
+    const agent = filesPanel.agent;
+    if (!agent || !selected) return;
+    const prefix = `${agent}\n`;
+    const keys = [...iconPending]
+      .filter((id) => id.startsWith(prefix))
+      .map((id) => id.slice(prefix.length));
+    if (!keys.length) return;
+    for (let i = 0; i < keys.length; i += 100) {
+      const chunk = keys.slice(i, i + 100);
+      const id = String(++cmdSeq);
+      const ids = chunk.map((key) => iconId(key));
+      const timer = setTimeout(() => {
+        // Ответа нет — не держим ключи вечно: следующий показ дерева спросит снова.
+        if (!iconRequests.has(id)) return;
+        iconRequests.delete(id);
+        for (const key of ids) iconPending.delete(key);
+      }, FILES_TIMEOUT);
+      iconRequests.set(id, { agent, keys: ids, timer });
+      if (!send({ t: 'file_icons', id, agent, keys: chunk })) {
+        clearTimeout(timer);
+        iconRequests.delete(id);
+        for (const key of ids) iconPending.delete(key);
+      }
+    }
+  }, 30);
+}
+
+function onFileIcons(msg) {
+  const req = iconRequests.get(msg.id);
+  if (!req) return false;
+  iconRequests.delete(msg.id);
+  clearTimeout(req.timer);
+  const got = new Set();
+  for (const icon of msg.icons || []) {
+    if (!icon || !icon.key || !icon.data) continue;
+    const id = `${req.agent}\n${icon.key}`;
+    got.add(id);
+    fileIcons.set(id, `data:image/png;base64,${icon.data}`);
+  }
+  for (const id of req.keys) {
+    iconPending.delete(id);
+    // Машина значок не дала (не Windows или такого типа нет) — не переспрашиваем.
+    if (!got.has(id)) iconMissing.add(id);
+  }
+  applyFileIcons();
+  return true;
+}
+
+// Команда не дошла до агента: ключи освобождаем, но «нет значка» не решаем —
+// при следующем показе дерева попробуем снова.
+function onFileIconsError(id) {
+  const req = iconRequests.get(id);
+  if (!req) return false;
+  iconRequests.delete(id);
+  clearTimeout(req.timer);
+  for (const key of req.keys) iconPending.delete(key);
+  return true;
+}
+
+// Картинки пришли после отрисовки: меняем нарисованный значок на системный
+// на месте, не пересобирая дерево и не трогая фокус.
+function applyFileIcons() {
+  for (const slot of document.querySelectorAll('#files-tree .tree-icon-slot')) {
+    const url = fileIcons.get(slot.dataset.icon);
+    if (!url || slot.querySelector('img')) continue;
+    slot.replaceChildren(systemIcon(url));
+  }
 }
 
 function renderFilesEntry(entry, depth) {
@@ -321,7 +452,7 @@ function renderFilesEntry(entry, depth) {
     twist.append(chevron);
   }
 
-  row.append(twist, treeGlyph(entry.dir ? 'folder' : 'file'), el('span', 'tree-name', entry.name));
+  row.append(twist, filesIcon(entry), el('span', 'tree-name', entry.name));
   if (!entry.dir && entry.size) row.append(el('span', 'file-size', fmtFileSize(entry.size)));
   row.addEventListener('click', () => {
     filesPanel.focus = entry.path;
@@ -339,6 +470,7 @@ function renderFilesEntry(entry, depth) {
       children.append(filesNote(state.error, depth + 1, true));
     } else if (state.entries) {
       for (const child of state.entries) children.append(renderFilesEntry(child, depth + 1));
+      wantIcons(state.entries);
     }
     nodeEl.append(children);
   }
@@ -363,6 +495,7 @@ function renderFilesTree() {
     box.append(filesNote('В проекте нет файлов.', 0));
   } else {
     for (const entry of root.entries) box.append(renderFilesEntry(entry, 0));
+    wantIcons(root.entries);
   }
 
   if (!box.querySelector('.tree-row[tabindex="0"]')) {

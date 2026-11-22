@@ -214,6 +214,8 @@ function onMessage(msg) {
     onFilesResult(msg);
   } else if (msg.t === 'file_text') {
     onFileText(msg);
+  } else if (msg.t === 'file_icons') {
+    onFileIcons(msg);
   } else if (msg.t === 'result') {
     if (onPushResult(msg)) return;
     if (launchId && msg.id === launchId) onLaunchResult(msg);
@@ -240,7 +242,7 @@ function onMessage(msg) {
     // показываем — раньше здесь стояло «Доставлено агенту.», и на телефоне
     // оно всплывало внизу списка сессий при старте.
     else if (!onFileTextError(msg.id, msg.error) && !onFilesError(msg.id, msg.error)) {
-      onDirsError(msg.id, msg.error);
+      if (!onFileIconsError(msg.id)) onDirsError(msg.id, msg.error);
     }
   } else if (msg.t === 'attach_ready') {
     onAttachReady(msg);

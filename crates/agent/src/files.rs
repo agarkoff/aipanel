@@ -42,6 +42,7 @@ pub fn list(cwd: &str, rel: &str) -> Result<Vec<FileEntry>, String> {
         }
         entries.push(FileEntry {
             path: join(rel, &name),
+            icon: crate::icons::key(&name, dir),
             name,
             dir,
             size: if dir { 0 } else { meta.len() },

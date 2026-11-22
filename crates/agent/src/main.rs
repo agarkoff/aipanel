@@ -11,6 +11,7 @@ mod drafts;
 mod favorites;
 mod files;
 mod handoff;
+mod icons;
 mod image;
 mod install;
 mod launch;
@@ -40,8 +41,8 @@ use std::{
 };
 
 use aipanel_proto::{
-    AgentMsg, Favorite, Limits, SearchHit, ServerMsg, SessionInfo, MAX_DRAFT_TEXT, MAX_ITEM_ID,
-    MAX_PROJECT_KEY, MAX_SEARCH_HITS,
+    AgentMsg, Favorite, FileIcon, Limits, SearchHit, ServerMsg, SessionInfo, MAX_DRAFT_TEXT,
+    MAX_ITEM_ID, MAX_PROJECT_KEY, MAX_SEARCH_HITS,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::{
@@ -92,6 +93,9 @@ struct Agent {
     /// Состояние правой панели файлов: файл `files.json` в каталоге агента.
     /// Тоже общее для всех устройств.
     files: Mutex<files::state::Store>,
+    /// Системные значки типов файлов: `icons.json` в каталоге агента. Значок
+    /// зависит от типа, поэтому хранится по ключу и спрашивается один раз.
+    icons: Mutex<icons::Store>,
     /// Подписки устройств на push-уведомления: файл `push.json` в каталоге агента.
     push: Mutex<push::Store>,
     /// Место чтения: положение прокрутки списка сессий и ленты каждой сессии.
@@ -543,6 +547,21 @@ impl Agent {
                         entries,
                         error,
                     });
+                });
+            }
+            ServerMsg::FileIcons { id, keys } => {
+                let me = Arc::clone(self);
+                tokio::task::spawn_blocking(move || {
+                    let mut list = Vec::new();
+                    {
+                        let mut store = me.icons.lock().unwrap();
+                        for key in keys.into_iter().take(aipanel_proto::MAX_FILE_ICONS) {
+                            if let Some(data) = store.get(&key) {
+                                list.push(FileIcon { key, data });
+                            }
+                        }
+                    }
+                    let _ = me.out.send(AgentMsg::FileIcons { id, icons: list });
                 });
             }
             ServerMsg::ReadFile { id, session, path } => {
@@ -1476,6 +1495,7 @@ async fn run(cfg: Config) {
         launch: Mutex::new(launch::Store::open()),
         liststate: Mutex::new(liststate::Store::open()),
         files: Mutex::new(files::state::Store::open()),
+        icons: Mutex::new(icons::Store::open()),
         push: Mutex::new(push::Store::open()),
         scroll: Mutex::new(scroll::Store::open()),
         started: util::now_ms(),

@@ -192,6 +192,20 @@ pub struct FileEntry {
     /// Размер файла в байтах; у папки — 0.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub size: u64,
+    /// Ключ системного значка: `dir`, `file` или `ext:<расширение>`. Сам
+    /// значок приходит отдельно (`FileIcons`) и кешируется, поэтому в каждом
+    /// списке каталога едет только ключ.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+}
+
+/// Системный значок файла или папки, который агент отдал по ключу.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FileIcon {
+    /// Ключ из `FileEntry::icon`.
+    pub key: String,
+    /// PNG в base64.
+    pub data: String,
 }
 
 /// Состояние правой панели файлов проекта: открыта ли она и закреплена ли.
@@ -541,6 +555,13 @@ pub enum AgentMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Системные значки по ключам. Ключи, которых у машины нет (или ОС без
+    /// системных значков), не приходят: панель оставит нарисованный значок.
+    FileIcons {
+        id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        icons: Vec<FileIcon>,
+    },
     /// Состояние правой панели файлов, сохранённое у агента. Приходит после
     /// `Hello` и после каждого изменения, как и состояние списка сессий.
     FilesState {
@@ -847,6 +868,33 @@ pub const MAX_FILE_ENTRIES: usize = 2000;
 /// не просмотр, а передача файла: строка сообщения выросла бы на экранировании,
 /// и такое надо открывать инструментом сессии, а не в панели.
 pub const MAX_FILE_BYTES: u64 = 512 << 10;
+
+/// Сколько ключей значков панель спрашивает за один раз: дерево показывает
+/// столько разных расширений разве что в каталоге сборки.
+pub const MAX_FILE_ICONS: usize = 100;
+
+/// Сколько ключей значков хранит агент. Значки зависят от расширения, поэтому
+/// предел немалый, но не бесконечный: файл состояния не должен расти вечно.
+pub const MAX_ICON_KEYS: usize = 400;
+
+/// Наибольшая длина одного значка в base64. PNG 32×32 занимает пару
+/// килобайт; больше — уже не значок.
+pub const MAX_ICON_DATA: usize = 64 << 10;
+
+/// Ключ системного значка: `dir`, `file` или `ext:<расширение>`. Проверяется и
+/// агентом, и сервером: строка приходит из браузера и попадает в файл состояния.
+pub fn valid_file_icon_key(key: &str) -> bool {
+    if matches!(key, "dir" | "file") {
+        return true;
+    }
+    key.strip_prefix("ext:").is_some_and(|ext| {
+        !ext.is_empty()
+            && ext.chars().count() <= 32
+            && ext
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '+'))
+    })
+}
 
 /// Подписка устройства на push-уведомления (Web Push): адрес у push-службы
 /// браузера и ключи, которыми шифруется уведомление. Это `PushSubscription.toJSON()`
@@ -1501,6 +1549,14 @@ pub enum ServerMsg {
         session: String,
         #[serde(default)]
         path: String,
+    },
+    /// Прислать системные значки для ключей `keys` (`dir`, `file`,
+    /// `ext:<расширение>`). Ответ — `AgentMsg::FileIcons`; полученное панель
+    /// кеширует и повторно не спрашивает.
+    FileIcons {
+        id: String,
+        #[serde(default)]
+        keys: Vec<String>,
     },
     /// Сохранить состояние правой панели файлов (открыта, закреплена) на машине
     /// агента. Ответа нет: состояние агент присылает при подключении и после

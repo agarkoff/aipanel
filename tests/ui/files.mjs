@@ -62,14 +62,17 @@ const sessions = () => [
 // Дерево, каким его прислал бы агент: пути относительные, разделитель `/`.
 const TREES = {
   '': [
-    { name: 'src', path: 'src', dir: true, size: 0 },
-    { name: 'README.md', path: 'README.md', dir: false, size: 12 },
+    { name: 'src', path: 'src', dir: true, size: 0, icon: 'dir' },
+    { name: 'README.md', path: 'README.md', dir: false, size: 12, icon: 'ext:md' },
   ],
   src: [
-    { name: 'lib.rs', path: 'src/lib.rs', dir: false, size: 30 },
-    { name: 'main.rs', path: 'src/main.rs', dir: false, size: 40 },
+    { name: 'lib.rs', path: 'src/lib.rs', dir: false, size: 30, icon: 'ext:rs' },
+    { name: 'main.rs', path: 'src/main.rs', dir: false, size: 40, icon: 'ext:rs' },
   ],
 };
+
+// 1×1 PNG: тесту важно, что картинка доехала и встала на место, а не её вид.
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 const TEXT = {
   'src/main.rs': 'fn main() {\n    println!("hi");\n}\n',
@@ -86,6 +89,7 @@ const stub = `
   let sessions = [];
   const trees = ${JSON.stringify(TREES)};
   const texts = ${JSON.stringify(TEXT)};
+  const png = ${JSON.stringify(PNG)};
   class FakeSocket {
     static OPEN = 1;
     constructor() {
@@ -110,6 +114,9 @@ const stub = `
         state.open = msg.open;
         state.pinned = msg.pinned;
         this.emitAgents();
+      } else if (msg.t === 'file_icons') {
+        window.__icons.push(msg.keys);
+        this.emit({ t: 'file_icons', id: msg.id, icons: msg.keys.map((key) => ({ key, data: png })) });
       }
     }
     close() { this.readyState = 3; }
@@ -131,6 +138,7 @@ const stub = `
     window.__socket.emitAgents();
   };
   window.__sent = sent;
+  window.__icons = [];
   window.__state = state;
   window.fetch = (url, opts) =>
     String(url) === '/api/me'
@@ -330,6 +338,21 @@ try {
     roots,
   );
 
+  // Системные значки: в списке каталога пришёл ключ, а картинка спрашивается
+  // отдельно и один раз на тип.
+  const rootIcons = await waitFor(
+    `!!document.querySelector('#files-tree .tree-row[data-path="src"] img.tree-icon.system')
+      && !!document.querySelector('#files-tree .tree-row[data-path="README.md"] img.tree-icon.system')`,
+  );
+  const firstIcons = await evaluate(`window.__icons`);
+  check('значки типов пришли от агента и встали в дерево', rootIcons, firstIcons);
+  check(
+    'первый запрос значков — папка и markdown, без картинок в списках',
+    firstIcons.length === 1 &&
+      JSON.stringify(firstIcons[0].slice().sort()) === JSON.stringify(['dir', 'ext:md']),
+    firstIcons,
+  );
+
   // Раскрытие папки: путь относительный, без диска.
   await clickRow('#files-tree .tree-row', 'src');
   await sleep(150);
@@ -345,6 +368,20 @@ try {
     `window.__sent.filter((m) => m.t === 'files').map((m) => m.path)`,
   );
   check('содержимое папки спрошено по относительному пути', nested.includes('src'), nested);
+
+  // Второй раз значки уже в кеше: новые — только rust.
+  const secondIcons = await waitFor(
+    `window.__icons.length === 2
+      && window.__icons[1].length === 1
+      && window.__icons[1][0] === 'ext:rs'`,
+  );
+  check('раскрытая папка не просит значки, которые уже есть', secondIcons, firstIcons);
+  check(
+    'значок rust встал в обе строки из одного кеша',
+    await evaluate(
+      `document.querySelectorAll('#files-tree .tree-row[data-path^="src/"] img.tree-icon.system').length === 2`,
+    ),
+  );
 
   // Файл открывается вкладкой: текст, номера строк и подсветка.
   await clickRow('#files-tree .tree-row', 'main.rs');

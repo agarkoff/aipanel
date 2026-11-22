@@ -314,6 +314,13 @@ pub(crate) enum BrowserMsg {
         session: String,
         path: String,
     },
+    /// Системные значки типов файлов `keys` с машины агента. Ответ — `file_icons`;
+    /// панель кеширует их и повторно не спрашивает.
+    FileIcons {
+        id: String,
+        agent: String,
+        keys: Vec<String>,
+    },
 }
 
 pub(crate) async fn browser_ws(
@@ -783,6 +790,30 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     session,
                     path,
                 },
+            );
+        }
+        BrowserMsg::FileIcons { id, agent, keys } => {
+            // Значков за один раз немного: дерево показывает их горстку, а
+            // остальные придут, когда откроют папку с другими расширениями.
+            let mut keys: Vec<String> = keys
+                .into_iter()
+                .filter(|k| aipanel_proto::valid_file_icon_key(k))
+                .take(aipanel_proto::MAX_FILE_ICONS)
+                .collect();
+            keys.sort();
+            keys.dedup();
+            if keys.is_empty() {
+                reply(&inner, browser, &id, "некорректные значки");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::FileIcons { id: cmd, keys },
             );
         }
         BrowserMsg::Handoff {

@@ -605,6 +605,28 @@ enabled = false
     ),
     await evaluate(`document.querySelector('#files-tree')?.innerText || ''`),
   );
+  if (process.platform === 'win32') {
+    check(
+      'файлы проекта: системные значки пришли от оболочки Windows',
+      await waitFor(
+        `!!document.querySelector('#files-tree .tree-row img.tree-icon.system')`,
+        15000,
+      ),
+      await evaluate(`document.querySelector('#files-tree')?.innerHTML.slice(0, 300) || ''`),
+    );
+    const iconsFile = path.join(stateHome, 'icons.json');
+    let iconsText = '';
+    for (let i = 0; i < 100; i++) {
+      iconsText = fs.existsSync(iconsFile) ? fs.readFileSync(iconsFile, 'utf8') : '';
+      if (iconsText.includes('ext:txt')) break;
+      await sleep(100);
+    }
+    check(
+      'файлы проекта: агент закешировал значки в свой каталог',
+      iconsText.includes('ext:txt') && iconsText.includes('iVBORw0KGgo'),
+      iconsText.slice(0, 200),
+    );
+  }
   await evaluate(`(() => {
     const row = [...document.querySelectorAll('#files-tree .tree-row')]
       .find((r) => r.dataset.path === 'e2e-note.txt');
