@@ -106,6 +106,9 @@ function connect() {
       if (subDrawer) send({ t: 'watch_sub', agent: selected.agent, session: selected.session, sub: subDrawer });
       // Избранное живёт у агента: после переподключения берём его заново.
       send({ t: 'favorites', agent: selected.agent, session: selected.session });
+      // Правка могла не дойти до агента: на `watch` придёт старый снимок
+      // черновика, а он не должен стирать то, что уже в поле.
+      resyncDraft();
     }
     // Сервер мог перезапуститься без агентов в сети: напоминаем свою подписку.
     if (pushSub) sendPush({ t: 'push_subscribe', sub: pushSubJson(pushSub) });

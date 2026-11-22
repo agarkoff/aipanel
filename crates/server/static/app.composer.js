@@ -32,6 +32,13 @@ function resetHistoryNav() {
 const DRAFT_DELAY = 400; // мс без нажатий — и черновик уходит агенту
 let draftTimer = 0;
 let draftQueued = null; // { key, agent, session, text } — последнее, что нужно отправить
+// Правки, отправленные агенту, но ещё не подтверждённые его эхом. Пока ответа
+// нет, пришедший черновик может быть снимком, прочитанным до нашей правки: он
+// старше поля. Ключ тот же, значение — отправленный текст.
+const draftAwait = new Map();
+// После переподключения первый пришедший черновик может быть снимком, который
+// агент прочитал до нашей правки. Если в поле уже есть текст, он новее.
+const draftHold = new Set();
 
 function draftKeyOf(agent, session) {
   return `${agent}\n${session}`;
@@ -63,19 +70,52 @@ function flushDraft() {
   if (draftSaved.get(queued.key) === queued.text) return;
   if (send({ t: 'draft', agent: queued.agent, session: queued.session, text: queued.text })) {
     draftSaved.set(queued.key, queued.text);
+    // Ждём эхо именно этого текста: до него чужие черновики могут быть старше.
+    draftAwait.set(queued.key, queued.text);
   }
+}
+
+// Переподключение: эхо прошлых правок потерялось вместе с соединением, ждать
+// его больше нечего. Недописанное отправляем заново — оно ещё не уходило, — а
+// первый снимок черновика поле с текстом не затирает: неизвестно, новее он
+// правки или старше, а человек смотрит на свой текст.
+function resyncDraft() {
+  draftAwait.clear();
+  draftHold.clear();
+  if (!selected) return;
+  if (draftQueued) flushDraft();
+  draftHold.add(historyKey());
 }
 
 // Черновик пришёл от агента: его сохранило это или другое устройство.
 function onRemoteDraft(agent, session, text) {
   const key = draftKeyOf(agent, session);
-  draftSaved.set(key, text);
-  // Пока в поле печатают, чужой текст не подставляем: он сотрёт набранное.
-  // Своё эхо тоже не мешает — там тот же текст, что уже в поле.
-  if (draftQueued && draftQueued.key === key) return;
+  const held = draftHold.delete(key);
+  // Своё эхо подтверждает сохранение, но поле не трогает: за время пути его
+  // могли отправить (и очистить), продолжить печатать или листать историю.
+  if (draftAwait.has(key)) {
+    if (draftAwait.get(key) === text) {
+      draftAwait.delete(key);
+      draftSaved.set(key, text);
+    }
+    // Всё, что пришло раньше нашего эха, — снимок, прочитанный агентом до
+    // правки. Он старше того, что уже в поле, и отменять это не должен.
+    return;
+  }
   const open = selected && selected.agent === agent && selected.session === session;
-  if (!open) return;
-  if ($('text').value === text) return;
+  // Снимок после переподключения: поле с текстом не трогаем (см. resyncDraft).
+  if (held && open && $('text').value) return;
+  // Незаконченная правка ещё не ушла агенту: она новее любого снимка.
+  if (draftQueued && draftQueued.key === key) return;
+  // Листают историю: в поле запрос, а черновик сессии ждёт в histDraft.
+  if (open && histPos) return;
+  // Поле правили после последней сверки (вставили текст, отправили сообщение):
+  // местный текст новее чужого, и затирать его нельзя.
+  if (open && $('text').value !== (draftSaved.get(key) || '')) return;
+  draftSaved.set(key, text);
+  if (text) drafts.set(key, text);
+  else drafts.delete(key);
+  if (!open || $('text').value === text) return;
   $('text').value = text;
   resetHistoryNav();
   autoGrow();

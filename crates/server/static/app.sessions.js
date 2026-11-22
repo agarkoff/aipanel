@@ -1385,6 +1385,8 @@ function onDeleteResult(msg) {
   // Удалённой сессии больше не к чему возвращать черновик.
   drafts.delete(`${req.agent}\n${req.session}`);
   draftSaved.delete(`${req.agent}\n${req.session}`);
+  draftAwait.delete(`${req.agent}\n${req.session}`);
+  draftHold.delete(`${req.agent}\n${req.session}`);
   if (selected && selected.agent === req.agent && selected.session === req.session) closeView();
   else renderSessions();
   setHint('Сессия удалена.');

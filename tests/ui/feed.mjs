@@ -177,6 +177,11 @@ const stub = `
       const msg = JSON.parse(text);
       if (msg.t === 'watch') {
         setTimeout(() => this.emit({ t: 'history', agent: msg.agent, session: msg.session, reset: true, items, more: !!window.__more }), 0);
+        // Черновик сессии агент присылает при открытии. Тест может задержать
+        // снимок: так проверяется, что снимок, прочитанный до правки, её не стирает.
+        if (window.__draftSnapshot !== undefined) {
+          setTimeout(() => this.emit({ t: 'draft', agent: msg.agent, session: msg.session, text: window.__draftSnapshot }), window.__draftSnapshotDelay || 0);
+        }
       } else if (msg.t === 'scroll') {
         // Агент помнит место чтения; в тесте его нет — лента открывается с конца.
         setTimeout(() => this.emit({ t: 'scroll', id: msg.id, agent: msg.agent, session: msg.session, pos: null }), 0);
@@ -210,6 +215,12 @@ const stub = `
       } else if (msg.t === 'send') {
         window.__sent.push(msg);
         if (window.__sendReply) setTimeout(() => this.emit({ t: 'result', id: msg.id, ok: true }), 0);
+      } else if (msg.t === 'draft') {
+        // Агент сохраняет черновик и возвращает его всем, у кого открыта сессия.
+        // Задержку задаёт тест: без неё эхо успевает прийти раньше, чем человек
+        // нажимает следующую клавишу, и гонку не увидеть.
+        const delay = msg.text ? window.__draftDelay : (window.__draftEmptyDelay ?? window.__draftDelay);
+        setTimeout(() => this.emit({ t: 'draft', agent: msg.agent, session: msg.session, text: msg.text }), delay || 0);
       } else if (msg.t === 'attach_begin') {
         // Вложение идёт частями: начало, части, конец. Панель ждёт «открыто»,
         // потом шлёт часть и получает подтверждение с числом байт.
@@ -2870,6 +2881,93 @@ try {
   check('лента: управляющие последовательности не показываются',
     !cleaned.hasEsc && cleaned.body.includes('итог 100%') && !cleaned.body.includes('итог 1%') && cleaned.summary.includes('ошибка'),
     cleaned);
+
+  // ------------------------------------------------------------ черновики
+  // Черновик сессии хранится у агента и возвращается всем, у кого открыта
+  // сессия. Эхо своей правки не должно ни подменять запрос, поднятый стрелкой,
+  // ни возвращать текст в очищенное после отправки поле, а снимок, прочитанный
+  // агентом до правки, — стирать набранное.
+
+  await evaluate(`(() => {
+    window.__draftDelay = 0;
+    window.__draftEmptyDelay = 0;
+    window.__draftSnapshot = undefined;
+    select('ui-test', window.__session.key);
+  })()`);
+  await sleep(150);
+
+  // Стрелка вверх: запрос из истории остаётся в поле, когда приходит эхо.
+  await evaluate(`window.__draftDelay = 700`);
+  await typeSlash('черновик, который ждёт отправки');
+  await sleep(100);
+  await press('ArrowUp');
+  const upShown = await evaluate(`document.getElementById('text').value`);
+  await sleep(1200);
+  const upAfter = await evaluate(`document.getElementById('text').value`);
+  check('стрелка вверх: эхо черновика не подменяет запрос из истории',
+    Boolean(upShown) && upShown !== 'черновик, который ждёт отправки' && upAfter === upShown,
+    { upShown, upAfter });
+
+  // Отправка: эхо отправленного текста не возвращается в очищенное поле.
+  await evaluate(`window.__draftDelay = 600; window.__draftEmptyDelay = 700;`);
+  await typeSlash('сообщение, которое уже отправили');
+  await sleep(500);                  // черновик уже у агента, эхо ещё в пути
+  await press('Enter');
+  await sleep(600);                  // эхо отправленного пришло, эхо пустого — нет
+  const afterSend = await evaluate(`document.getElementById('text').value`);
+  check('отправка: эхо не возвращает отправленный текст в поле', afterSend === '', afterSend);
+  await sleep(800);
+
+  // Снимок, прочитанный агентом до правки, не стирает набранное.
+  await evaluate(`(() => {
+    window.__draftDelay = 800;        // эхо правки — позже снимка
+    window.__draftSnapshotDelay = 600;
+    window.__draftSnapshot = '';      // агент прочитал пустой черновик до ввода
+    select('ui-test', window.__session.key);
+  })()`);
+  await sleep(50);
+  await typeSlash('набранное после снимка');
+  await evaluate(`(() => {
+    window.__textLog = [];
+    const t = document.getElementById('text');
+    let last = t.value;
+    window.__textTimer = setInterval(() => {
+      if (t.value !== last) { last = t.value; window.__textLog.push(last); }
+    }, 10);
+  })()`);
+  await sleep(1500);
+  const textChanges = await evaluate(`(() => { clearInterval(window.__textTimer); return window.__textLog; })()`);
+  check('снимок черновика не стирает набранное и не возвращает его обратно',
+    textChanges.length === 0, textChanges);
+
+  // Чужой черновик, пришедший к нетронутому полю, по-прежнему подставляется.
+  await evaluate(`window.__draftDelay = 0; window.__draftSnapshot = undefined;`);
+  await sleep(100);
+  await evaluate(`window.__sock.emit({ t: 'draft', agent: 'ui-test', session: window.__session.key, text: 'черновик с телефона' })`);
+  await sleep(100);
+  const remote = await evaluate(`document.getElementById('text').value`);
+  check('чужой черновик подставляется в нетронутое поле', remote === 'черновик с телефона', remote);
+
+  // Переподключение: снимок агента мог быть прочитан до правки, которая до него
+  // не дошла. Текст в поле новее — снимок его не стирает.
+  await evaluate(`window.__draftSnapshot = ''; window.__draftSnapshotDelay = 0;`);
+  await typeSlash('текст, который не должен пропасть');
+  await sleep(500); // черновик сохранён, эхо пришло
+  await evaluate(`(() => { const s = window.__sock; s.close(); s.onclose(); })()`);
+  const reconnected = await waitFor(`window.__sock && window.__sock.readyState === 1`, 6000);
+  await sleep(300);
+  const afterReconnect = await evaluate(`document.getElementById('text').value`);
+  check('переподключение: старый снимок не стирает текст из поля',
+    reconnected && afterReconnect === 'текст, который не должен пропасть', { reconnected, afterReconnect });
+  // Следующий, уже настоящий чужой черновик подставляется: задержка была на один.
+  await evaluate(`(() => {
+    window.__draftSnapshot = undefined;
+    window.__sock.emit({ t: 'draft', agent: 'ui-test', session: window.__session.key, text: 'черновик после переподключения' });
+  })()`);
+  await sleep(100);
+  const afterReconnectRemote = await evaluate(`document.getElementById('text').value`);
+  check('переподключение: следующий чужой черновик снова подставляется',
+    afterReconnectRemote === 'черновик после переподключения', afterReconnectRemote);
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
 } catch (error) {
