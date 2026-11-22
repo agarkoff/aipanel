@@ -1,7 +1,10 @@
 //! Подключение браузера: команды панели уходят агенту, ответы агента
 //! возвращаются тому браузеру, который их ждёт.
 
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use aipanel_proto::{
     PushSub, ScrollPos, ServerMsg, MAX_ATTACH_BYTES, MAX_ATTACH_CHUNK_BYTES, MAX_AUDIO_BYTES,
@@ -22,7 +25,7 @@ use tokio::sync::mpsc;
 use crate::{
     auth::{header_str, origin_ok},
     push,
-    ws_agent::safe_id,
+    ws_agent::{safe_id, valid_name},
     App, BrowserEntry, Inner, Pending, Upload, DEAD_AFTER, PING_EVERY,
 };
 
@@ -334,6 +337,12 @@ pub(crate) async fn browser_ws(
     if !origin_ok(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    // Устройство нужно в логе: по нему видно, с телефона или с компьютера
+    // оборвалась связь (см. `client disconnected`).
+    let device = header_str(&headers, "user-agent")
+        .map(|ua| ua.chars().take(80).collect::<String>().trim().to_owned())
+        .filter(|ua| !ua.is_empty())
+        .unwrap_or_else(|| "unknown".into());
     // Адрес панели — контакт VAPID по умолчанию: Apple требует настоящий.
     if let Some(origin) =
         header_str(&headers, "origin").filter(|o| o.starts_with("https://") && o.len() <= 200)
@@ -345,12 +354,14 @@ pub(crate) async fn browser_ws(
     // предел сообщения остаётся прежним. Остальные команды браузера много
     // меньше, свой предел у каждой из них есть в обработчике.
     ws.max_message_size(8 << 20)
-        .on_upgrade(move |socket| browser_conn(app, owner, socket))
+        .on_upgrade(move |socket| browser_conn(app, owner, device, socket))
 }
 
-pub(crate) async fn browser_conn(app: Arc<App>, owner: String, socket: WebSocket) {
+pub(crate) async fn browser_conn(app: Arc<App>, owner: String, device: String, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<String>(512);
+    let started = Instant::now();
+    eprintln!("client connected: {owner} ({device})");
     let id = {
         let mut inner = app.lock();
         let id = inner.id();
@@ -359,7 +370,8 @@ pub(crate) async fn browser_conn(app: Arc<App>, owner: String, socket: WebSocket
             id,
             BrowserEntry {
                 tx,
-                owner,
+                // Имя владельца остаётся и для строк лога о подключении.
+                owner: owner.clone(),
                 watching: None,
                 sub: None,
             },
@@ -369,7 +381,9 @@ pub(crate) async fn browser_conn(app: Arc<App>, owner: String, socket: WebSocket
 
     let mut ping = tokio::time::interval(PING_EVERY);
     let mut last_rx = Instant::now();
-    loop {
+    // Почему закрылось соединение: без этого в логе не отличить телефон,
+    // потерявший сеть, от перезапуска панели.
+    let reason = loop {
         tokio::select! {
             m = stream.next() => match m {
                 Some(Ok(Message::Text(t))) => {
@@ -378,24 +392,33 @@ pub(crate) async fn browser_conn(app: Arc<App>, owner: String, socket: WebSocket
                         on_browser_msg(&app, id, msg);
                     }
                 }
-                Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                Some(Ok(Message::Close(_))) => break "браузер закрыл",
                 Some(Ok(_)) => last_rx = Instant::now(),
+                Some(Err(_)) => break "ошибка соединения",
+                None => break "поток закрыт",
             },
             m = rx.recv() => match m {
                 Some(text) => {
                     if sink.send(Message::Text(text.into())).await.is_err() {
-                        break;
+                        break "ошибка отправки";
                     }
                 }
-                None => break,
+                None => break "сервер закрыл",
             },
             _ = ping.tick() => {
-                if last_rx.elapsed() > DEAD_AFTER || sink.send(Message::Ping(Vec::new().into())).await.is_err() {
-                    break;
+                if last_rx.elapsed() > DEAD_AFTER {
+                    break "нет ответа 90 с";
+                }
+                if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break "ошибка отправки";
                 }
             }
         }
-    }
+    };
+    eprintln!(
+        "client disconnected: {owner} ({device}) через {} — {reason}",
+        human_span(started.elapsed())
+    );
 
     let mut inner = app.lock();
     inner.unwatch(id);
@@ -416,11 +439,24 @@ pub(crate) async fn browser_conn(app: Arc<App>, owner: String, socket: WebSocket
     }
 }
 
+/// Длительность для лога: `40 с`, `14 мин`, `2 ч 5 мин`.
+fn human_span(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        0..=59 => format!("{s} с"),
+        60..=3599 => format!("{} мин", s / 60),
+        _ => format!("{} ч {} мин", s / 3600, s % 3600 / 60),
+    }
+}
+
 pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
     let mut inner = app.lock();
     match msg {
         BrowserMsg::Watch { agent, session } => {
-            if !inner.browser_owns(browser, &agent) {
+            // Агент может быть ещё не подключён: после перезапуска панели браузер
+            // возвращается раньше него. Запрос всё равно запоминаем — при
+            // подключении агента сервер повторит его (см. `ws_agent::agent_conn`).
+            if !valid_name(&agent) {
                 return;
             }
             let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
@@ -472,7 +508,8 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             session,
             sub,
         } => {
-            if !inner.browser_owns(browser, &agent) || !safe_id(&sub) {
+            // Как и `Watch`: агента может ещё не быть в таблице, запрос запоминаем.
+            if !valid_name(&agent) || !safe_id(&sub) {
                 return;
             }
             // Подагента открывают у той сессии, лента которой показана.
@@ -509,7 +546,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             session,
             sub,
         } => {
-            if !inner.browser_owns(browser, &agent) {
+            if !valid_name(&agent) {
                 return;
             }
             // Отмена относится только к той ленте, которая сейчас открыта: вкладку

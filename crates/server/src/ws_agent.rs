@@ -80,21 +80,14 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
 
     let (tx, mut rx) = mpsc::channel::<ServerMsg>(256);
     let key = (owner.clone(), name.clone());
-    let conn = {
+    let (conn, restored) = {
         let mut inner = app.lock();
         let conn = inner.id();
-        // Браузеры могли открыть ленту, пока агент был не в сети: возобновляем подписки.
-        let mut watched: Vec<String> = inner
-            .browsers
-            .values()
-            .filter(|b| b.owner == owner)
-            .filter_map(|b| b.watching.as_ref())
-            .filter(|(a, _)| *a == name)
-            .map(|(_, s)| s.clone())
-            .collect();
-        watched.sort();
-        watched.dedup();
-        for session in watched {
+        // Браузеры могли открыть ленту, пока агент был не в сети: возобновляем
+        // подписки. Запрос мог прийти и раньше первого подключения агента —
+        // сервер помнит его с самого начала (см. `BrowserMsg::Watch`).
+        let watched = inner.watched_sessions(&owner, &name);
+        for session in &watched {
             // Панель могла открыть сессию, пока агент был не в сети: избранное
             // она тогда не получила, поэтому список берём при подключении.
             let _ = tx.try_send(ServerMsg::Favorites {
@@ -105,23 +98,15 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
             let _ = tx.try_send(ServerMsg::Drafts {
                 session: session.clone(),
             });
-            let _ = tx.try_send(ServerMsg::Watch { session });
+            let _ = tx.try_send(ServerMsg::Watch {
+                session: session.clone(),
+            });
         }
         // Открытые вкладки подагентов: их лента тоже должна прийти заново.
-        let mut subs: Vec<(String, String)> = inner
-            .browsers
-            .values()
-            .filter(|b| b.owner == owner)
-            .filter_map(|b| match (&b.watching, &b.sub) {
-                (Some((a, s)), Some(sub)) if a == &name => Some((s.clone(), sub.clone())),
-                _ => None,
-            })
-            .collect();
-        subs.sort();
-        subs.dedup();
-        for (session, sub) in subs {
+        for (session, sub) in inner.watched_subs(&owner, &name) {
             let _ = tx.try_send(ServerMsg::WatchSub { session, sub });
         }
+        let restored = watched.len();
         let (sessions, limits) = inner
             .agents
             .remove(&key)
@@ -142,9 +127,13 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
             },
         );
         inner.broadcast_agents();
-        conn
+        (conn, restored)
     };
-    eprintln!("agent connected: {name} ({owner})");
+    if restored > 0 {
+        eprintln!("agent connected: {name} ({owner}), restored feeds: {restored}");
+    } else {
+        eprintln!("agent connected: {name} ({owner})");
+    }
 
     let mut ping = tokio::time::interval(PING_EVERY);
     let mut last_rx = Instant::now();

@@ -191,6 +191,39 @@ impl Inner {
             .count()
     }
 
+    /// Ленты, которые смотрят браузеры пользователя: их подписки сервер
+    /// повторяет агенту при подключении. Список нужен и тогда, когда агента ещё
+    /// нет в таблице: после перезапуска панели браузер возвращается раньше него.
+    fn watched_sessions(&self, owner: &str, agent: &str) -> Vec<String> {
+        let mut list: Vec<String> = self
+            .browsers
+            .values()
+            .filter(|b| b.owner == owner)
+            .filter_map(|b| b.watching.as_ref())
+            .filter(|(a, _)| a == agent)
+            .map(|(_, session)| session.clone())
+            .collect();
+        list.sort();
+        list.dedup();
+        list
+    }
+
+    /// Открытые вкладки подагентов у браузеров пользователя: `(сессия, подагент)`.
+    fn watched_subs(&self, owner: &str, agent: &str) -> Vec<(String, String)> {
+        let mut list: Vec<(String, String)> = self
+            .browsers
+            .values()
+            .filter(|b| b.owner == owner)
+            .filter_map(|b| match (&b.watching, &b.sub) {
+                (Some((a, session)), Some(sub)) if a == agent => Some((session.clone(), sub.clone())),
+                _ => None,
+            })
+            .collect();
+        list.sort();
+        list.dedup();
+        list
+    }
+
     /// Браузеру можно работать только с агентами своего пользователя.
     fn browser_owns(&self, browser: u64, agent: &str) -> bool {
         self.browsers.get(&browser).is_some_and(|b| {
@@ -959,6 +992,67 @@ mod tests {
             .agents
             .insert(("bob".into(), "alice-pc".into()), entry());
         assert!(inner.browser_owns(1, "alice-pc"));
+    }
+
+    #[test]
+    fn watch_is_remembered_before_the_agent_connects() {
+        let (tx, _rx) = mpsc::channel::<String>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        // Панель только что перезапустилась, агента в таблице ещё нет: браузер
+        // возвращается раньше него и просит ленту — запрос не должен потеряться.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Watch {
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+            },
+        );
+        assert_eq!(app.lock().watched_sessions("alice", "pc"), ["opencode:s1"]);
+        // Чужому агенту подписка не достанется: владелец — этот браузер.
+        assert!(app.lock().watched_sessions("bob", "pc").is_empty());
+
+        // Вкладку подагента открывают в том же окне — она тоже не теряется.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::WatchSub {
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+                sub: "ses_1".into(),
+            },
+        );
+        assert_eq!(
+            app.lock().watched_subs("alice", "pc"),
+            vec![("opencode:s1".to_string(), "ses_1".to_string())]
+        );
+
+        // Имя агента проверяется тем же правилом, что при его подключении.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Watch {
+                agent: "pc\n2".into(),
+                session: "opencode:s2".into(),
+            },
+        );
+        assert_eq!(app.lock().watched_sessions("alice", "pc"), ["opencode:s1"]);
     }
 
     fn session(key: &str, status: &str) -> SessionInfo {

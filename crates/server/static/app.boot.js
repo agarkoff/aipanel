@@ -82,11 +82,51 @@ function start() {
   setInterval(checkPendingLaunch, 3000); // на случай, если список сессий не изменился
 }
 
+// Версия панели, которую сервер отдал после обрыва: если она отличается от
+// открытой в странице, после переподключения скажем об обновлении.
+let panelUpdatedTo = '';
+// Когда пропала связь: по этому времени считается подсказка серого значка.
+let connLostAt = 0;
+let connTimer = null;
+
+// Серый значок: связь пропала. Подсказку обновляем раз в секунду — по ней видно,
+// сколько панель уже без сервера (на телефоне значок маленький, но заметный).
+function markConnOffline() {
+  connLostAt = Date.now();
+  clearInterval(connTimer);
+  const tick = () => {
+    const secs = Math.max(1, Math.round((Date.now() - connLostAt) / 1000));
+    $('conn').title = `Нет связи с панелью: ${secs} с, переподключаюсь…`;
+    // Обычный перезапуск браузер переживает за пару секунд: тревожить человека
+    // стоит, только если связи нет дольше.
+    if (secs === 4) setHint('Нет связи с панелью, переподключаюсь…', true);
+  };
+  tick();
+  connTimer = setInterval(tick, 1000);
+}
+
+// Связь вернулась: снимаем подсказку и говорим, если панель успела обновиться.
+function markConnOnline() {
+  clearInterval(connTimer);
+  connTimer = null;
+  $('conn').title = 'Соединение с сервером';
+  if ($('hint').textContent.startsWith('Нет связи с панелью')) setHint('');
+  if (panelUpdatedTo) {
+    setHint(`Панель обновилась до ${panelUpdatedTo}`);
+    // Версию в шапке обновляем вместе с подсказкой: сервер уже новый, и
+    // повторять сообщение на следующем обрыве незачем.
+    if (who) who.version = panelUpdatedTo;
+    renderWho();
+    panelUpdatedTo = '';
+  }
+}
+
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}/ws`);
   ws.onopen = () => {
     $('conn').classList.add('on');
+    markConnOnline();
     // После переподключения агент мог перезапуститься: списки команд берём заново.
     sessionCommands.clear();
     commandsAsked.clear();
@@ -116,9 +156,19 @@ function connect() {
   ws.onmessage = (e) => onMessage(JSON.parse(e.data));
   ws.onclose = async () => {
     $('conn').classList.remove('on');
+    markConnOffline();
     const res = await fetch('/api/me').catch(() => null);
-    if (res && res.status === 401) location.reload();
-    else setTimeout(connect, 2000);
+    if (res && res.status === 401) {
+      location.reload();
+      return;
+    }
+    // Панель могла перезапуститься уже на новой версии: запоминаем её, чтобы
+    // после переподключения сказать об обновлении, а не молча ждать F5.
+    const me = res && res.ok ? await res.json().catch(() => null) : null;
+    if (me && me.version && who && who.version && shortVersion(me.version) !== shortVersion(who.version)) {
+      panelUpdatedTo = shortVersion(me.version);
+    }
+    setTimeout(connect, 2000);
   };
 }
 
