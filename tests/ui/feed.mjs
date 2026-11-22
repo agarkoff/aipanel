@@ -2293,7 +2293,8 @@ try {
   check('шапка: разные версии агентов через запятую, не в сети — не считаются',
     whoLine.two === 'tester · 9.15 / 9.15, 9.14' && whoLine.tip.includes('Агент laptop: 9.14') && !whoLine.tip.includes('old'), whoLine);
 
-  // Строка хода: показываем только то, что прислал агент.
+  // Строка хода: показываем то, что прислал агент, а если цифр хода нет —
+  // хотя бы признак работы: иначе занятая сессия выглядит простаивающей.
   const turnLine = await evaluate(`(() => {
     const load = (patch) => window.__sock.emit({ t: 'agents', agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test',
       sessions: [{ ...window.__session, ...patch }] }] });
@@ -2305,7 +2306,9 @@ try {
     const full = read();
     load({ status: 'busy', turn: { started_at: Date.now() - 5000 } });
     const bare = read();
-    load({ status: 'busy' });
+    // Цифр хода нет (запрос не удался): строка не пропадает, показывает
+    // возраст последней активности.
+    load({ status: 'busy', turn: null, updated_at: Date.now() - 125000 });
     const noData = read();
     load({ status: 'idle', turn: { started_at: Date.now() - 5000, input: 10, output: 10 } });
     const idle = read();
@@ -2318,8 +2321,11 @@ try {
     });
     const stalled = read();
     const stalledClass = document.getElementById('turn').classList.contains('stalled');
+    load({ status: 'stalled', turn: null, updated_at: Date.now() - 2 * 86400000 });
+    const stalledNoData = read();
+    const stalledNoDataClass = document.getElementById('turn').classList.contains('stalled');
     load({});
-    return { full, bare, noData, idle, stalled, stalledClass };
+    return { full, bare, noData, idle, stalled, stalledClass, stalledNoData, stalledNoDataClass };
   })()`);
   check('строка хода: время и оба счётчика', /^✻3[3-6]с↑ 59\.3k↓ 1\.23k$/.test(turnLine.full || ''), turnLine);
   check('строка хода: до первого ответа токенов нет', /^✻[4-6]с$/.test(turnLine.bare || ''), turnLine);
@@ -2329,7 +2335,10 @@ try {
     `[fmtElapsed(5000), fmtElapsed(125000), fmtElapsed(3725000), fmtElapsed(61285000), fmtElapsed(200000000)]`);
   check('строка хода: секунды, минуты, часы и дни',
     elapsed.join('|') === '5с|2м 05с|1ч 02м|17ч 01м|2д 07ч', elapsed);
-  check('строка хода: нет данных агента — строки нет', turnLine.noData === null, turnLine);
+  check('строка хода: цифр хода нет — видно, что сессия молчит',
+    /^✻тихо 2м 0[45]с$/.test(turnLine.noData || ''), turnLine);
+  check('строка хода: зависшая без цифр тоже видна',
+    /^✻висит 2д 0[01]ч$/.test(turnLine.stalledNoData || '') && turnLine.stalledNoDataClass, turnLine);
   check('строка хода: сессия не работает — строки нет', turnLine.idle === null, turnLine);
 
   // Каталог сессии: для git — репозиторий и ветка, путь — в подсказке.

@@ -30,9 +30,26 @@ function renderTurn() {
   const box = $('turn');
   box.classList.remove('done', 'stalled');
   const cur = current();
-  const turn = cur && cur.agent.online && BUSY_STATUSES.has(cur.session.status) ? cur.session.turn : null;
+  const busy = Boolean(cur && cur.agent.online && BUSY_STATUSES.has(cur.session.status));
+  const turn = busy ? cur.session.turn : null;
+  // Цифры хода бывают неизвестны: запрос к opencode не удался или ответил не то.
+  // Прятать из-за этого всю строку нельзя — занятая сессия становится
+  // неотличимой от простаивающей. Показываем хотя бы возраст последней
+  // активности, как у зависшей.
   if (!turn) {
-    box.hidden = true;
+    if (!busy) {
+      box.hidden = true;
+      return;
+    }
+    const stalled = cur.session.status === 'stalled';
+    if (stalled) box.classList.add('stalled');
+    const age = cur.session.updated_at ? fmtElapsed(Date.now() - cur.session.updated_at) : '';
+    const label = age ? `${stalled ? 'висит' : 'тихо'} ${age}` : stalled ? 'висит' : 'работает';
+    box.title = stalled
+      ? 'Сессия приняла запрос, но ничего не выполняет: время с последней активности'
+      : 'Сессия работает: время с последней активности, токены хода не получены';
+    box.replaceChildren(el('span', 'turn-mark', '✻'), el('span', '', label));
+    box.hidden = false;
     return;
   }
   const parts = [];
