@@ -17,6 +17,7 @@ mod liststate;
 mod opencode;
 mod perm;
 mod platform;
+mod procs;
 mod push;
 mod repo;
 mod screen;

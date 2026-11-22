@@ -15,6 +15,13 @@
 //!
 //! Задачи живут в процессе Claude Code: когда он завершился, список пуст,
 //! что бы ни осталось в транскрипте.
+//!
+//! Уведомление приходит не сразу: пока сессия ждёт ввода, оно лежит в очереди
+//! до следующего сообщения, и команда, закончившаяся полчаса назад, оставалась
+//! бы в списке. Поэтому у команды и монитора жизнь проверяется ещё и по
+//! процессам: пока задача идёт, живёт запущенная для неё оболочка — потомок
+//! процесса Claude Code (см. [`crate::procs`]). У агента своего процесса нет,
+//! он живёт внутри Claude Code, и его конец виден только по уведомлению.
 
 use std::collections::HashMap;
 
@@ -27,6 +34,13 @@ use crate::util::parse_iso_ms;
 const TITLE_LIMIT: usize = 200;
 /// Незакрытых вызовов, ждущих результата, больше этого не держим.
 const CALLS_LIMIT: usize = 256;
+/// Насколько время старта оболочки может разойтись с временем запуска задачи в
+/// транскрипте. Оболочка запускается до записи результата вызова, поэтому
+/// процесс обычно старше метки; запас в обе стороны — на медленный запуск.
+const SHELL_EARLIER_MS: i64 = 5_000;
+const SHELL_LATER_MS: i64 = 5_000;
+/// Столько после запуска процесс задачи не ищем: он мог ещё не появиться.
+const SPAWN_GRACE_MS: i64 = 3_000;
 
 /// Вызов, результат которого может оказаться запуском фоновой задачи.
 #[derive(Clone)]
@@ -51,6 +65,26 @@ impl Tracker {
             .filter(|t| t.ends_at == 0 || t.ends_at > now)
             .cloned()
             .collect()
+    }
+
+    /// Есть ли задачи, у которых может быть свой процесс: команды и мониторы.
+    pub fn has_shells(&self) -> bool {
+        self.running
+            .iter()
+            .any(|t| t.kind != "agent" && t.started_at > 0)
+    }
+
+    /// Убирает задачи, которых больше нет. `alive` — время старта живых
+    /// потомков процесса Claude Code; `None` — перечислить процессы не вышло,
+    /// тогда верим только транскрипту и ничего не трогаем.
+    ///
+    /// Задача сопоставляется со своей оболочкой по времени запуска: процесс
+    /// живёт всё время команды, а запускается один раз, в момент её старта.
+    /// Уведомление о конце придёт позже (а может и не прийти до следующего
+    /// сообщения), но список уже будет верным.
+    pub fn prune(&mut self, alive: Option<&[i64]>, now: i64) {
+        let Some(alive) = alive else { return };
+        self.running.retain(|task| alive_now(task, alive, now));
     }
 
     pub fn line(&mut self, line: &str) {
@@ -201,6 +235,25 @@ impl Tracker {
     }
 }
 
+/// Идёт ли задача ещё, судя по живым процессам сессии.
+///
+/// Агент живёт внутри Claude Code и своего процесса не имеет — его судьбу
+/// решает только уведомление. Задача без известного времени запуска тоже
+/// остаётся: сопоставить её с процессом нечем.
+fn alive_now(task: &BgTask, alive: &[i64], now: i64) -> bool {
+    if task.kind == "agent" || task.started_at == 0 {
+        return true;
+    }
+    // Процесс запускается не мгновенно: только что стартовавшую задачу не
+    // проверяем, иначе она пропала бы из списка на первом же обходе.
+    if now - task.started_at < SPAWN_GRACE_MS {
+        return true;
+    }
+    alive.iter().any(|&at| {
+        (task.started_at - SHELL_EARLIER_MS..=task.started_at + SHELL_LATER_MS).contains(&at)
+    })
+}
+
 /// Текст первого непустого строкового поля, в одну строку.
 fn first_of(input: &Value, keys: &[&str]) -> String {
     keys.iter()
@@ -304,5 +357,109 @@ mod tests {
         t.line(&BASH_CALL.replace("\"uuid\"", "\"isSidechain\":true,\"uuid\""));
         t.line(BASH_RESULT);
         assert!(t.running(0).is_empty());
+    }
+
+    // Оболочка задачи — потомок процесса Claude Code, и время её старта
+    // совпадает с запуском задачи. Пропала оболочка — задача кончилась, даже
+    // если уведомление о конце ещё не пришло.
+    #[test]
+    fn process_check_finishes_task_without_notification() {
+        let mut t = Tracker::default();
+        feed(&mut t, &[BASH_CALL, BASH_RESULT]);
+        let at = t.running(0)[0].started_at;
+        assert!(at > 0);
+        let later = at + 60_000;
+        t.prune(Some(&[at - 300]), later);
+        assert_eq!(t.running(0).len(), 1);
+        t.prune(Some(&[at - 3_600_000]), later);
+        assert!(t.running(0).is_empty());
+    }
+
+    #[test]
+    fn young_task_is_not_checked_by_processes() {
+        let mut t = Tracker::default();
+        feed(&mut t, &[BASH_CALL, BASH_RESULT]);
+        let at = t.running(0)[0].started_at;
+        // Оболочки ещё не видно, но задача только что запустилась.
+        t.prune(Some(&[]), at + 500);
+        assert_eq!(t.running(0).len(), 1);
+    }
+
+    #[test]
+    fn unknown_process_list_keeps_tasks() {
+        let mut t = Tracker::default();
+        feed(&mut t, &[BASH_CALL, BASH_RESULT]);
+        let at = t.running(0)[0].started_at;
+        t.prune(None, at + 3_600_000);
+        assert_eq!(t.running(0).len(), 1);
+    }
+
+    #[test]
+    fn agent_is_not_checked_by_processes() {
+        let mut t = Tracker::default();
+        t.line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_a","name":"Agent","input":{"description":"Research","prompt":"long","run_in_background":true}}]}}"#);
+        t.line(r#"{"type":"user","timestamp":"2026-11-17T09:00:00.000Z","message":{"content":[{"tool_use_id":"toolu_a","type":"tool_result","content":"launched"}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a026fc17c2afd0e27","description":"Баг 5"}}"#);
+        let at = t.running(0)[0].started_at;
+        // Своего процесса у агента нет: пустой список процессов его не снимает.
+        t.prune(Some(&[]), at + 3_600_000);
+        assert_eq!(t.running(0).len(), 1);
+        assert!(!t.has_shells());
+    }
+
+    /// Живое дерево процессов (не подделка): `cmd.exe` запускает `ping.exe`, и
+    /// потомки `cmd.exe` — ровно процессы этой задачи, без чужих тестовых.
+    /// Пока оболочка работает, задача в списке; закрыли её — задача ушла, хотя
+    /// уведомления о конце в транскрипте так и не было.
+    #[cfg(windows)]
+    #[test]
+    fn task_lives_while_its_process_tree_runs() {
+        use std::{os::windows::process::CommandExt as _, process::Stdio, time::Duration};
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let hidden = |cmd: &mut std::process::Command| {
+            cmd.stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW);
+        };
+
+        let mut t = Tracker::default();
+        feed(&mut t, &[BASH_CALL, BASH_RESULT]);
+        let mut shell = std::process::Command::new("cmd");
+        hidden(&mut shell);
+        let mut shell = shell
+            .args(["/c", "ping", "-n", "60", "127.0.0.1"])
+            .spawn()
+            .expect("оболочка задачи");
+        std::thread::sleep(Duration::from_millis(300));
+        let started = crate::util::now_ms();
+        // Транскрипт записал запуск ровно сейчас, как настоящий вызов.
+        t.running[0].started_at = started;
+
+        let alive = crate::procs::descendants(shell.id()).expect("снимок процессов");
+        assert!(!alive.is_empty(), "потомок оболочки не найден: {alive:?}");
+        t.prune(Some(&alive), started + 1_000);
+        assert_eq!(t.running(0).len(), 1, "команда идёт — задача в списке");
+
+        // Закрываем всё дерево: у процесса задачи не остаётся потомков.
+        let mut kill = std::process::Command::new("taskkill");
+        hidden(&mut kill);
+        let _ = kill
+            .args(["/T", "/F", "/PID", &shell.id().to_string()])
+            .status();
+        let _ = shell.wait();
+        let mut gone = Vec::new();
+        for _ in 0..40 {
+            gone = crate::procs::descendants(shell.id()).unwrap_or_default();
+            if gone.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(gone.is_empty(), "процессы задачи остались: {gone:?}");
+        t.prune(Some(&gone), started + 60_000);
+        assert!(
+            t.running(0).is_empty(),
+            "процесс закрыт — задача ушла без уведомления"
+        );
     }
 }

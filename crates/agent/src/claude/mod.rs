@@ -864,8 +864,16 @@ impl Claude {
                 });
             }
             // Задачи живут в процессе Claude Code: закрыта сессия — их нет.
+            // Жив ли процесс задачи, видно по потомкам процесса Claude Code:
+            // уведомление о конце приходит не сразу, а процесс исчезает сразу.
+            let now = now_ms();
+            if tasks.has_shells() {
+                let pid = self.lock().known.get(&sid).and_then(|k| k.pid);
+                let alive = pid.and_then(crate::procs::descendants);
+                tasks.prune(alive.as_deref(), now);
+            }
             let now_tasks = if self.is_running(&sid) {
-                tasks.running(now_ms())
+                tasks.running(now)
             } else {
                 Vec::new()
             };
