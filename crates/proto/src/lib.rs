@@ -682,8 +682,9 @@ pub const MAX_DRAFT_TEXT: usize = 200_000;
 pub const MAX_DRAFTS: usize = 200;
 
 /// Наибольший размер картинки, которую агент отдаёт по `ReadImage`. В base64 она
-/// вырастает на треть и должна поместиться в сообщение WebSocket (8 МБ).
-pub const MAX_IMAGE_BYTES: u64 = 5 << 20;
+/// вырастает на треть (10 МБ → 13,4 МБ) и должна поместиться в сообщение
+/// WebSocket агента (16 МБ, `ws_agent`).
+pub const MAX_IMAGE_BYTES: u64 = 10 << 20;
 
 /// Наибольшая длина записи для распознавания (`ServerMsg::Transcribe`). В base64
 /// она вырастает на треть — до 1,6 МБ, — поэтому сообщение от браузера сервер
@@ -692,8 +693,8 @@ pub const MAX_IMAGE_BYTES: u64 = 5 << 20;
 pub const MAX_AUDIO_BYTES: usize = 1_200_000;
 
 /// Наибольший размер PNG одного экрана в `AgentMsg::Screen`. В base64 картинка
-/// вырастает на треть, и сообщение WebSocket (8 МБ) должно остаться целым:
-/// агент уменьшает снимок, пока PNG не влезет в этот предел.
+/// вырастает на треть, и сообщение WebSocket агента (16 МБ, `ws_agent`) должно
+/// остаться целым: агент уменьшает снимок, пока PNG не влезет в этот предел.
 pub const MAX_SCREEN_BYTES: usize = 4 << 20;
 
 /// Наибольший размер вложения. Файл идёт к агенту частями по
@@ -1228,7 +1229,7 @@ mod attach_tests {
     fn attach_chunk_fits_websocket_message() {
         let base64 = MAX_ATTACH_CHUNK_BYTES.div_ceil(3) * 4;
         let envelope = 1024; // id, seq, ключи и кавычки
-        let ws_message = 8 << 20; // предел сообщения у сервера (ws_browser, ws_agent)
+        let ws_message = 8 << 20; // предел сообщения у сервера (ws_browser; у ws_agent — 16 МБ)
         assert!(
             base64 + envelope <= ws_message,
             "часть {base64} + обёртка {envelope} > сообщения {ws_message}"

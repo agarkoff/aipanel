@@ -48,8 +48,10 @@ pub(crate) async fn agent_ws(
     let Some(owner) = owner else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    ws.max_message_size(8 << 20)
-        .max_frame_size(8 << 20)
+    // Картинку из ленты агент шлёт целиком в base64: 10 МБ файла — это 13,4 МБ
+    // строки, поэтому в 8 МБ сообщение уже не влезает.
+    ws.max_message_size(16 << 20)
+        .max_frame_size(16 << 20)
         .on_upgrade(move |socket| agent_conn(app, owner, socket))
 }
 
