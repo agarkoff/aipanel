@@ -182,7 +182,18 @@
           <path d="M21.4 11.1 12.2 20.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"></path>
         </svg>
       </button>
-      <textarea id="text" rows="1" placeholder="Сообщение в сессию"></textarea>
+      <div class="composer-field">
+        <textarea id="text" rows="1" placeholder="Сообщение в сессию"></textarea>
+        <!-- На телефоне стрелок нет: история запросов листается этой кнопкой.
+             Показывается только над пустым полем (и пока листается история),
+             чтобы не забирать место у текста. -->
+        <button id="history-nav" class="history-nav" type="button" hidden aria-label="Предыдущий запрос" title="Предыдущий запрос">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.2"></circle>
+            <path d="M8 5.3v3l2 1.2"></path>
+          </svg>
+        </button>
+      </div>
       <!-- Одна кнопка на всё поле, как в Telegram: пустое поле — микрофон,
            набранный текст — отправка, идёт запись — остановка. -->
       <button id="send" class="send" type="submit" aria-label="Отправить">

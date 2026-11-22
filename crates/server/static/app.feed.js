@@ -156,6 +156,8 @@ function renderHeader() {
   $('send').disabled = !canSend;
   // Скрепка сохраняет файл на машине агента, поэтому без отправки она не нужна.
   $('attach').disabled = !canSend;
+  // Стрелка истории подчиняется тем же правилам, что поле: без отправки не нужна.
+  syncHistoryNav();
   if (!$('hint').dataset.sticky) {
     $('hint').className = 'hint';
     $('hint').textContent = !agent.online
@@ -909,4 +911,6 @@ function applyHistory(msg) {
     followEnd = placeAtEnd();
   }
   updateToEnd();
+  // История запросов пришла или очистилась: стрелка у поля должна это знать.
+  syncHistoryNav();
 }

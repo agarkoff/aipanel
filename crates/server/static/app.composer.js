@@ -140,6 +140,51 @@ function navigateHistory(step) {
   updateSendButton();
   return true;
 }
+
+// ------------------------------------------------------------ стрелка истории
+
+// На телефоне стрелок нет, Enter переносит строку, и до истории запросов не
+// добраться: листает кнопка у правого края поля. Она нужна только когда листать
+// есть что и это не мешает: поле пустое или в нём уже запрос из истории. Пока в
+// поле свой текст, кнопка спрятана — она закрывала бы конец строк и отнимала
+// ширину у многострочного черновика.
+function historyNavVisible() {
+  if (!touchInput || !selected || $('composer').hidden) return false;
+  if ($('text').disabled) return false;
+  if (histPos > 0) return true;
+  return !$('text').value && historyEntries().length > 0;
+}
+
+function syncHistoryNav() {
+  const show = historyNavVisible();
+  $('history-nav').hidden = !show;
+  $('text').classList.toggle('has-history-nav', show);
+}
+
+// Тап по стрелке — к более старому запросу, как ArrowUp на компьютере. С самого
+// старого — обратно к черновику: иначе кнопка перестала бы отвечать, а вернуть
+// набранное было бы нечем.
+function stepHistory() {
+  const area = $('text');
+  if (navigateHistory(1)) {
+    // Клавиатура должна остаться: дальше правят восстановленный запрос.
+    area.focus();
+    return;
+  }
+  if (!histPos) return;
+  histPos = 0;
+  area.value = histDraft;
+  area.setSelectionRange(area.value.length, area.value.length);
+  autoGrow();
+  updateSendButton();
+  area.focus();
+}
+
+// pointerdown без preventDefault увёл бы фокус из поля, и клавиатура закрывалась
+// бы на каждом тапе.
+$('history-nav').addEventListener('pointerdown', (e) => e.preventDefault());
+$('history-nav').addEventListener('click', stepHistory);
+
 $('composer').addEventListener('submit', (e) => {
   e.preventDefault();
   // Кнопка у поля одна, как в Telegram: на пустом поле это микрофон. Микрофон
@@ -329,6 +374,9 @@ function endAttachWait(error, isError) {
 
 // Поле ввода растёт вместе с текстом, до 40% высоты экрана.
 function autoGrow() {
+  // Стрелка истории прячется и показывается вместе с содержимым поля, а
+  // вызывается autoGrow после каждой правки — другого места для сверки нет.
+  syncHistoryNav();
   const text = $('text');
   // Скрытое поле измерить нельзя: scrollHeight у него 0, и высота 2px оставляет
   // у правого края полосу прокрутки, пока в поле не начнут печатать. Пусть тогда

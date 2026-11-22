@@ -1440,6 +1440,31 @@ input, textarea, select {
 }
 .composer .attach:active { background: var(--tool); color: var(--text); }
 .composer textarea { padding-left: 42px; }
+/* На телефоне стрелок нет, поэтому история запросов листается кнопкой у правого
+   края поля. Кнопка висит поверх поля, а не рядом с ним: иначе поле сужалось бы
+   на её ширину. Место под неё текст получает отступом справа — только пока
+   кнопка видна. */
+.composer-field { position: relative; flex: 1; min-width: 0; display: flex; }
+.composer-field textarea { flex: 1; min-width: 0; }
+.composer .history-nav {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+}
+.composer .history-nav:active { background: var(--tool); color: var(--text); }
+.composer textarea.has-history-nav { padding-right: 38px; }
 .hint { margin: 0; padding: 0 16px 8px; background: var(--panel); color: var(--muted); font-size: 12px; min-height: 0; }
 .hint.error { color: var(--wait); }
 /* Вторая копия подсказки — для экрана списка сессий на телефоне (см. медиазапрос ниже). */
