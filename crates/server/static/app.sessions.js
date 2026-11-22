@@ -346,34 +346,50 @@ function groupEntry(agentName, key, title) {
   };
 }
 
-// Заголовок проекта: плюсик раскрывает и сворачивает каталог, счётчик говорит,
-// сколько сессий внутри, точка — самое важное из их состояний.
+// Заголовок проекта: значок слева раскрывает и сворачивает каталог, счётчик
+// говорит, сколько сессий внутри, точка — самое важное из их состояний, а
+// плюсик справа запускает новую сессию сразу в этом каталоге.
 function projectEntry(agent, project, expanded) {
   return {
     id: project.id,
     init(entry) {
       entry.agentName = agent.name;
       entry.projectKey = project.key;
-      entry.node = el('button', 'project');
-      entry.node.type = 'button';
+      // Строка — не кнопка: внутри неё живут две, раскрытие и запуск. Нажатие
+      // на заголовок ловит общая стрелка, поэтому Enter на кнопке раскрытия
+      // (он приходит тем же click) работает сам собой.
+      entry.node = el('div', 'project');
+      entry.main = el('button', 'project-main');
+      entry.main.type = 'button';
       entry.toggle = el('span', 'project-toggle');
       entry.toggle.setAttribute('aria-hidden', 'true');
       entry.toggle.append(toggleIcon());
       entry.name = el('span', 'project-name');
       entry.count = el('span', 'project-count');
       entry.dot = el('span', 'dot');
-      entry.node.append(entry.toggle, entry.name, entry.count, entry.dot);
-      entry.node.addEventListener('click', () => toggleProject(entry.agentName, entry.projectKey));
+      entry.main.append(entry.toggle, entry.name, entry.count, entry.dot);
+      entry.add = el('button', 'project-new');
+      entry.add.type = 'button';
+      entry.add.append(icon(['M8 5v6', 'M5 8h6']));
+      entry.node.append(entry.main, entry.add);
+      entry.node.addEventListener('click', (e) => {
+        if (e.target.closest('.project-new')) return;
+        toggleProject(entry.agentName, entry.projectKey);
+      });
+      entry.add.addEventListener('click', () => openLaunch({ agent: entry.agentName, cwd: entry.dir }));
     },
     update(entry) {
       entry.agentName = agent.name;
       entry.projectKey = project.key;
       // Куда переедет сессия, брошенная на этот проект: по этим полям цель
-      // находит перетаскивание (см. dragTargetOf).
+      // находит перетаскивание (см. dragTargetOf). Тот же путь открывает и
+      // новая сессия из плюсика: у репозитория это его основная копия, а не
+      // адрес в подсказке.
+      entry.dir = project.moveCwd || project.cwd || '';
       entry.node.dataset.agent = agent.name;
       entry.node.dataset.moveCwd = project.moveCwd || '';
       entry.node.dataset.projectLabel = project.label || '';
-      entry.node.setAttribute('aria-expanded', String(expanded));
+      entry.main.setAttribute('aria-expanded', String(expanded));
       entry.name.textContent = project.label;
       // Подсказка объясняет, что за проект: репозиторий или каталог.
       entry.name.title = project.cwd
@@ -381,10 +397,16 @@ function projectEntry(agent, project, expanded) {
         : 'Каталог неизвестен';
       entry.count.textContent = String(project.items.length);
       entry.dot.className = project.dot;
-      entry.node.setAttribute(
+      entry.main.setAttribute(
         'aria-label',
         `${project.label}: ${project.items.length} ${sessionsWord(project.items.length)}, ${expanded ? 'свернуть' : 'развернуть'}`,
       );
+      // Запускать негде, если компьютер не в сети или каталог неизвестен:
+      // кнопка остаётся на месте, но не нажимается, и подсказка говорит почему.
+      const why = !agent.online ? 'Компьютер не в сети' : !entry.dir ? 'Каталог неизвестен' : '';
+      entry.add.disabled = Boolean(why);
+      entry.add.title = why || 'Новая сессия в этом каталоге';
+      entry.add.setAttribute('aria-label', why || `Новая сессия в ${project.label}`);
     },
   };
 }

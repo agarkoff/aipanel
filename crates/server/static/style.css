@@ -255,20 +255,31 @@ input, textarea, select {
   text-transform: uppercase;
   color: var(--muted);
 }
-/* Проект — каталог, в котором живут сессии. Плюсик раскрывает и сворачивает. */
+/* Проект — каталог, в котором живут сессии. Заголовок раскрывает и сворачивает
+   его, плюсик у правого края запускает там новую сессию. Строка не кнопка:
+   внутри две настоящие, поэтому фон и отступы у неё, а не у одной из них. */
 .project {
   display: flex;
   align-items: center;
-  gap: 8px;
   width: 100%;
-  padding: 8px 14px;
-  border: 0;
-  border-radius: 0;
   background: var(--bg);
-  text-align: left;
   color: var(--text);
 }
 .project:hover { background: var(--tool); }
+.project-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 4px 8px 14px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
 /* Плюсик и минус — один значок: у раскрытого проекта вертикальная черта
    схлопывается, поэтому значок не прыгает и не меняет толщину. */
 .project-toggle {
@@ -288,7 +299,7 @@ input, textarea, select {
   transform-origin: 50% 50%;
   transition: opacity .16s ease, transform .16s ease;
 }
-.project[aria-expanded="true"] .project-toggle-bar { opacity: 0; transform: scaleY(.2); }
+.project-main[aria-expanded="true"] .project-toggle-bar { opacity: 0; transform: scaleY(.2); }
 .project-name {
   flex: 1;
   min-width: 0;
@@ -300,6 +311,25 @@ input, textarea, select {
 }
 .project-count { flex: none; color: var(--muted); font-size: 12px; }
 .project .dot { flex: none; }
+/* Плюсик справа — тот же значок, что у кнопки в шапке, только тише: в списке
+   таких кнопок столько же, сколько проектов. Наведение возвращает ей голос. */
+.project-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  opacity: .6;
+}
+.project-new:hover { background: var(--bg); color: var(--text); opacity: 1; }
+.project-new:disabled { opacity: .25; cursor: default; }
 /* Под пятой строкой проекта — короткая «Ещё»: шеврон вниз догружает
    следующую пятёрку, а высотой строка меньше сессии, чтобы не отбирать
    место у других проектов. */
@@ -1789,13 +1819,13 @@ button .icon { display: none; }
   .new-session svg { width: 18px; height: 18px; }
   .sessions { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .agent { padding: 12px 16px 4px; }
-  .project {
-    /* Справа больше, чем слева: цветная точка состояния не прижимается к кромке
-       и встаёт на одну вертикаль со значком закрепа в строках сессий. */
-    padding: 12px 22px 12px 16px;
+  .project-main {
+    padding: 12px 4px 12px 16px;
     min-height: 48px;
     gap: 10px;
   }
+  .project-new { width: 32px; height: 32px; margin-right: 12px; }
+  .project-new svg { width: 18px; height: 18px; }
   .project-toggle { width: 22px; height: 22px; }
   .project-name { font-size: 15px; }
   .session-row.in-project .session { padding-left: 26px; }

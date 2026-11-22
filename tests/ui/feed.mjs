@@ -467,7 +467,7 @@ try {
   }
   // Регрессия: «+», «×» закрытия консоли и «×» удаления раньше были текстовыми
   // символами и висели ниже центра кружка на 1–2 px (на телефоне — иначе).
-  checkIcons(await iconOffsets(['#new-session', '.session-close', '.session-delete']));
+  checkIcons(await iconOffsets(['#new-session', '.project-new', '.session-close', '.session-delete']));
   // Раньше этих сообщений в сессии ничего нет: агент пришлёт ленту без more.
   await evaluate(`window.__more = false`);
   await evaluate(`document.querySelector('#sessions .session').click()`);

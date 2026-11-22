@@ -172,28 +172,39 @@ function syncLaunchModel() {
   requestLaunchModels();
 }
 
-function openLaunch() {
+// Окно «Новая сессия» открывается из шапки и из плюсика у проекта. Второй
+// случай приносит `prefill` — компьютер и каталог того проекта, а не открытой
+// сессии: новая сессия должна стартовать там, куда человек показал.
+function openLaunch(prefill) {
   const online = agents.filter((a) => a.online);
   if (!online.length) {
     setHint('Нет подключённых агентов: новую сессию запускать негде.', true);
     return;
   }
   fillLaunchAgents();
-  if (selected && online.some((a) => a.name === selected.agent)) $('launch-agent').value = selected.agent;
+  // Каталог с другой машины не подставляем: чужих путей здесь не существует.
+  const want = prefill && online.some((a) => a.name === prefill.agent) ? prefill : null;
+  if (want) $('launch-agent').value = want.agent;
+  else if (selected && online.some((a) => a.name === selected.agent)) $('launch-agent').value = selected.agent;
   // Дерево выбора папки помнит состояние; у другого компьютера пути чужие.
   syncLaunchTreeAgent();
   const dirs = fillLaunchDirs();
   const agent = $('launch-agent').value;
   const cur = current();
-  const sameAgent = cur && cur.agent.name === agent;
+  const sameAgent = !want && cur && cur.agent.name === agent;
   launchToolEdited = false;
   // Инструмент открытой сессии — самый вероятный выбор. Если сессии нет (на
   // телефоне её обычно и нет), берём тот, которым запускали здесь в прошлый
   // раз; пока агент не ответил, остаётся Claude Code — первый в списке.
   launchToolPinned = Boolean(sameAgent && (cur.session.tool === 'claude' || cur.session.tool === 'opencode'));
   $('launch-tool').value = launchToolPinned ? cur.session.tool : launchToolChoice(agent) || 'claude';
-  // Каталог открытой сессии — самый вероятный выбор, иначе самый свежий из списка.
-  $('launch-cwd').value = sameAgent && cur.session.cwd ? cur.session.cwd : (dirs[0]?.cwd ?? '');
+  // Каталог проекта из плюсика, иначе каталог открытой сессии — самый вероятный
+  // выбор, а без сессии самый свежий из списка.
+  $('launch-cwd').value = want && want.cwd
+    ? want.cwd
+    : sameAgent && cur.session.cwd
+      ? cur.session.cwd
+      : (dirs[0]?.cwd ?? '');
   if (launchTree.open) {
     renderLaunchTree();
     loadLaunchDir('');
@@ -213,7 +224,7 @@ function launchHint(text, isError) {
   hint.className = isError ? 'hint error' : 'hint';
 }
 
-$('new-session').addEventListener('click', openLaunch);
+$('new-session').addEventListener('click', () => openLaunch());
 $('launch-cancel').addEventListener('click', () => $('launch').close());
 
 // Клик по пустому месту вокруг окна (затемнение) закрывает его: у <dialog>

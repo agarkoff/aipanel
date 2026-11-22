@@ -279,7 +279,7 @@ const view = `(() => {
     if (node.classList.contains('project')) {
       current = {
         name: node.querySelector('.project-name').textContent,
-        expanded: node.getAttribute('aria-expanded'),
+        expanded: node.querySelector('.project-main').getAttribute('aria-expanded'),
         count: node.querySelector('.project-count').textContent,
         rows: [],
       };
@@ -341,6 +341,29 @@ try {
       `[...document.querySelectorAll('#sessions .project-toggle')].every((t) => t.querySelectorAll('svg path').length === 2)`,
     ),
   );
+
+  // Плюсик справа от имени проекта открывает «Новую сессию» с каталогом этого
+  // проекта, а не открытой сессии, и сам проект при этом не сворачивает.
+  const plus = await evaluate(`(() => {
+    const project = [...document.querySelectorAll('#sessions .project')]
+      .find((p) => p.querySelector('.project-name').textContent === 'api');
+    const btn = project.querySelector('.project-new');
+    const drawn = btn.querySelectorAll('svg path').length;
+    btn.click();
+    return {
+      drawn,
+      open: document.getElementById('launch').open,
+      agent: document.getElementById('launch-agent').value,
+      cwd: document.getElementById('launch-cwd').value,
+      expanded: project.querySelector('.project-main').getAttribute('aria-expanded'),
+    };
+  })()`);
+  check(
+    'плюсик у проекта запускает сессию в его каталоге',
+    plus.drawn === 2 && plus.open && plus.agent === 'pc' && plus.cwd === WORK && plus.expanded === 'true',
+    plus,
+  );
+  await evaluate(`document.getElementById('launch').close()`);
 
   // Кнопки закрепа, закрытия и удаления нарисованы поверх строки: текст не
   // должен под них заходить.
@@ -835,7 +858,7 @@ try {
   // в очереди этого не меняет: группы важнее свежести.
   await evaluate(`(() => {
     for (const p of document.querySelectorAll('#sessions .project')) {
-      if (p.getAttribute('aria-expanded') === 'false') p.click();
+      if (p.querySelector('.project-main').getAttribute('aria-expanded') === 'false') p.click();
     }
   })()`);
   await evaluate(`window.__limits = []`);
