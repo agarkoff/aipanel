@@ -25,7 +25,6 @@ const USER = 'e2e';
 const PASS = 'e2e-pass-1234';
 const TOKEN = 'e2e-token-1234';
 const SESSION_ID = '11111111-2222-3333-4444-555555555555';
-const CWD = 'D:\\Projects\\demo';
 const USER_TEXT = 'привет из e2e';
 const REPLY_TEXT = 'ответ из e2e';
 // Подагент: вызов `Agent` в основном транскрипте и его собственный транскрипт
@@ -92,9 +91,14 @@ try {
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aipanel-e2e-'));
 const claudeHome = path.join(tmp, 'claude');
 const stateHome = path.join(tmp, 'state');
+// Проект сессии — во временном каталоге: панель файлов читает его по-настоящему,
+// и ни один настоящий проект на машине от этого не затрагивается.
+const CWD = path.join(tmp, 'demo');
 const project = path.join(claudeHome, 'projects', 'demo');
 fs.mkdirSync(project, { recursive: true });
 fs.mkdirSync(stateHome, { recursive: true });
+fs.mkdirSync(CWD, { recursive: true });
+fs.writeFileSync(path.join(CWD, 'e2e-note.txt'), 'файл из e2e\nвторая строка\n');
 
 // Транскрипт в том же виде, в каком его пишет Claude Code: у каждой строки свой
 // uuid (по нему панель различает элементы), каталог для заголовка и токены хода.
@@ -589,6 +593,69 @@ enabled = false
     pinnedText.includes('claude:') && pinnedText.includes(SESSION_ID),
     pinnedText.slice(0, 200),
   );
+
+  // Файлы проекта: дерево читает агент на машине сессии, файл открывается
+  // вкладкой с номерами строк, а закреп панели агент запоминает в files.json.
+  await evaluate(`(() => { document.getElementById('files-btn').click(); return true; })()`);
+  check(
+    'файлы проекта: дерево пришло от агента',
+    await waitFor(
+      `document.querySelector('#files-tree')?.innerText.includes('e2e-note.txt')`,
+      15000,
+    ),
+    await evaluate(`document.querySelector('#files-tree')?.innerText || ''`),
+  );
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('#files-tree .tree-row')]
+      .find((r) => r.dataset.path === 'e2e-note.txt');
+    if (row) row.click();
+    return true;
+  })()`);
+  check(
+    'файлы проекта: файл открылся вкладкой с текстом',
+    await waitFor(
+      `(() => {
+         const tab = document.querySelector('#file-tabs .file-tab.active');
+         const text = document.querySelector('#file-body')?.innerText || '';
+         return tab && tab.textContent.trim().startsWith('e2e-note.txt')
+           && text.includes('файл из e2e') && text.includes('вторая строка');
+       })()`,
+      15000,
+    ),
+    await evaluate(`document.querySelector('#file-body')?.innerText || ''`),
+  );
+  await evaluate(`(() => { document.getElementById('file-back').click(); return true; })()`);
+  check(
+    'файлы проекта: возврат к сессии вернул поле ввода',
+    await waitFor(
+      `document.getElementById('file-view')?.hidden === true
+        && document.getElementById('composer')?.hidden === false`,
+      5000,
+    ),
+  );
+  await evaluate(`(() => { document.getElementById('files-btn').click(); return true; })()`);
+  await waitFor(`!document.getElementById('files-view')?.hidden`, 5000);
+  await evaluate(`(() => { document.getElementById('files-pin').click(); return true; })()`);
+  check(
+    'файлы проекта: кнопка закрепа нажалась',
+    await waitFor(
+      `document.getElementById('files-pin').getAttribute('aria-pressed') === 'true'`,
+      5000,
+    ),
+  );
+  const filesFile = path.join(stateHome, 'files.json');
+  let filesText = '';
+  for (let i = 0; i < 100; i++) {
+    filesText = fs.existsSync(filesFile) ? fs.readFileSync(filesFile, 'utf8') : '';
+    if (filesText.includes('"pinned": true')) break;
+    await sleep(100);
+  }
+  check(
+    'агент записал панель файлов в свой каталог',
+    filesText.includes('"open": true') && filesText.includes('"pinned": true'),
+    filesText.slice(0, 200),
+  );
+  await evaluate(`(() => { document.getElementById('files-close').click(); return true; })()`);
 
   // Черновик: браузер -> агент -> файл drafts.json, затем второе устройство
   // (своя вкладка со своим соединением) видит тот же недописанный текст.

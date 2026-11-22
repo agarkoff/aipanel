@@ -292,6 +292,28 @@ pub(crate) enum BrowserMsg {
     AttachCancel {
         id: String,
     },
+    /// Открыть (`open`) или закрыть правую панель файлов и закрепить её
+    /// (`pinned`). Состояние хранится у агента: его видят все браузеры.
+    FilesStateSet {
+        open: bool,
+        pinned: bool,
+    },
+    /// Содержимое папки `path` проекта сессии `session`: и папки, и файлы.
+    /// Ответ — `files` с записями дерева.
+    Files {
+        id: String,
+        agent: String,
+        session: String,
+        path: String,
+    },
+    /// Текст файла `path` проекта сессии `session` для вкладки панели.
+    /// Ответ — `file_text`.
+    ReadFile {
+        id: String,
+        agent: String,
+        session: String,
+        path: String,
+    },
 }
 
 pub(crate) async fn browser_ws(
@@ -705,6 +727,64 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 ServerMsg::Dirs { id: cmd, path },
             );
         }
+        BrowserMsg::Files {
+            id,
+            agent,
+            session,
+            path,
+        } => {
+            if !valid_session(&session) {
+                reply(&inner, browser, &id, "некорректная сессия");
+                return;
+            }
+            let path = path.trim().to_owned();
+            if !valid_file_path(&path) {
+                reply(&inner, browser, &id, "некорректный путь");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Files {
+                    id: cmd,
+                    session,
+                    path,
+                },
+            );
+        }
+        BrowserMsg::ReadFile {
+            id,
+            agent,
+            session,
+            path,
+        } => {
+            if !valid_session(&session) {
+                reply(&inner, browser, &id, "некорректная сессия");
+                return;
+            }
+            let path = path.trim().to_owned();
+            if !valid_file_path(&path) {
+                reply(&inner, browser, &id, "некорректный путь");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::ReadFile {
+                    id: cmd,
+                    session,
+                    path,
+                },
+            );
+        }
         BrowserMsg::Handoff {
             id,
             agent,
@@ -972,6 +1052,27 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             };
             inner.list_scroll.insert(owner.clone(), (ts, pos.clone()));
             inner.to_all_agents(&owner, &ServerMsg::ListScroll { pos, ts });
+        }
+        BrowserMsg::FilesStateSet { open, pinned } => {
+            let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
+                return;
+            };
+            // Как и закреп списка, состояние панели меняем сразу: иначе следующее
+            // обновление списка агентов откатило бы нажатие до ответа агента.
+            for ((o, _), entry) in &mut inner.agents {
+                if *o == owner {
+                    entry.files = aipanel_proto::FilesState { open, pinned };
+                }
+            }
+            inner.broadcast_agents();
+            // Диск есть только у агентов: состояние нужно сохранить у всех, чтобы
+            // после перезапуска сервера его отдал любой из них.
+            inner.to_all_agents(
+                &owner,
+                &ServerMsg::FilesStateSet {
+                    state: aipanel_proto::FilesState { open, pinned },
+                },
+            );
         }
         BrowserMsg::PinSession { agent, session, on } => {
             if !inner.browser_owns(browser, &agent) {
@@ -1331,6 +1432,12 @@ pub(crate) fn valid_session(session: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Путь внутри проекта: длина и управляющие символы проверяются здесь, а выход
+/// за каталог сессии — у агента, который знает этот каталог.
+pub(crate) fn valid_file_path(path: &str) -> bool {
+    path.chars().count() <= 4096 && !path.chars().any(char::is_control)
 }
 
 fn reply_ok(inner: &Inner, browser: u64, id: &str) {

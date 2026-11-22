@@ -9,6 +9,7 @@ mod config;
 mod dirs;
 mod drafts;
 mod favorites;
+mod files;
 mod handoff;
 mod image;
 mod install;
@@ -88,6 +89,9 @@ struct Agent {
     /// Закреплённые сессии и свёрнутые проекты: файл `list.json` в каталоге
     /// агента. Тоже общие для всех устройств.
     liststate: Mutex<liststate::Store>,
+    /// Состояние правой панели файлов: файл `files.json` в каталоге агента.
+    /// Тоже общее для всех устройств.
+    files: Mutex<files::state::Store>,
     /// Подписки устройств на push-уведомления: файл `push.json` в каталоге агента.
     push: Mutex<push::Store>,
     /// Место чтения: положение прокрутки списка сессий и ленты каждой сессии.
@@ -501,6 +505,79 @@ impl Agent {
                         entries,
                         error,
                     });
+                });
+            }
+            ServerMsg::FilesStateSet { state } => {
+                let saved = {
+                    let mut store = self.files.lock().unwrap();
+                    store.set(state)
+                };
+                match saved {
+                    Ok(true) => {
+                        let state = {
+                            let store = self.files.lock().unwrap();
+                            store.state()
+                        };
+                        let _ = self.out.send(AgentMsg::FilesState { state });
+                    }
+                    Ok(false) => {}
+                    Err(e) => util::log(&format!("files: {e}")),
+                }
+            }
+            ServerMsg::Files { id, session, path } => {
+                // Каталог известной сессии знает сканер: он же считает пути
+                // картинок. Чтение диска — не в цикле сообщений.
+                let cwd = self.cwds.lock().unwrap().get(&session).cloned();
+                let out = self.out.clone();
+                tokio::task::spawn_blocking(move || {
+                    let (entries, error) = match cwd.as_deref() {
+                        Some(cwd) => match files::list(cwd, &path) {
+                            Ok(entries) => (entries, None),
+                            Err(e) => (Vec::new(), Some(e)),
+                        },
+                        None => (Vec::new(), Some("каталог сессии неизвестен".into())),
+                    };
+                    let _ = out.send(AgentMsg::Files {
+                        id,
+                        path,
+                        entries,
+                        error,
+                    });
+                });
+            }
+            ServerMsg::ReadFile { id, session, path } => {
+                let cwd = self.cwds.lock().unwrap().get(&session).cloned();
+                let out = self.out.clone();
+                tokio::task::spawn_blocking(move || {
+                    let msg = match cwd.as_deref() {
+                        Some(cwd) => match files::read(cwd, &path) {
+                            Ok(text) => AgentMsg::FileText {
+                                id,
+                                path,
+                                text: text.text,
+                                size: text.size,
+                                truncated: text.truncated,
+                                error: None,
+                            },
+                            Err(e) => AgentMsg::FileText {
+                                id,
+                                path,
+                                text: String::new(),
+                                size: 0,
+                                truncated: false,
+                                error: Some(e),
+                            },
+                        },
+                        None => AgentMsg::FileText {
+                            id,
+                            path,
+                            text: String::new(),
+                            size: 0,
+                            truncated: false,
+                            error: Some("каталог сессии неизвестен".into()),
+                        },
+                    };
+                    let _ = out.send(msg);
                 });
             }
             ServerMsg::Start {
@@ -1194,6 +1271,16 @@ async fn session(agent: &Arc<Agent>, ws: Ws, rx: &mut mpsc::UnboundedReceiver<Ag
     {
         return;
     }
+    // Открыта ли правая панель файлов и закреплена ли — тоже помнит агент,
+    // чтобы панель стояла одинаково во всех браузерах и на всех устройствах.
+    let state = agent.files.lock().unwrap().state();
+    if sink
+        .send(text_msg(&AgentMsg::FilesState { state }))
+        .await
+        .is_err()
+    {
+        return;
+    }
     // Место прокрутки списка сессий тоже живёт у агента: после перезапуска
     // сервера он узнаёт его отсюда, а панель открывает список там же, где его
     // оставили.
@@ -1388,6 +1475,7 @@ async fn run(cfg: Config) {
         drafts: Mutex::new(drafts::Store::open()),
         launch: Mutex::new(launch::Store::open()),
         liststate: Mutex::new(liststate::Store::open()),
+        files: Mutex::new(files::state::Store::open()),
         push: Mutex::new(push::Store::open()),
         scroll: Mutex::new(scroll::Store::open()),
         started: util::now_ms(),

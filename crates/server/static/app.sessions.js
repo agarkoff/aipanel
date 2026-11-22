@@ -1506,6 +1506,8 @@ function select(agent, session, sub, item) {
   clearTasks();
   // Подагенты относятся к прежней сессии: их карточки и открытая панель тоже.
   resetSubagentView();
+  // Файлы проекта — тоже: у новой сессии свой каталог и свои вкладки.
+  resetFilesView();
   // В поле — черновик открытой сессии, а не текст предыдущей.
   loadDraft();
   clearTimeout(copyIdTimer);
@@ -1540,6 +1542,8 @@ function select(agent, session, sub, item) {
   send({ t: 'favorites', agent, session });
   renderSessions();
   renderHeader();
+  // Панель файлов помнит агент: открываем её, если так оставили на компьютере.
+  applyFilesAgents();
   // Поле уже видно: черновик сессии может быть многострочным, и высоту ему
   // нужно посчитать сейчас, а не при первом нажатии клавиши.
   autoGrow();
@@ -1570,6 +1574,7 @@ function closeView(keepUrl) {
   clearPrompts();
   clearTasks();
   resetSubagentView();
+  resetFilesView();
   resetPin();
   resetOlder();
   send({ t: 'unwatch' });

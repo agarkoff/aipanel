@@ -51,6 +51,9 @@ struct AgentEntry {
     /// агента, сервер только передаёт его браузерам.
     pins: Vec<String>,
     closed: Vec<String>,
+    /// Открыта ли правая панель файлов и закреплена ли она: тоже состояние
+    /// агента, сервер только передаёт его браузерам.
+    files: aipanel_proto::FilesState,
 }
 
 struct BrowserEntry {
@@ -145,6 +148,7 @@ impl Inner {
                     "limits": a.limits,
                     "pins": a.pins,
                     "closed": a.closed,
+                    "files": a.files,
                 })
             })
             .collect();
@@ -607,6 +611,7 @@ mod tests {
             limits: Vec::new(),
             pins: Vec::new(),
             closed: Vec::new(),
+            files: aipanel_proto::FilesState::default(),
         }
     }
 
@@ -645,6 +650,127 @@ mod tests {
             serde_json::from_str(&app.lock().agents_json("alice")).unwrap();
         assert_eq!(json["agents"][0]["pins"][0], "claude:a");
         assert_eq!(json["agents"][0]["closed"][0], "dir:c:\\api");
+    }
+
+    #[test]
+    fn files_state_reaches_browsers_and_agents() {
+        let (btx, mut brx) = mpsc::channel::<String>(8);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(8);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::FilesStateSet {
+                open: true,
+                pinned: true,
+            },
+        );
+        // Панель видит своё состояние сразу: следующее обновление списка агентов
+        // не должно откатить нажатие до ответа агента.
+        let sent = brx.try_recv().expect("нет рассылки браузерам");
+        let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(json["agents"][0]["files"]["open"], true);
+        assert_eq!(json["agents"][0]["files"]["pinned"], true);
+        // Диск есть только у агента: состояние уходит ему на хранение.
+        match arx.try_recv().unwrap() {
+            ServerMsg::FilesStateSet { state } => {
+                assert!(state.open && state.pinned);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn files_tree_goes_to_the_browser_that_asked() {
+        let (btx, mut brx) = mpsc::channel::<String>(4);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Files {
+                id: "files:1".into(),
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+                path: "src".into(),
+            },
+        );
+        let cmd = match arx.try_recv().unwrap() {
+            ServerMsg::Files { id, session, path } => {
+                assert_eq!(session, "opencode:s1");
+                assert_eq!(path, "src");
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(app.lock().pending.len(), 1);
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Files {
+                id: cmd,
+                path: "src".into(),
+                entries: vec![aipanel_proto::FileEntry {
+                    name: "main.rs".into(),
+                    path: "src/main.rs".into(),
+                    dir: false,
+                    size: 12,
+                }],
+                error: None,
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("\"t\":\"files\""));
+        assert!(out.contains("\"id\":\"files:1\""));
+        assert!(out.contains("src/main.rs"));
+        assert!(app.lock().pending.is_empty());
     }
 
     #[test]

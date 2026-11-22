@@ -179,6 +179,32 @@ pub struct DirEntry {
     pub path: String,
 }
 
+/// Файл или папка в дереве проекта открытой сессии. Путь относительный: агент
+/// считает его от каталога сессии и не выпускает за его пределы, поэтому в
+/// сообщении нет ни диска, ни домашнего каталога.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    /// Путь от каталога сессии, разделитель — `/`.
+    pub path: String,
+    /// Папка (раскрывается) или файл (открывается вкладкой).
+    pub dir: bool,
+    /// Размер файла в байтах; у папки — 0.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub size: u64,
+}
+
+/// Состояние правой панели файлов проекта: открыта ли она и закреплена ли.
+/// Хранится у агента (`files.json`), поэтому панель стоит одинаково во всех
+/// браузерах и на всех устройствах и переживает перезапуск.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesState {
+    #[serde(default)]
+    pub open: bool,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
 /// Модель, доступная в сессии opencode. Панель показывает их списком по `/models`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelInfo {
@@ -489,6 +515,38 @@ pub enum AgentMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Содержимое папки проекта открытой сессии: и папки, и файлы. `path` —
+    /// от каталога сессии, пустой — сам каталог.
+    Files {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        path: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        entries: Vec<FileEntry>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Текст файла проекта, открытого вкладкой в панели. `truncated` — файл
+    /// длиннее предела показа, в `text` его начало.
+    FileText {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        path: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+        #[serde(default, skip_serializing_if = "is_zero_u64")]
+        size: u64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        truncated: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Состояние правой панели файлов, сохранённое у агента. Приходит после
+    /// `Hello` и после каждого изменения, как и состояние списка сессий.
+    FilesState {
+        #[serde(default)]
+        state: FilesState,
+    },
     Result {
         id: String,
         ok: bool,
@@ -780,6 +838,15 @@ pub const MAX_MODEL_RECENTS: usize = 5;
 
 /// Наибольшая длина ключа проекта: `repo:<адрес>` или `dir:<путь>`.
 pub const MAX_PROJECT_KEY: usize = 512;
+
+/// Сколько записей агент отдаёт в одном каталоге проекта. Дерево остаётся
+/// отзывчивым, а сообщение помещается в WebSocket.
+pub const MAX_FILE_ENTRIES: usize = 2000;
+
+/// Наибольший размер файла, который панель показывает вкладкой. Больше — уже
+/// не просмотр, а передача файла: строка сообщения выросла бы на экранировании,
+/// и такое надо открывать инструментом сессии, а не в панели.
+pub const MAX_FILE_BYTES: u64 = 512 << 10;
 
 /// Подписка устройства на push-уведомления (Web Push): адрес у push-службы
 /// браузера и ключи, которыми шифруется уведомление. Это `PushSubscription.toJSON()`
@@ -1417,6 +1484,29 @@ pub enum ServerMsg {
         id: String,
         #[serde(default)]
         path: String,
+    },
+    /// Прислать содержимое папки `path` проекта сессии `session`: и папки, и
+    /// файлы. Путь считается от каталога сессии, `..` и абсолютные не
+    /// принимаются. Ответ — `AgentMsg::Files`.
+    Files {
+        id: String,
+        session: String,
+        #[serde(default)]
+        path: String,
+    },
+    /// Прислать текст файла `path` проекта сессии `session` для вкладки панели.
+    /// Ответ — `AgentMsg::FileText`.
+    ReadFile {
+        id: String,
+        session: String,
+        #[serde(default)]
+        path: String,
+    },
+    /// Сохранить состояние правой панели файлов (открыта, закреплена) на машине
+    /// агента. Ответа нет: состояние агент присылает при подключении и после
+    /// каждого изменения, как и список сессий.
+    FilesStateSet {
+        state: FilesState,
     },
     /// Переключить сессию `session` на модель `provider`/`model`.
     SetModel {

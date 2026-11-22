@@ -86,6 +86,7 @@ setInterval(() => {
 function renderHeader() {
   renderTurn();
   refreshCallTimers();
+  syncFilesButton();
   // Сессию могли убрать из списка, пока правили её имя: поле больше не к чему.
   if (renaming && renaming.place === 'header' && !current()) dropRename();
   const cur = current();
@@ -168,7 +169,8 @@ function renderHeader() {
   const canSend = agent.online && session.delivery !== 'none';
   // Панель подагента — только просмотр: поле ввода пишет в сессию, а не
   // подагенту, поэтому на время панели оно скрыто. Вернуться к письму — «К сессии».
-  $('composer').hidden = Boolean(subDrawer);
+  // Файл проекта — тоже только чтение, поэтому поле скрыто и на время вкладки.
+  $('composer').hidden = Boolean(subDrawer || fileTab);
   $('text').disabled = !canSend;
   $('send').disabled = !canSend;
   // Скрепка сохраняет файл на машине агента, поэтому без отправки она не нужна.

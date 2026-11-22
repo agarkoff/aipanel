@@ -98,6 +98,8 @@ function connect() {
     // Параметры запуска тоже могли измениться: их помнит агент.
     launchPrefs.clear();
     launchPrefsAsks.clear();
+    // Дерево файлов проекта могло измениться, пока панель была без связи.
+    reloadFilesOnReconnect();
     if (selected) {
       send({ t: 'watch', agent: selected.agent, session: selected.session });
       // Открыта панель подагента: её ленту тоже просим заново.
@@ -135,6 +137,7 @@ function onMessage(msg) {
     restoreListPlace();
     renderHeader();
     renderWho();
+    applyFilesAgents();
     // Сессию могли удалить в другой вкладке: её ленты больше нет.
     const open = selected && agents.find((a) => a.name === selected.agent);
     if (open && !open.sessions.some((s) => s.key === selected.session)) closeView();
@@ -207,6 +210,10 @@ function onMessage(msg) {
     onLaunchPrefs(agent);
   } else if (msg.t === 'dirs') {
     onDirsResult(msg);
+  } else if (msg.t === 'files') {
+    onFilesResult(msg);
+  } else if (msg.t === 'file_text') {
+    onFileText(msg);
   } else if (msg.t === 'result') {
     if (onPushResult(msg)) return;
     if (launchId && msg.id === launchId) onLaunchResult(msg);
@@ -232,7 +239,9 @@ function onMessage(msg) {
     // которую панель повторяет при каждом запуске. Подсказку на них не
     // показываем — раньше здесь стояло «Доставлено агенту.», и на телефоне
     // оно всплывало внизу списка сессий при старте.
-    else onDirsError(msg.id, msg.error);
+    else if (!onFileTextError(msg.id, msg.error) && !onFilesError(msg.id, msg.error)) {
+      onDirsError(msg.id, msg.error);
+    }
   } else if (msg.t === 'attach_ready') {
     onAttachReady(msg);
   } else if (msg.t === 'attach_progress') {

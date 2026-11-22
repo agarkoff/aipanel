@@ -7,9 +7,9 @@ use std::{
 };
 
 use aipanel_proto::{
-    AgentMsg, PushSub, ServerMsg, IMAGE_MIMES, MAX_CLOSED_PROJECTS, MAX_FAVORITES, MAX_IMAGE_BYTES,
-    MAX_ITEM_ID, MAX_MODEL_RECENTS, MAX_PINS, MAX_PUSH_SUBS, MAX_SCREENS, MAX_SCREEN_BYTES,
-    MAX_SEARCH_HITS, MAX_SEARCH_TEXT,
+    AgentMsg, PushSub, ServerMsg, IMAGE_MIMES, MAX_CLOSED_PROJECTS, MAX_FAVORITES, MAX_FILE_BYTES,
+    MAX_FILE_ENTRIES, MAX_IMAGE_BYTES, MAX_ITEM_ID, MAX_MODEL_RECENTS, MAX_PINS, MAX_PUSH_SUBS,
+    MAX_SCREENS, MAX_SCREEN_BYTES, MAX_SEARCH_HITS, MAX_SEARCH_TEXT,
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
@@ -138,6 +138,7 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
                 limits,
                 pins: Vec::new(),
                 closed: Vec::new(),
+                files: aipanel_proto::FilesState::default(),
             },
         );
         inner.broadcast_agents();
@@ -231,6 +232,12 @@ pub(crate) fn on_agent_msg(
             if let Some(a) = inner.agents.get_mut(&(owner.to_owned(), agent.to_owned())) {
                 a.pins = pins;
                 a.closed = closed;
+            }
+            inner.broadcast_agents();
+        }
+        AgentMsg::FilesState { state } => {
+            if let Some(a) = inner.agents.get_mut(&(owner.to_owned(), agent.to_owned())) {
+                a.files = state;
             }
             inner.broadcast_agents();
         }
@@ -575,6 +582,61 @@ pub(crate) fn on_agent_msg(
                             json!({
                                 "t": "dirs", "id": p.id, "path": path,
                                 "entries": entries, "error": error,
+                            })
+                            .to_string(),
+                        );
+                    }
+                }
+            }
+        }
+        AgentMsg::Files {
+            id,
+            path,
+            mut entries,
+            error,
+        } => {
+            entries.truncate(MAX_FILE_ENTRIES);
+            // Ответ только тому браузеру, который раскрыл папку: дерево проекта
+            // ни к какой рассылке не относится.
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if allowed {
+                if let Some(p) = inner.pending.remove(&id) {
+                    if let Some(b) = inner.browsers.get(&p.browser) {
+                        let _ = b.tx.try_send(
+                            json!({
+                                "t": "files", "id": p.id, "path": path,
+                                "entries": entries, "error": error,
+                            })
+                            .to_string(),
+                        );
+                    }
+                }
+            }
+        }
+        AgentMsg::FileText {
+            id,
+            path,
+            text,
+            size,
+            truncated,
+            error,
+        } => {
+            let text = truncate(text, usize::try_from(MAX_FILE_BYTES).unwrap_or(usize::MAX));
+            // Текст файла — только тому браузеру, который открыл вкладку.
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if allowed {
+                if let Some(p) = inner.pending.remove(&id) {
+                    if let Some(b) = inner.browsers.get(&p.browser) {
+                        let _ = b.tx.try_send(
+                            json!({
+                                "t": "file_text", "id": p.id, "path": path, "text": text,
+                                "size": size, "truncated": truncated, "error": error,
                             })
                             .to_string(),
                         );

@@ -236,6 +236,15 @@ function treeGlyph(kind) {
     path.setAttribute('stroke-width', '1.2');
     path.setAttribute('stroke-linejoin', 'round');
     path.setAttribute('stroke-linecap', 'round');
+  } else if (kind === 'file') {
+    // Лист бумаги с загнутым углом: цвет как у текста, чтобы в тёмной теме
+    // значок не оставался тёмным пятном.
+    path.setAttribute('d', 'M4 1.7h5.1L12.3 4.9v9.4H4zM9.1 1.7v3.2h3.2');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.1');
+    path.setAttribute('stroke-linejoin', 'round');
+    path.setAttribute('stroke-linecap', 'round');
   } else {
     // Жёлтая папка проводника: цвет не зависит от темы, как в Windows.
     path.setAttribute(

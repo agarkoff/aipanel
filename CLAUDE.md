@@ -29,6 +29,7 @@ node tests/ui/rename.mjs                      # если менялось пер
 node tests/ui/sessions.mjs                    # если менялся список сессий
 node tests/ui/search.mjs                      # если менялся поиск по переписке
 node tests/ui/scroll.mjs                      # если менялось место чтения (прокрутка)
+node tests/ui/files.mjs                       # если менялись панель файлов и её вкладки
 node tests/ui/releases.mjs                    # если менялись Release Notes и шапка
 node tests/e2e/real.mjs                       # если менялись агент, сервер или протокол
 node tests/hl.mjs                             # если менялся hl.js (подсветка)

@@ -995,6 +995,270 @@ input, textarea, select {
   .sub-view { left: 0; width: auto; border-left: 0; box-shadow: none; }
   .sub-view-back-label { display: none; }
 }
+
+/* Кнопка панели файлов в шапке сессии — рядом со звездой избранного. */
+.files-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.files-btn[hidden] { display: none; }
+.files-btn:hover { background: var(--bg); color: var(--text); }
+.files-btn.on { color: var(--accent); }
+
+/* Правая панель файлов проекта — как окно проекта в IDEA. Без закрепа она
+   выезжает поверх ленты справа; с закрепом становится колонкой. */
+.files-view {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  width: min(320px, 72%);
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: -10px 0 30px rgba(0, 0, 0, .14);
+}
+.files-view[hidden] { display: none; }
+.files-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.files-titles { flex: 1; min-width: 0; padding: 0 2px; }
+.files-title {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.files-meta {
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.files-back,
+.files-pin,
+.files-refresh,
+.files-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.files-back { display: none; }
+/* Вкладка файла на компьютере тоже возвращается к ленте: закрывать по одной —
+   не единственный способ выйти из чтения. */
+.file-back-btn { display: inline-flex; }
+.files-back svg,
+.files-pin svg,
+.files-refresh svg,
+.files-close svg { width: 15px; height: 15px; }
+.files-back:hover,
+.files-pin:hover,
+.files-refresh:hover,
+.files-close:hover { background: var(--bg); color: var(--text); }
+.files-pin[aria-pressed="true"] { color: var(--accent); }
+.files-tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0 10px;
+  font-size: 13px;
+}
+.files-tree .tree-row {
+  min-height: 27px;
+  padding-right: 6px;
+  border-radius: 0;
+  cursor: pointer;
+}
+.files-tree .tree-row.current { background: var(--tool); }
+.files-tree .tree-row.current .tree-name { font-weight: 600; }
+.files-tree .tree-row.opened .tree-name { color: var(--text); }
+/* Размер файла — справа от имени, как в дереве проекта IDEA. */
+.file-size {
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Открытые файлы — вкладки над лентой сессии: на компьютере справа, на
+   телефоне на весь блок ленты. */
+.file-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+.file-view[hidden] { display: none; }
+.file-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.file-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.file-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 230px;
+  min-height: 30px;
+  padding: 0 4px 0 10px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+.file-tab:hover { background: var(--tool); color: var(--text); }
+.file-tab.active { background: var(--bg); border-color: var(--line); color: var(--text); }
+.file-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.file-tab-x {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.file-tab-x svg { width: 11px; height: 11px; }
+.file-tab-x:hover { background: var(--panel); color: var(--text); }
+.file-tab.active .file-tab-x:hover { background: var(--tool); }
+.file-meta {
+  flex: none;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.file-body > .empty { margin: auto; padding: 12px; }
+.file-body > .empty.error { color: var(--wait); }
+.file-code {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 0 24px;
+  font: 12.5px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  tab-size: 4;
+}
+.code-line { display: flex; min-width: max-content; }
+.code-num {
+  flex: none;
+  min-width: 38px;
+  padding: 0 10px 0 8px;
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+  /* При горизонтальной прокрутке номера остаются у левого края, как в IDE. */
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg);
+}
+.code-text { white-space: pre; padding-right: 18px; }
+.file-cut { padding: 8px 12px; color: var(--muted); font-size: 12px; }
+
+/* Открытый файл занимает место ленты, а закреплённая панель остаётся
+   колонкой справа: лента скрыта, вкладки и дерево делят ширину. */
+.feed-wrap.file-open #feed { display: none; }
+.feed-wrap.file-open .to-end { display: none; }
+.app.file-open .pin { display: none; }
+/* Панель выехала поверх ленты: закреп сообщения ведёт в скрытую ленту. */
+.app.files-cover .pin { display: none; }
+@media (min-width: 1200px) {
+  .feed-wrap.files-pinned { flex-direction: row; }
+  .feed-wrap.files-pinned #feed { min-width: 0; }
+  .feed-wrap.files-pinned .files-view {
+    position: static;
+    inset: auto;
+    flex: none;
+    width: 300px;
+    box-shadow: none;
+  }
+}
+
+/* Телефон: панель файлов и вкладки занимают весь блок ленты, панель
+   выезжает от правого края с кнопкой возврата. */
+@media (max-width: 760px) {
+  .files-btn { width: 40px; height: 40px; }
+  .files-view { left: 0; width: auto; border-left: 0; box-shadow: none; }
+  .files-head { padding: 4px 8px; }
+  .files-back { display: inline-flex; width: 40px; height: 40px; }
+  .files-back svg { width: 18px; height: 18px; }
+  /* На телефоне места для колонки нет: панель всегда выезжает. */
+  .files-pin { display: none; }
+  .files-refresh, .files-close { width: 40px; height: 40px; }
+  .files-tree .tree-row { min-height: 28px; }
+  .files-tree .tree-twist { width: 18px; height: 18px; }
+  .file-view { border-left: 0; }
+  .file-head { padding: 2px 4px; }
+  .file-tab { min-height: 38px; max-width: 56vw; }
+  .file-tab-x { width: 28px; height: 28px; }
+  .file-tab-x svg { width: 13px; height: 13px; }
+  .file-meta { padding: 4px 10px; }
+  .file-code { font-size: 11.5px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .code-num { min-width: 32px; }
+}
 .item { max-width: 900px; width: 100%; margin: 0 auto; }
 /* Подсветка сообщения, к которому перешли по закрепу. */
 .item.flash { border-radius: 10px; animation: pin-flash 1.6s ease-out; }

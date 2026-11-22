@@ -1,0 +1,533 @@
+// Проверка правой панели файлов в настоящем браузере: index.html, style.css и
+// части панели берутся из crates/server/static, а сервер и агент заменены
+// заглушкой (WebSocket и /api/me подменяются до загрузки панели). Тест смотрит
+// на главное: дерево приходит от агента, папка раскрывается, файл открывается
+// вкладкой с подсветкой и номерами строк, панель закрывается, закреп делает её
+// колонкой, а на телефоне она занимает весь блок ленты.
+//
+// Запуск: node tests/ui/files.mjs
+// Нужен установленный Chrome (или Edge); путь можно задать в CHROME_PATH.
+// Без браузера тест пропускается с кодом 0.
+
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const STATIC = path.join(ROOT, 'crates/server/static');
+
+function findChrome() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].filter(Boolean);
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+const chromePath = findChrome();
+if (!chromePath) {
+  console.log('Chrome не найден: тест панели файлов пропущен (задайте путь в CHROME_PATH).');
+  process.exit(0);
+}
+
+// ---------------------------------------------------------------- данные
+
+const now = Date.now();
+const WORK = 'C:\\work\\api';
+
+const sessions = () => [
+  {
+    key: 'opencode:a',
+    tool: 'opencode',
+    title: 'Панель файлов',
+    cwd: WORK,
+    status: 'idle',
+    live: true,
+    updated_at: now,
+    delivery: 'api',
+  },
+];
+
+// Дерево, каким его прислал бы агент: пути относительные, разделитель `/`.
+const TREES = {
+  '': [
+    { name: 'src', path: 'src', dir: true, size: 0 },
+    { name: 'README.md', path: 'README.md', dir: false, size: 12 },
+  ],
+  src: [
+    { name: 'lib.rs', path: 'src/lib.rs', dir: false, size: 30 },
+    { name: 'main.rs', path: 'src/main.rs', dir: false, size: 40 },
+  ],
+};
+
+const TEXT = {
+  'src/main.rs': 'fn main() {\n    println!("hi");\n}\n',
+  'src/lib.rs': 'pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n',
+  'README.md': '# Проект\n',
+};
+
+// ---------------------------------------------------------------- заглушка
+
+const stub = `
+(() => {
+  const sent = [];
+  const state = { open: false, pinned: false };
+  let sessions = [];
+  const trees = ${JSON.stringify(TREES)};
+  const texts = ${JSON.stringify(TEXT)};
+  class FakeSocket {
+    static OPEN = 1;
+    constructor() {
+      this.readyState = 0;
+      window.__socket = this;
+      setTimeout(() => {
+        this.readyState = 1;
+        if (this.onopen) this.onopen();
+      }, 0);
+    }
+    send(text) {
+      const msg = JSON.parse(text);
+      sent.push(msg);
+      if (msg.t === 'files') {
+        this.emit({ t: 'files', id: msg.id, path: msg.path, entries: trees[msg.path] || [], error: null });
+      } else if (msg.t === 'read_file') {
+        const text = texts[msg.path];
+        this.emit(text === undefined
+          ? { t: 'file_text', id: msg.id, path: msg.path, text: '', size: 0, truncated: false, error: 'не найдено: ' + msg.path }
+          : { t: 'file_text', id: msg.id, path: msg.path, text, size: text.length, truncated: false, error: null });
+      } else if (msg.t === 'files_state_set') {
+        state.open = msg.open;
+        state.pinned = msg.pinned;
+        this.emitAgents();
+      }
+    }
+    close() { this.readyState = 3; }
+    emit(msg) { if (this.onmessage) this.onmessage({ data: JSON.stringify(msg) }); }
+    emitAgents() {
+      this.emit({
+        t: 'agents',
+        agents: [{
+          name: 'pc', online: true, os: 'windows', version: '19.22.0',
+          limits: [], pins: [], closed: [], files: { open: state.open, pinned: state.pinned },
+          sessions,
+        }],
+      });
+    }
+  }
+  window.WebSocket = FakeSocket;
+  window.__send = (list) => {
+    sessions = list;
+    window.__socket.emitAgents();
+  };
+  window.__sent = sent;
+  window.__state = state;
+  window.fetch = (url, opts) =>
+    String(url) === '/api/me'
+      ? Promise.resolve(new Response(JSON.stringify({ user: 'owner', version: 'test' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }))
+      : new Response('', { status: 404 });
+})();
+`;
+
+const fixture = fs
+  .readFileSync(path.join(STATIC, 'index.html'), 'utf8')
+  .replace('<script src="/hl.js"></script>', `<script>${stub}</script>\n<script src="/hl.js"></script>`);
+
+// ---------------------------------------------------------------- страница
+
+const assets = new Map([
+  ['/md.js', 'text/javascript; charset=utf-8'],
+  ['/hl.js', 'text/javascript; charset=utf-8'],
+  ['/suggest.js', 'text/javascript; charset=utf-8'],
+  ['/style.css', 'text/css; charset=utf-8'],
+  ['/icon.svg', 'image/svg+xml'],
+  ['/icon-192.png', 'image/png'],
+]);
+for (const name of fs.readdirSync(STATIC).filter((f) => /^app\..*\.js$/.test(f))) {
+  assets.set(`/${name}`, 'text/javascript; charset=utf-8');
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://127.0.0.1');
+  if (url.pathname === '/' || url.pathname === '/index.html') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(fixture);
+    return;
+  }
+  const type = assets.get(url.pathname);
+  if (!type) {
+    res.writeHead(404).end();
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': type }).end(fs.readFileSync(path.join(STATIC, url.pathname.slice(1))));
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const pageUrl = `http://127.0.0.1:${server.address().port}/`;
+
+// ---------------------------------------------------------------- браузер
+
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'aipanel-ui-'));
+const chrome = spawn(
+  chromePath,
+  [
+    '--headless=new',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-gpu',
+    ...(process.platform === 'linux' ? ['--disable-dev-shm-usage'] : []),
+    ...(process.platform === 'linux' && process.getuid && process.getuid() === 0 ? ['--no-sandbox'] : []),
+    '--window-size=1280,900',
+    'about:blank',
+  ],
+  { stdio: 'ignore' },
+);
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function devtoolsPort() {
+  const file = path.join(profile, 'DevToolsActivePort');
+  for (let i = 0; i < 100; i++) {
+    if (fs.existsSync(file)) {
+      const port = Number(fs.readFileSync(file, 'utf8').split('\n')[0]);
+      if (port) return port;
+    }
+    await sleep(100);
+  }
+  throw new Error('браузер не открыл порт отладки');
+}
+
+const port = await devtoolsPort();
+let page = null;
+for (let i = 0; i < 50 && !page; i++) {
+  try {
+    const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    page = list.find((p) => p.type === 'page');
+  } catch {}
+  if (!page) await sleep(100);
+}
+if (!page) throw new Error('не нашёл вкладку браузера');
+
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => {
+  ws.onopen = resolve;
+  ws.onerror = () => reject(new Error('нет соединения с браузером'));
+});
+
+let seq = 0;
+const pending = new Map();
+const pageErrors = [];
+ws.onmessage = (ev) => {
+  const msg = JSON.parse(ev.data);
+  if (msg.method === 'Runtime.exceptionThrown') {
+    pageErrors.push(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text);
+  }
+  if (msg.id && pending.has(msg.id)) {
+    const p = pending.get(msg.id);
+    pending.delete(msg.id);
+    msg.error ? p.reject(new Error(JSON.stringify(msg.error))) : p.resolve(msg.result);
+  }
+};
+const send = (method, params = {}) =>
+  new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+
+async function evaluate(expression) {
+  const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails));
+  return r.result.value;
+}
+
+async function waitFor(expression, ms = 5000) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (await evaluate(expression)) return true;
+    await sleep(50);
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- проверки
+
+const failures = [];
+function check(name, ok, details) {
+  console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}${ok || details === undefined ? '' : ` — ${JSON.stringify(details)}`}`);
+  if (!ok) failures.push(name);
+}
+
+// Видимое дерево: путь и тип каждой строки в порядке показа.
+const treeView = `[...document.querySelectorAll('#files-tree .tree-row')].map((r) => ({
+  path: r.dataset.path,
+  dir: r.dataset.dir === '1',
+  open: r.getAttribute('aria-expanded'),
+}))`;
+
+const clickRow = (selector, text) =>
+  evaluate(`(() => {
+    const row = [...document.querySelectorAll(${JSON.stringify(selector)})]
+      .find((r) => r.textContent.trim().startsWith(${JSON.stringify(text)}));
+    if (!row) return false;
+    row.click();
+    return true;
+  })()`);
+
+try {
+  await send('Page.enable');
+  await send('Runtime.enable');
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 1280,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await send('Page.navigate', { url: pageUrl });
+  const booted = await waitFor(`!!window.__socket && !!document.getElementById('sessions')`);
+  check('панель загрузилась', booted);
+  await evaluate(`window.__send(${JSON.stringify(sessions())})`);
+  const ready = await waitFor(`document.querySelectorAll('#sessions .session-row').length === 1`);
+  check('список сессий отрисован', ready);
+
+  await evaluate(`document.querySelector('#sessions .session').click()`);
+  await sleep(150);
+  check(
+    'кнопка файлов видна у открытой сессии',
+    await evaluate(`!document.getElementById('files-btn').hidden`),
+  );
+  check(
+    'панель закрыта, пока её не открыли',
+    await evaluate(`document.getElementById('files-view').hidden`),
+  );
+
+  // Открытие панели: у агента спрашивается корень проекта.
+  await evaluate(`document.getElementById('files-btn').click()`);
+  await sleep(150);
+  const asked = await evaluate(
+    `window.__sent.filter((m) => m.t === 'files').map((m) => m.path)`,
+  );
+  check('панель спросила корень проекта', JSON.stringify(asked) === JSON.stringify(['']), asked);
+  const roots = await evaluate(treeView);
+  check(
+    'в дереве папки и файлы, папка раскрыта кликом',
+    JSON.stringify(roots.map((r) => r.path)) === JSON.stringify(['src', 'README.md']) &&
+      roots[0].dir &&
+      !roots[1].dir,
+    roots,
+  );
+
+  // Раскрытие папки: путь относительный, без диска.
+  await clickRow('#files-tree .tree-row', 'src');
+  await sleep(150);
+  const expanded = await evaluate(treeView);
+  check(
+    'папка раскрывается, внутри свои файлы',
+    JSON.stringify(expanded.map((r) => r.path)) ===
+      JSON.stringify(['src', 'src/lib.rs', 'src/main.rs', 'README.md']) &&
+      expanded[0].open === 'true',
+    expanded,
+  );
+  const nested = await evaluate(
+    `window.__sent.filter((m) => m.t === 'files').map((m) => m.path)`,
+  );
+  check('содержимое папки спрошено по относительному пути', nested.includes('src'), nested);
+
+  // Файл открывается вкладкой: текст, номера строк и подсветка.
+  await clickRow('#files-tree .tree-row', 'main.rs');
+  await sleep(200);
+  const tab = await evaluate(`(() => {
+    const view = document.getElementById('file-view');
+    const lines = [...document.querySelectorAll('#file-body .code-line')];
+    return {
+      hidden: view.hidden,
+      tabs: [...document.querySelectorAll('#file-tabs .file-tab')].map((t) => t.textContent.trim()),
+      active: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
+      nums: lines.map((l) => l.querySelector('.code-num').textContent.trim()),
+      text: lines.map((l) => l.querySelector('.code-text').textContent).join('\\n'),
+      highlighted: Boolean(document.querySelector('#file-body .hl-k')),
+      feedHidden: getComputedStyle(document.getElementById('feed')).display === 'none',
+      dockHidden: document.getElementById('files-view').hidden,
+    };
+  })()`);
+  check('файл открылся вкладкой', !tab.hidden && tab.tabs.length === 1, tab);
+  check('вкладка подписана именем файла', tab.tabs[0] === 'main.rs', tab.tabs);
+  check('номера строк идут с единицы', tab.nums.join(',') === '1,2,3,4', tab.nums);
+  check('текст файла на месте', tab.text === 'fn main() {\n    println!("hi");\n}\n', tab.text);
+  check('ключевые слова подсвечены', tab.highlighted);
+  check('лента уступила место файлу', tab.feedHidden);
+  check('выезжающая панель убралась, когда файл открыли', tab.dockHidden);
+
+  // Вторая вкладка и переключение: панель открываем снова, файл — другой.
+  await evaluate(`document.getElementById('files-btn').click()`);
+  await sleep(100);
+  await clickRow('#files-tree .tree-row', 'README.md');
+  await sleep(200);
+  const two = await evaluate(`(() => ({
+    tabs: [...document.querySelectorAll('#file-tabs .file-tab')].map((t) => t.textContent.trim()),
+    active: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
+    text: document.querySelector('#file-body .code-text')?.textContent || '',
+  }))()`);
+  check('второй файл стал второй вкладкой', two.tabs.join(',') === 'main.rs,README.md', two.tabs);
+  check('активна только что открытая вкладка', two.active === 'README.md', two);
+  await evaluate(`[...document.querySelectorAll('#file-tabs .file-tab')]
+    .find((t) => t.textContent.trim() === 'main.rs').click()`);
+  await sleep(100);
+  check(
+    'переключение вкладки возвращает свой текст',
+    (await evaluate(`document.querySelector('#file-body .code-text').textContent`)) === 'fn main() {',
+  );
+
+  // Замена содержимого активной вкладки при обновлении файла не нужна: закрытие
+  // вкладки оставляет соседнюю, а последняя закрывает панель.
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(100);
+  check(
+    'закрытая вкладка оставляет соседнюю',
+    await evaluate(`[...document.querySelectorAll('#file-tabs .file-tab')].length === 1 &&
+      document.querySelector('#file-tabs .file-tab.active').textContent.trim() === 'README.md'`),
+  );
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(100);
+  check(
+    'последняя вкладка закрывает панель файла',
+    await evaluate(`document.getElementById('file-view').hidden &&
+      getComputedStyle(document.getElementById('feed')).display !== 'none'`),
+  );
+
+  // Закреп: панель становится колонкой и состояние уходит агенту.
+  await evaluate(`document.getElementById('files-btn').click()`);
+  await sleep(100);
+  await evaluate(`document.getElementById('files-pin').click()`);
+  await sleep(100);
+  const pinned = await evaluate(`(() => {
+    const wrap = document.querySelector('.feed-wrap');
+    const dock = document.getElementById('files-view');
+    return {
+      cls: wrap.className,
+      position: getComputedStyle(dock).position,
+      width: Math.round(dock.getBoundingClientRect().width),
+      sent: window.__sent.filter((m) => m.t === 'files_state_set').map((m) => [m.open, m.pinned]),
+      pressed: document.getElementById('files-pin').getAttribute('aria-pressed'),
+    };
+  })()`);
+  check('закреп делает панель колонкой', pinned.position === 'static' && pinned.width === 300, pinned);
+  check('закреп отмечен на кнопке', pinned.pressed === 'true', pinned);
+  check(
+    'состояние панели сохраняется у агента',
+    JSON.stringify(pinned.sent.at(-1)) === JSON.stringify([true, true]),
+    pinned.sent,
+  );
+
+  // Закрытие панели: и закреп, и открытость уходят агенту.
+  await evaluate(`document.getElementById('files-close').click()`);
+  await sleep(100);
+  const closed = await evaluate(`(() => ({
+    hidden: document.getElementById('files-view').hidden,
+    sent: window.__sent.filter((m) => m.t === 'files_state_set').map((m) => [m.open, m.pinned]),
+  }))()`);
+  check('панель закрылась кнопкой', closed.hidden);
+  check(
+    'закрытие панели тоже сохранено',
+    JSON.stringify(closed.sent.at(-1)) === JSON.stringify([false, true]),
+    closed.sent,
+  );
+
+  // Телефон: панель на весь блок ленты, закрепа нет, кнопка «К сессии» есть.
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 390,
+    height: 780,
+    deviceScaleFactor: 2,
+    mobile: true,
+  });
+  await sleep(150);
+  await evaluate(`document.getElementById('files-btn').click()`);
+  await sleep(150);
+  const phone = await evaluate(`(() => {
+    const dock = document.getElementById('files-view');
+    const wrap = document.querySelector('.feed-wrap').getBoundingClientRect();
+    const rect = dock.getBoundingClientRect();
+    return {
+      width: Math.round(rect.width),
+      wrap: Math.round(wrap.width),
+      pin: getComputedStyle(document.getElementById('files-pin')).display,
+      back: getComputedStyle(document.getElementById('files-back')).display,
+      row: Math.round(document.querySelector('#files-tree .tree-row').getBoundingClientRect().height),
+    };
+  })()`);
+  check('на телефоне панель во всю ширину ленты', phone.width === phone.wrap, phone);
+  check('на телефоне закрепа нет, а возврат есть', phone.pin === 'none' && phone.back !== 'none', phone);
+  check('строка дерева компактна и попадает под палец', phone.row >= 27 && phone.row <= 30, phone);
+
+  await clickRow('#files-tree .tree-row', 'README.md');
+  await sleep(200);
+  const phoneFile = await evaluate(`(() => {
+    const view = document.getElementById('file-view');
+    const wrap = document.querySelector('.feed-wrap').getBoundingClientRect();
+    return {
+      hidden: view.hidden,
+      width: Math.round(view.getBoundingClientRect().width),
+      wrap: Math.round(wrap.width),
+      tab: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
+    };
+  })()`);
+  check('на телефоне файл занимает весь блок ленты', phoneFile.width === phoneFile.wrap, phoneFile);
+  check('вкладка файла открыта и на телефоне', phoneFile.tab === 'README.md' && !phoneFile.hidden, phoneFile);
+  await evaluate(`document.getElementById('file-back').click()`);
+  await sleep(100);
+  check(
+    '«К сессии» возвращает ленту',
+    await evaluate(`document.getElementById('file-view').hidden &&
+      getComputedStyle(document.getElementById('feed')).display !== 'none'`),
+  );
+
+  check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
+} catch (error) {
+  failures.push(String(error));
+  console.error('Ошибка теста:', error);
+  try {
+    const shot = await send('Page.captureScreenshot', { format: 'png' });
+    const file = path.join(os.tmpdir(), 'aipanel-ui-files-failure.png');
+    fs.writeFileSync(file, Buffer.from(shot.data, 'base64'));
+    console.error('Снимок страницы:', file);
+  } catch {}
+} finally {
+  try {
+    await send('Browser.close');
+  } catch {}
+  await new Promise((resolve) => {
+    if (chrome.exitCode !== null) return resolve();
+    const timer = setTimeout(resolve, 3000);
+    chrome.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+  try {
+    chrome.kill();
+  } catch {}
+  server.close();
+  try {
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch {}
+}
+
+if (failures.length) {
+  console.error(`\nНе прошло проверок: ${failures.length}`);
+  process.exit(1);
+}
+console.log('\nВсе проверки прошли.');
+process.exit(0);

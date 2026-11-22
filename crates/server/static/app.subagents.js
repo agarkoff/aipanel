@@ -173,6 +173,8 @@ function renderSubView() {
 // переключает здесь же: агент шлёт ленту только тому, кто её смотрит.
 function openSubDrawer(id) {
   if (!selected || !id) return;
+  // Файл проекта занимает то же место, что и лента подагента.
+  if (fileTab) closeFileView();
   if (subDrawer === id) {
     renderSubView();
     refreshSubViews();
