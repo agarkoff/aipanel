@@ -717,7 +717,13 @@ function closeFileTab(path) {
     fileTab = next ? next.path : '';
   }
   if (!fileTab) {
+    // Файл открывали из дерева. У выезжающей панели (и на телефоне) вкладка
+    // его скрывала, поэтому закрытие последней возвращает туда, откуда пришли:
+    // к дереву, а не к ленте. К переписке ведёт «К сессии». У закреплённой
+    // колонки дерево и так на месте — там закрытие вкладки открывает ленту.
+    const toTree = !filesColumn();
     closeFileView();
+    if (toTree) showFilesPanel(true);
   } else {
     renderFileTabs();
     renderFileBody();

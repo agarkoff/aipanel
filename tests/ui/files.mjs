@@ -440,8 +440,17 @@ try {
   await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
   await sleep(100);
   check(
-    'последняя вкладка закрывает панель файла',
+    'последняя вкладка возвращает к дереву проекта',
     await evaluate(`document.getElementById('file-view').hidden &&
+      !document.getElementById('files-view').hidden &&
+      document.querySelectorAll('#files-tree .tree-row').length > 0`),
+  );
+  // Дерево закрывается своим крестиком — тогда видна лента.
+  await evaluate(`document.getElementById('files-close').click()`);
+  await sleep(100);
+  check(
+    'закрытие дерева возвращает ленту',
+    await evaluate(`document.getElementById('files-view').hidden &&
       getComputedStyle(document.getElementById('feed')).display !== 'none'`),
   );
 
@@ -523,6 +532,18 @@ try {
   })()`);
   check('на телефоне файл занимает весь блок ленты', phoneFile.width === phoneFile.wrap, phoneFile);
   check('вкладка файла открыта и на телефоне', phoneFile.tab === 'README.md' && !phoneFile.hidden, phoneFile);
+  // Крестик вкладки возвращает дерево, из которого файл открыли.
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(150);
+  check(
+    'крестик на телефоне возвращает дерево файлов',
+    await evaluate(`document.getElementById('file-view').hidden &&
+      !document.getElementById('files-view').hidden &&
+      document.querySelectorAll('#files-tree .tree-row').length > 0`),
+  );
+  // Снова открываем файл: «К сессии» должна вести к переписке, а не в дерево.
+  await clickRow('#files-tree .tree-row', 'README.md');
+  await sleep(200);
   await evaluate(`document.getElementById('file-back').click()`);
   await sleep(100);
   check(
