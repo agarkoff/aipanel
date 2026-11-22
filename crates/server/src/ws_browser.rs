@@ -4,8 +4,9 @@
 use std::{sync::Arc, time::Instant};
 
 use aipanel_proto::{
-    PushSub, ScrollPos, ServerMsg, MAX_ATTACH_BYTES, MAX_AUDIO_BYTES, MAX_DRAFT_TEXT,
-    MAX_FAVORITE_TEXT, MAX_ITEM_ID, MAX_PROJECT_KEY, MAX_PUSH_SUBS, MAX_SEARCH_QUERY,
+    PushSub, ScrollPos, ServerMsg, MAX_ATTACH_BYTES, MAX_ATTACH_CHUNK_BYTES, MAX_AUDIO_BYTES,
+    MAX_DRAFT_TEXT, MAX_FAVORITE_TEXT, MAX_ITEM_ID, MAX_PROJECT_KEY, MAX_PUSH_SUBS,
+    MAX_SEARCH_QUERY,
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
@@ -22,7 +23,7 @@ use crate::{
     auth::{header_str, origin_ok},
     push,
     ws_agent::safe_id,
-    App, BrowserEntry, Inner, Pending, DEAD_AFTER, PING_EVERY,
+    App, BrowserEntry, Inner, Pending, Upload, DEAD_AFTER, PING_EVERY,
 };
 
 pub(crate) const MAX_TEXT: usize = 200_000;
@@ -266,15 +267,30 @@ pub(crate) enum BrowserMsg {
         agent: String,
         audio: String,
     },
-    /// Сохранить вложение в каталог сессии `session`: файл `name` с содержимым
-    /// `data` (base64). Сохраняет агент на машине сессии, а панель получает
-    /// обратно относительный путь и вставляет его в поле ввода.
-    Attach {
+    /// Сохранить вложение в каталог сессии `session`: файл `name` размером
+    /// `size` байт идёт частями — `AttachChunk`, пока не придёт `AttachEnd`.
+    /// Сохраняет агент на машине сессии, а панель получает обратно
+    /// относительный путь и вставляет его в поле ввода.
+    AttachBegin {
         id: String,
         agent: String,
         session: String,
         name: String,
+        size: u64,
+    },
+    /// Очередная часть вложения: `seq` с нуля, `data` — base64.
+    AttachChunk {
+        id: String,
+        seq: u64,
         data: String,
+    },
+    /// Частей больше не будет.
+    AttachEnd {
+        id: String,
+    },
+    /// Вложение отменено: браузер закрыли или передача сорвалась.
+    AttachCancel {
+        id: String,
     },
 }
 
@@ -295,9 +311,10 @@ pub(crate) async fn browser_ws(
     {
         app.lock().origin = Some(origin.to_owned());
     }
-    // Голосовая запись и вложения приходят в base64: 1,2 МБ звука — это 1,6 МБ
-    // строки, 5 МБ файла — около 7 МБ, плюс обёртка сообщения. Остальные команды
-    // браузера много меньше, свой предел у каждой из них есть в обработчике.
+    // Голосовая запись и части вложения приходят в base64: 1,2 МБ звука — это
+    // 1,6 МБ строки, часть вложения — 1,4 МБ. Вложение идёт частями, поэтому
+    // предел сообщения остаётся прежним. Остальные команды браузера много
+    // меньше, свой предел у каждой из них есть в обработчике.
     ws.max_message_size(8 << 20)
         .on_upgrade(move |socket| browser_conn(app, owner, socket))
 }
@@ -355,6 +372,19 @@ pub(crate) async fn browser_conn(app: Arc<App>, owner: String, socket: WebSocket
     inner.unwatch(id);
     inner.browsers.remove(&id);
     inner.pending.retain(|_, p| p.browser != id);
+    // Недописанные вложения: агент должен убрать за ними `.part`, иначе файл
+    // останется в каталоге проекта навсегда.
+    let keys: Vec<(u64, String)> = inner
+        .uploads
+        .keys()
+        .filter(|(b, _)| *b == id)
+        .cloned()
+        .collect();
+    for key in keys {
+        if let Some(up) = inner.uploads.remove(&key) {
+            inner.to_agent(&up.owner, &up.agent, ServerMsg::AttachCancel { id: up.cmd });
+        }
+    }
 }
 
 pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
@@ -1081,12 +1111,12 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 ServerMsg::Transcribe { id: cmd, audio },
             );
         }
-        BrowserMsg::Attach {
+        BrowserMsg::AttachBegin {
             id,
             agent,
             session,
             name,
-            data,
+            size,
         } => {
             // Имя из браузера — только имя файла: путь агент строит сам в
             // каталоге сессии, поэтому разделители и управляющие символы сюда
@@ -1099,30 +1129,138 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 reply(&inner, browser, &id, "некорректное имя файла");
                 return;
             }
-            if data.is_empty() {
+            if size == 0 {
                 reply(&inner, browser, &id, "пустой файл");
                 return;
             }
-            // В base64 файл вырастает на треть: больше предела — это уже не
-            // вложение, а то, чего агент не ждёт.
-            if data.len() as u64 > MAX_ATTACH_BYTES * 4 / 3 + 8 {
-                reply(&inner, browser, &id, "файл слишком большой");
+            if size > MAX_ATTACH_BYTES {
+                reply(
+                    &inner,
+                    browser,
+                    &id,
+                    &format!("файл больше {} МБ", MAX_ATTACH_BYTES >> 20),
+                );
                 return;
             }
+            let key = (browser, id.clone());
+            if inner.uploads.contains_key(&key) {
+                reply(&inner, browser, &id, "вложение уже идёт");
+                return;
+            }
+            let owner = inner
+                .browsers
+                .get(&browser)
+                .map(|b| b.owner.clone())
+                .unwrap_or_default();
             let cmd = format!("{browser}:{}", inner.id());
-            command(
+            let sent = command(
                 &mut inner,
                 browser,
                 id,
                 &agent,
                 cmd.clone(),
-                ServerMsg::Attach {
-                    id: cmd,
+                ServerMsg::AttachBegin {
+                    id: cmd.clone(),
                     session,
                     name,
-                    data,
+                    size,
                 },
             );
+            if sent {
+                inner.uploads.insert(
+                    key,
+                    Upload {
+                        cmd,
+                        owner,
+                        agent,
+                        size,
+                        got: 0,
+                        next_seq: 0,
+                    },
+                );
+            }
+        }
+        BrowserMsg::AttachChunk { id, seq, data } => {
+            let key = (browser, id.clone());
+            let Some(up) = inner.uploads.get(&key) else {
+                reply(&inner, browser, &id, "неизвестное вложение");
+                return;
+            };
+            let (cmd, owner, agent, size, got, next_seq) = (
+                up.cmd.clone(),
+                up.owner.clone(),
+                up.agent.clone(),
+                up.size,
+                up.got,
+                up.next_seq,
+            );
+            if seq != next_seq {
+                abort_upload(&mut inner, &key, "части пришли не по порядку");
+                return;
+            }
+            // Часть распаковываем здесь же: битые данные дальше не идут, а размер
+            // проверяется по файлу, а не по строке base64.
+            let Some(bytes) = aipanel_proto::b64::decode(&data) else {
+                abort_upload(&mut inner, &key, "повреждённая часть вложения");
+                return;
+            };
+            if bytes.is_empty() || bytes.len() > MAX_ATTACH_CHUNK_BYTES {
+                abort_upload(&mut inner, &key, "часть вложения не того размера");
+                return;
+            }
+            let got = got + bytes.len() as u64;
+            if got > size {
+                abort_upload(&mut inner, &key, "частей пришло больше, чем размер файла");
+                return;
+            }
+            if !inner.to_agent(
+                &owner,
+                &agent,
+                ServerMsg::AttachChunk {
+                    id: cmd.clone(),
+                    seq,
+                    data,
+                },
+            ) {
+                inner.pending.remove(&cmd);
+                inner.uploads.remove(&key);
+                reply(&inner, browser, &id, "агент не в сети");
+                return;
+            }
+            if let Some(up) = inner.uploads.get_mut(&key) {
+                up.got = got;
+                up.next_seq = seq + 1;
+            }
+        }
+        BrowserMsg::AttachEnd { id } => {
+            let Some(up) = inner.uploads.remove(&(browser, id.clone())) else {
+                reply(&inner, browser, &id, "неизвестное вложение");
+                return;
+            };
+            if up.got != up.size {
+                inner.pending.remove(&up.cmd);
+                inner.to_agent(&up.owner, &up.agent, ServerMsg::AttachCancel { id: up.cmd });
+                reply(
+                    &inner,
+                    browser,
+                    &id,
+                    &format!("пришло {} из {} байт", up.got, up.size),
+                );
+                return;
+            }
+            // Ожидание ответа остаётся: агент допишет файл и пришлёт `Attached`.
+            if !inner
+                .to_agent(&up.owner, &up.agent, ServerMsg::AttachEnd { id: up.cmd.clone() })
+            {
+                inner.pending.remove(&up.cmd);
+                reply(&inner, browser, &id, "агент не в сети");
+            }
+        }
+        BrowserMsg::AttachCancel { id } => {
+            if let Some(up) = inner.uploads.remove(&(browser, id)) {
+                inner.pending.remove(&up.cmd);
+                inner.to_agent(&up.owner, &up.agent, ServerMsg::AttachCancel { id: up.cmd });
+            }
         }
         BrowserMsg::PushSubscribe { id, sub } => {
             let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
@@ -1202,6 +1340,9 @@ fn reply_ok(inner: &Inner, browser: u64, id: &str) {
     }
 }
 
+/// Отправляет команду браузера агенту и запоминает ожидание ответа. `false` —
+/// команда не ушла (нет доступа или агент не в сети): браузеру уже отправлена
+/// причина.
 pub(crate) fn command(
     inner: &mut Inner,
     browser: u64,
@@ -1209,14 +1350,14 @@ pub(crate) fn command(
     agent: &str,
     cmd: String,
     msg: ServerMsg,
-) {
+) -> bool {
     if !inner.browser_owns(browser, agent) {
         reply(inner, browser, &orig_id, "нет доступа к этому агенту");
-        return;
+        return false;
     }
     let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
         reply(inner, browser, &orig_id, "соединение с браузером потеряно");
-        return;
+        return false;
     };
     if inner.to_agent(&owner, agent, msg) {
         inner.pending.insert(
@@ -1228,9 +1369,21 @@ pub(crate) fn command(
                 agent: agent.to_owned(),
             },
         );
+        true
     } else {
         reply(inner, browser, &orig_id, "агент не в сети");
+        false
     }
+}
+
+/// Бросает начатое вложение: агент убирает недописанный файл, ожидание ответа
+/// снимается, браузер получает причину.
+fn abort_upload(inner: &mut Inner, key: &(u64, String), error: &str) {
+    if let Some(up) = inner.uploads.remove(key) {
+        inner.pending.remove(&up.cmd);
+        inner.to_agent(&up.owner, &up.agent, ServerMsg::AttachCancel { id: up.cmd });
+    }
+    reply(inner, key.0, &key.1, error);
 }
 
 pub(crate) fn reply(inner: &Inner, browser: u64, id: &str, error: &str) {

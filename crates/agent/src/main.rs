@@ -73,6 +73,9 @@ struct Agent {
     sub_watchers: Mutex<HashMap<(String, String), JoinHandle<()>>>,
     /// Каталог каждой известной сессии: от него считаются относительные пути картинок.
     cwds: Mutex<HashMap<String, String>>,
+    /// Идущие вложения: id команды -> очередь писателю. Части пишет отдельная
+    /// задача, поэтому порядок сохраняется, а диск не задерживает сообщения.
+    uploads: Mutex<HashMap<String, mpsc::Sender<attach::Job>>>,
     /// Избранные сообщения сессий: файл `favorites.json` в каталоге агента.
     favorites: Mutex<favorites::Store>,
     /// Недописанные сообщения сессий: файл `drafts.json` в каталоге агента.
@@ -637,42 +640,63 @@ impl Agent {
                     let _ = out.send(msg);
                 });
             }
-            ServerMsg::Attach {
+            ServerMsg::AttachBegin {
                 id,
                 session,
                 name,
-                data,
+                size,
             } => {
                 // Каталог известен по последнему сканированию: по нему же
-                // считаются пути картинок. Запись файла — работа с диском,
-                // поэтому она уходит из цикла сообщений.
+                // считаются пути картинок. Файл открывает задача-писатель, но
+                // каталог и имя проверяются сразу: ошибку панель должна узнать
+                // до передачи, а не после.
                 let cwd = self.cwds.lock().unwrap().get(&session).cloned();
-                let out = self.out.clone();
-                tokio::task::spawn_blocking(move || {
-                    let msg = match aipanel_proto::b64::decode(&data) {
-                        Some(bytes) => match attach::save(cwd.as_deref(), &name, &bytes) {
-                            Ok(path) => AgentMsg::Attached {
-                                id,
-                                path,
-                                error: None,
-                            },
-                            Err(e) => {
-                                util::log(&format!("attach: {e}"));
-                                AgentMsg::Attached {
-                                    id,
-                                    path: String::new(),
-                                    error: Some(e),
-                                }
-                            }
-                        },
-                        None => AgentMsg::Attached {
+                let upload = match attach::Upload::begin(cwd.as_deref(), &name, size) {
+                    Ok(upload) => upload,
+                    Err(e) => {
+                        util::log(&format!("attach: {e}"));
+                        let _ = self.out.send(AgentMsg::Attached {
                             id,
                             path: String::new(),
-                            error: Some("повреждённые данные файла".into()),
-                        },
-                    };
-                    let _ = out.send(msg);
-                });
+                            error: Some(e),
+                        });
+                        return;
+                    }
+                };
+                // Очередь маленькая: панель держит в пути пару частей и ждёт
+                // ответ на каждую.
+                let (tx, rx) = mpsc::channel(4);
+                if let Some(old) = self.uploads.lock().unwrap().insert(id.clone(), tx.clone()) {
+                    // Повтор с тем же id: старый писатель увидит закрытую
+                    // очередь и уберёт свой `.part`.
+                    drop(old);
+                }
+                let _ = self.out.send(AgentMsg::AttachReady { id: id.clone() });
+                tokio::spawn(attach_writer(Arc::clone(self), id, upload, rx, tx));
+            }
+            ServerMsg::AttachChunk { id, seq, data } => {
+                let Some(bytes) = aipanel_proto::b64::decode(&data) else {
+                    self.attach_fail(&id, "повреждённая часть вложения");
+                    return;
+                };
+                let tx = self.uploads.lock().unwrap().get(&id).cloned();
+                let Some(tx) = tx else {
+                    self.attach_fail(&id, "передача вложения потерялась");
+                    return;
+                };
+                if tx.try_send(attach::Job::Chunk { seq, bytes }).is_err() {
+                    self.attach_fail(&id, "агент не успевает за передачей");
+                }
+            }
+            ServerMsg::AttachEnd { id } => {
+                let tx = self.uploads.lock().unwrap().get(&id).cloned();
+                if let Some(tx) = tx {
+                    let _ = tx.try_send(attach::Job::End);
+                }
+            }
+            ServerMsg::AttachCancel { id } => {
+                // Закрытая очередь: писатель увидит её конец и удалит `.part`.
+                self.uploads.lock().unwrap().remove(&id);
             }
             ServerMsg::Transcribe { id, audio } => {
                 // Распознавание занимает секунды (а первый раз — ещё и скачивание
@@ -866,6 +890,98 @@ impl Agent {
         for (_, task) in self.sub_watchers.lock().unwrap().drain() {
             task.abort();
         }
+    }
+
+    /// Ошибка посреди передачи: панель должна узнать о ней сразу, а не ждать
+    /// таймаута. Недописанный файл убирает писатель — очередь закрыта.
+    fn attach_fail(&self, id: &str, error: &str) {
+        self.uploads.lock().unwrap().remove(id);
+        let _ = self.out.send(AgentMsg::Attached {
+            id: id.to_owned(),
+            path: String::new(),
+            error: Some(error.to_owned()),
+        });
+    }
+}
+
+/// Пишет части вложения в файл и отвечает после каждой: по этому ответу панель
+/// шлёт следующую. Очередь закрылась (отмена, обрыв) — недописанный файл
+/// удаляется, готовое имя не появляется.
+async fn attach_writer(
+    agent: Arc<Agent>,
+    id: String,
+    mut upload: attach::Upload,
+    mut rx: mpsc::Receiver<attach::Job>,
+    tx: mpsc::Sender<attach::Job>,
+) {
+    // Панель ждёт ответ на каждую часть: минута молчания в очереди — передача
+    // встала, и недописанный файл больше не нужен.
+    let idle = Duration::from_secs(60);
+    loop {
+        let job = match tokio::time::timeout(idle, rx.recv()).await {
+            Ok(Some(job)) => job,
+            // Отмена или закрытая очередь: убираем за собой молча.
+            Ok(None) => {
+                upload.abort();
+                break;
+            }
+            Err(_) => {
+                let e = "передача вложения прервалась".to_owned();
+                util::log(&format!("attach: {e}"));
+                upload.abort();
+                let _ = agent.out.send(AgentMsg::Attached {
+                    id: id.clone(),
+                    path: String::new(),
+                    error: Some(e),
+                });
+                break;
+            }
+        };
+        match job {
+            attach::Job::Chunk { seq, bytes } => match upload.write(&bytes) {
+                Ok(got) => {
+                    let _ = agent.out.send(AgentMsg::AttachProgress {
+                        id: id.clone(),
+                        seq,
+                        got,
+                    });
+                }
+                Err(e) => {
+                    util::log(&format!("attach: {e}"));
+                    upload.abort();
+                    let _ = agent.out.send(AgentMsg::Attached {
+                        id: id.clone(),
+                        path: String::new(),
+                        error: Some(e),
+                    });
+                    break;
+                }
+            },
+            attach::Job::End => {
+                let msg = match upload.finish() {
+                    Ok(path) => AgentMsg::Attached {
+                        id: id.clone(),
+                        path,
+                        error: None,
+                    },
+                    Err(e) => {
+                        util::log(&format!("attach: {e}"));
+                        AgentMsg::Attached {
+                            id: id.clone(),
+                            path: String::new(),
+                            error: Some(e),
+                        }
+                    }
+                };
+                let _ = agent.out.send(msg);
+                break;
+            }
+        }
+    }
+    // Снимаем только свою очередь: повтор с тем же id мог завести новую.
+    let mut uploads = agent.uploads.lock().unwrap();
+    if uploads.get(&id).is_some_and(|t| t.same_channel(&tx)) {
+        uploads.remove(&id);
     }
 }
 
@@ -1267,6 +1383,7 @@ async fn run(cfg: Config) {
         watchers: Mutex::new(HashMap::new()),
         sub_watchers: Mutex::new(HashMap::new()),
         cwds: Mutex::new(HashMap::new()),
+        uploads: Mutex::new(HashMap::new()),
         favorites: Mutex::new(favorites::Store::open()),
         drafts: Mutex::new(drafts::Store::open()),
         launch: Mutex::new(launch::Store::open()),

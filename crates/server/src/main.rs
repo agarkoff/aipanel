@@ -72,6 +72,22 @@ struct Pending {
     agent: String,
 }
 
+/// Вложение, которое сейчас идёт от браузера агенту. Сами части не хранятся:
+/// сервер проверяет их и сразу передаёт дальше, поэтому память не растёт с
+/// размером файла.
+struct Upload {
+    /// id команды на сервере — по нему агент отвечает `AttachReady`,
+    /// `AttachProgress` и `Attached`.
+    cmd: String,
+    owner: String,
+    agent: String,
+    /// Размер файла, который назвала панель: больше него частей не примем.
+    size: u64,
+    /// Сколько байт уже передано и какой номер части ждём следующим.
+    got: u64,
+    next_seq: u64,
+}
+
 /// Картинка, которую HTTP-запрос браузера ждёт от агента.
 struct ImageWait {
     owner: String,
@@ -88,6 +104,8 @@ struct Inner {
     browsers: HashMap<u64, BrowserEntry>,
     /// id команды на сервере -> ожидающая её команда браузера.
     pending: HashMap<String, Pending>,
+    /// (браузер, id вложения в браузере) -> идущая передача файла.
+    uploads: HashMap<(u64, String), Upload>,
     next_id: u64,
     fail_window: Option<Instant>,
     fail_count: u32,
@@ -433,7 +451,7 @@ async fn main() {
 mod tests {
     use super::*;
 
-    use aipanel_proto::{AgentMsg, MAX_FAVORITE_TEXT};
+    use aipanel_proto::{AgentMsg, ServerMsg, MAX_FAVORITE_TEXT};
 
     use crate::auth::{hex_decode, hex_encode, parse_users, release_version, session_cookie};
     use crate::ws_agent::on_agent_msg;
@@ -1907,6 +1925,36 @@ mod tests {
             &app,
             "alice",
             "pc",
+            AgentMsg::AttachReady {
+                id: "srv:8".into(),
+            },
+        );
+        let sent = rx.try_recv().unwrap();
+        assert!(sent.contains("\"t\":\"attach_ready\""), "{sent}");
+        assert!(sent.contains("\"id\":\"a\""), "{sent}");
+
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::AttachProgress {
+                id: "srv:8".into(),
+                seq: 0,
+                got: 1024,
+            },
+        );
+        let sent = rx.try_recv().unwrap();
+        assert!(sent.contains("\"t\":\"attach_progress\""), "{sent}");
+        assert!(sent.contains("\"got\":1024"), "{sent}");
+        assert!(
+            !app.lock().pending.is_empty(),
+            "ход передачи не снимает ожидание пути"
+        );
+
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
             AgentMsg::Attached {
                 id: "srv:8".into(),
                 path: ".aipanel-uploads/план.txt".into(),
@@ -1921,6 +1969,208 @@ mod tests {
             app.lock().pending.is_empty(),
             "ожидание снято ответом агента"
         );
+    }
+
+    /// Части вложения идут агенту по порядку, а сервер проверяет номера и
+    /// размер: так он может отменить передачу, не дожидаясь ответа агента.
+    #[test]
+    fn attach_chunks_go_to_the_agent_in_order() {
+        let (agent_tx, mut agent_rx) = mpsc::channel::<ServerMsg>(8);
+        let (browser_tx, mut browser_rx) = mpsc::channel::<String>(8);
+        let mut inner = Inner::default();
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(agent_tx),
+                ..entry()
+            },
+        );
+        inner.browsers.insert(
+            7,
+            BrowserEntry {
+                tx: browser_tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            7,
+            BrowserMsg::AttachBegin {
+                id: "a".into(),
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+                name: "x.bin".into(),
+                size: 2048,
+            },
+        );
+        let cmd = match agent_rx.try_recv().unwrap() {
+            ServerMsg::AttachBegin { id, name, size, .. } => {
+                assert_eq!((name.as_str(), size), ("x.bin", 2048));
+                id
+            }
+            other => panic!("не начало вложения: {other:?}"),
+        };
+
+        let data = aipanel_proto::b64::encode(&[7u8; 1024]);
+        for seq in 0..2 {
+            on_browser_msg(
+                &app,
+                7,
+                BrowserMsg::AttachChunk {
+                    id: "a".into(),
+                    seq,
+                    data: data.clone(),
+                },
+            );
+            match agent_rx.try_recv().unwrap() {
+                ServerMsg::AttachChunk { id, seq: got, .. } => {
+                    assert_eq!((id.as_str(), got), (cmd.as_str(), seq));
+                }
+                other => panic!("не часть вложения: {other:?}"),
+            }
+        }
+
+        on_browser_msg(&app, 7, BrowserMsg::AttachEnd { id: "a".into() });
+        match agent_rx.try_recv().unwrap() {
+            ServerMsg::AttachEnd { id } => assert_eq!(id, cmd),
+            other => panic!("не конец вложения: {other:?}"),
+        }
+        assert_eq!(
+            app.lock().pending.len(),
+            1,
+            "путь от агента ещё ждём"
+        );
+        assert!(app.lock().uploads.is_empty(), "передача снята с учёта");
+        assert!(
+            browser_rx.try_recv().is_err(),
+            "до пути панели нечего получать"
+        );
+    }
+
+    /// Часть не по порядку или больше заявленного размера — передача
+    /// отменяется: агент убирает недописанный файл, панель получает причину.
+    #[test]
+    fn attach_bad_chunk_cancels_the_upload() {
+        let (agent_tx, mut agent_rx) = mpsc::channel::<ServerMsg>(8);
+        let (browser_tx, mut browser_rx) = mpsc::channel::<String>(8);
+        let mut inner = Inner::default();
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(agent_tx),
+                ..entry()
+            },
+        );
+        inner.browsers.insert(
+            7,
+            BrowserEntry {
+                tx: browser_tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            7,
+            BrowserMsg::AttachBegin {
+                id: "a".into(),
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+                name: "x.bin".into(),
+                size: 1024,
+            },
+        );
+        let cmd = match agent_rx.try_recv().unwrap() {
+            ServerMsg::AttachBegin { id, .. } => id,
+            other => panic!("не начало вложения: {other:?}"),
+        };
+
+        // Первая часть — сразу вторая по счёту.
+        let data = aipanel_proto::b64::encode(&[7u8; 512]);
+        on_browser_msg(
+            &app,
+            7,
+            BrowserMsg::AttachChunk {
+                id: "a".into(),
+                seq: 1,
+                data: data.clone(),
+            },
+        );
+        match agent_rx.try_recv().unwrap() {
+            ServerMsg::AttachCancel { id } => assert_eq!(id, cmd),
+            other => panic!("не отмена вложения: {other:?}"),
+        }
+        let error = browser_rx.try_recv().unwrap();
+        assert!(error.contains("\"ok\":false"), "{error}");
+        assert!(error.contains("не по порядку"), "{error}");
+        assert!(app.lock().uploads.is_empty(), "передача снята с учёта");
+        assert!(app.lock().pending.is_empty(), "ожидание пути снято");
+
+        // А теперь части больше, чем заявлено в размере.
+        on_browser_msg(
+            &app,
+            7,
+            BrowserMsg::AttachBegin {
+                id: "b".into(),
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+                name: "y.bin".into(),
+                size: 1024,
+            },
+        );
+        let _ = agent_rx.try_recv().unwrap();
+        on_browser_msg(
+            &app,
+            7,
+            BrowserMsg::AttachChunk {
+                id: "b".into(),
+                seq: 0,
+                data: data.clone(),
+            },
+        );
+        let _ = agent_rx.try_recv().unwrap(); // часть ушла агенту
+        on_browser_msg(
+            &app,
+            7,
+            BrowserMsg::AttachChunk {
+                id: "b".into(),
+                seq: 1,
+                data: data.clone(),
+            },
+        );
+        let _ = agent_rx.try_recv().unwrap(); // и эта тоже
+        on_browser_msg(
+            &app,
+            7,
+            BrowserMsg::AttachChunk {
+                id: "b".into(),
+                seq: 2,
+                data,
+            },
+        );
+        match agent_rx.try_recv().unwrap() {
+            ServerMsg::AttachCancel { .. } => {}
+            other => panic!("не отмена вложения: {other:?}"),
+        }
+        let error = browser_rx.try_recv().unwrap();
+        assert!(error.contains("больше, чем размер"), "{error}");
     }
 
     /// Параметры окна «Новая сессия» — тоже ответ на команду одного браузера:

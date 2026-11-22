@@ -632,6 +632,31 @@ pub(crate) fn on_agent_msg(
             };
             let _ = wait.tx.send(result);
         }
+        AgentMsg::AttachReady { id } => {
+            // «Файл открыт» — тому же браузеру, что и итоговый путь, и только от
+            // того агента, которому команда ушла.
+            let p = inner
+                .pending
+                .get(&id)
+                .filter(|p| p.owner == owner && p.agent == agent)?;
+            if let Some(b) = inner.browsers.get(&p.browser) {
+                let _ = b
+                    .tx
+                    .try_send(json!({ "t": "attach_ready", "id": p.id }).to_string());
+            }
+        }
+        AgentMsg::AttachProgress { id, seq, got } => {
+            let p = inner
+                .pending
+                .get(&id)
+                .filter(|p| p.owner == owner && p.agent == agent)?;
+            if let Some(b) = inner.browsers.get(&p.browser) {
+                let _ = b.tx.try_send(
+                    json!({ "t": "attach_progress", "id": p.id, "seq": seq, "got": got })
+                        .to_string(),
+                );
+            }
+        }
         AgentMsg::Attached { id, path, error } => {
             // Путь — только тому браузеру, который прикрепил файл, и только от
             // того агента, которому команда была отправлена.
@@ -643,6 +668,9 @@ pub(crate) fn on_agent_msg(
                 return None;
             }
             if let Some(p) = inner.pending.remove(&id) {
+                // Передача могла сорваться до конца: снимаем её с учёта, иначе
+                // часть, пришедшая следом, уйдёт агенту в никуда.
+                inner.uploads.retain(|_, up| up.cmd != id);
                 if let Some(b) = inner.browsers.get(&p.browser) {
                     let path = truncate(path, MAX_ATTACH_PATH);
                     let _ = b.tx.try_send(

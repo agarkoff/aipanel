@@ -210,13 +210,27 @@ const stub = `
       } else if (msg.t === 'send') {
         window.__sent.push(msg);
         if (window.__sendReply) setTimeout(() => this.emit({ t: 'result', id: msg.id, ok: true }), 0);
-      } else if (msg.t === 'attach') {
+      } else if (msg.t === 'attach_begin') {
+        // Вложение идёт частями: начало, части, конец. Панель ждёт «открыто»,
+        // потом шлёт часть и получает подтверждение с числом байт.
         window.__attach.push(msg);
+        window.__attachData = new Uint8Array();
+        setTimeout(() => this.emit({ t: 'attach_ready', id: msg.id }), 0);
+      } else if (msg.t === 'attach_chunk') {
+        const bytes = Uint8Array.from(atob(msg.data), (c) => c.charCodeAt(0));
+        const grown = new Uint8Array(window.__attachData.length + bytes.length);
+        grown.set(window.__attachData);
+        grown.set(bytes, window.__attachData.length);
+        window.__attachData = grown;
+        setTimeout(() => this.emit({ t: 'attach_progress', id: msg.id, seq: msg.seq, got: grown.length }), 0);
+      } else if (msg.t === 'attach_end') {
         setTimeout(() => this.emit({
           t: 'attached', id: msg.id,
           path: window.__attachError ? '' : window.__attachPath,
           error: window.__attachError || null,
         }), 0);
+      } else if (msg.t === 'attach_cancel') {
+        window.__attachCancelled = msg.id;
       } else if (msg.t === 'set_model') {
         window.__setModels.push(msg);
         setTimeout(() => this.emit({ t: 'result', id: msg.id, ok: true }), 0);
@@ -1300,13 +1314,14 @@ try {
   const attachOk = await waitFor(
     `document.getElementById('text').value === 'посмотри .aipanel-uploads/план.txt'`,
   );
-  const attachMsg = await evaluate(`window.__attach.map((m) => ({
-    name: m.name,
-    text: new TextDecoder().decode(Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0))),
-  }))`);
+  const attachMsg = await evaluate(`({
+    name: (window.__attach[0] || {}).name,
+    size: (window.__attach[0] || {}).size,
+    text: new TextDecoder().decode(window.__attachData || new Uint8Array()),
+  })`);
   check(
     'скрепка отдаёт файл агенту',
-    attachMsg.length === 1 && attachMsg[0].name === 'план.txt' && attachMsg[0].text === 'привет',
+    attachMsg.name === 'план.txt' && attachMsg.size === 12 && attachMsg.text === 'привет',
     attachMsg,
   );
   check(

@@ -281,16 +281,28 @@ function insertAtCaret(text) {
 // ------------------------------------------------------------ вложения
 
 // Предел файла — как у сервера и агента (`MAX_ATTACH_BYTES` в протоколе).
-// В base64 файл вырастает на треть и должен поместиться в сообщение WebSocket.
-const ATTACH_MAX_BYTES = 5 * 1024 * 1024;
-// Сколько ждём ответа агента. Старая версия команду не знает и молчит вовсе:
-// лучше сказать об этом раньше, чем человек будет ждать путь, которого не будет.
-const ATTACH_WAIT_MS = 60000;
+const ATTACH_MAX_BYTES = 50 * 1024 * 1024;
+// Файл идёт частями, каждая — отдельное сообщение. Одним сообщением передача
+// молчала бы всю дорогу: сервер видит сообщение только целиком и не отличил бы
+// медленный канал от оборванного.
+const ATTACH_CHUNK_BYTES = 1024 * 1024;
+// Сколько частей в пути: следующая уходит, когда агент подтвердил прошлую. Две
+// держат канал занятым и при этом не заполняют очередь агента и память.
+const ATTACH_WINDOW = 2;
+// Столько ждём, что агент откроет файл. Ответ маленький и идёт в обход данных,
+// поэтому молчание здесь — это агент старой версии, который команду не знает.
+const ATTACH_READY_MS = 20000;
+// Столько ждём ответ на одну часть: 1 МБ файла — это ~1,4 МБ строки, значит
+// канал должен быть не медленнее ~23 КБ/с. Медленнее — уже не передача.
+const ATTACH_CHUNK_MS = 60000;
 
 // Файл сохраняет агент на машине сессии — там же, где работает инструмент.
 // Панель получает относительный путь и вставляет его в поле ввода, как будто
 // путь набрали руками: дальше он уходит в консоль вместе с вопросом.
-let attachWait = null; // { id, name, agent, session, timer }
+//   id, file, name, agent, session — что и куда передаём;
+//   sent, acked, total — сколько частей отослано, подтверждено и всего;
+//   timer — сторож ответа; ended — `attach_end` уже отправлен.
+let attachWait = null;
 // Файлы, ожидающие отправки: выбранные пачкой уходят по одному, чтобы пути
 // вставали в поле в том же порядке, в каком выбраны файлы.
 let attachQueue = [];
@@ -318,29 +330,129 @@ $('attach-file').addEventListener('change', () => {
   sendNextAttach();
 });
 
-async function sendNextAttach() {
+function sendNextAttach() {
   if (attachWait) return;
   const next = attachQueue.shift();
   if (!next) return;
-  const data = await blobToBase64(next.file);
-  if (!data) {
-    setHint(`Вложение: не удалось прочитать «${next.file.name}».`, true);
-    sendNextAttach();
-    return;
-  }
-  const id = String(++cmdSeq);
-  const wait = { id, name: next.file.name, agent: next.agent, session: next.session, timer: 0 };
+  const wait = {
+    id: String(++cmdSeq),
+    file: next.file,
+    name: next.file.name,
+    agent: next.agent,
+    session: next.session,
+    sent: 0,
+    acked: 0,
+    total: Math.max(1, Math.ceil(next.file.size / ATTACH_CHUNK_BYTES)),
+    ended: false,
+    sending: false,
+    timer: 0,
+  };
   attachWait = wait;
-  wait.timer = setTimeout(() => {
-    attachQueue = [];
-    endAttachWait('Вложение: агент не ответил. Возможно, он версии без вложений — проверьте, что он обновлён.', true);
-  }, ATTACH_WAIT_MS);
   const left = attachQueue.length ? `, ещё ${attachQueue.length}` : '';
-  setHint(`Сохраняю «${next.file.name}»${left}…`);
-  if (!send({ t: 'attach', id, agent: next.agent, session: next.session, name: next.file.name, data })) {
+  setHint(`Сохраняю «${wait.name}»${left}…`);
+  armAttachTimer(
+    ATTACH_READY_MS,
+    'Вложение: агент не ответил. Возможно, он версии без вложений — проверьте, что он обновлён.',
+  );
+  if (
+    !send({
+      t: 'attach_begin',
+      id: wait.id,
+      agent: wait.agent,
+      session: wait.session,
+      name: wait.name,
+      size: next.file.size,
+    })
+  ) {
     attachQueue = [];
     endAttachWait('Вложение: нет соединения с сервером.', true);
   }
+}
+
+// Сторож ответа: пока он не истёк, передача считается живой. Сработал —
+// отменяем вложение (агент уберёт недописанный файл) и говорим причину.
+function armAttachTimer(ms, text) {
+  const wait = attachWait;
+  if (!wait) return;
+  clearTimeout(wait.timer);
+  wait.timer = setTimeout(() => {
+    if (attachWait !== wait) return;
+    cancelAttach(wait.id);
+    attachQueue = [];
+    endAttachWait(text, true);
+  }, ms);
+}
+
+function cancelAttach(id) {
+  send({ t: 'attach_cancel', id });
+}
+
+// Агент открыл файл: передачу можно начинать.
+function onAttachReady(msg) {
+  const wait = attachWait;
+  if (!wait || msg.id !== wait.id) return;
+  armAttachTimer(
+    ATTACH_CHUNK_MS,
+    `Вложение «${wait.name}»: передача прервалась.`,
+  );
+  pumpAttach();
+}
+
+// Шлёт части, пока в пути меньше `ATTACH_WINDOW`. Читается ровно один кусок:
+// держать в памяти 50 МБ в base64 больше не нужно.
+async function pumpAttach() {
+  const wait = attachWait;
+  if (!wait || wait.sending) return;
+  wait.sending = true;
+  try {
+    while (attachWait === wait && wait.sent - wait.acked < ATTACH_WINDOW && wait.sent < wait.total) {
+      const seq = wait.sent;
+      const start = seq * ATTACH_CHUNK_BYTES;
+      const end = Math.min(start + ATTACH_CHUNK_BYTES, wait.file.size);
+      const data = await blobToBase64(wait.file.slice(start, end));
+      // Пока читали, передачу могли отменить или начать другую.
+      if (attachWait !== wait) return;
+      if (!data) {
+        cancelAttach(wait.id);
+        attachQueue = [];
+        endAttachWait(`Вложение: не удалось прочитать «${wait.name}».`, true);
+        return;
+      }
+      if (!send({ t: 'attach_chunk', id: wait.id, seq, data })) {
+        attachQueue = [];
+        endAttachWait('Вложение: нет соединения с сервером.', true);
+        return;
+      }
+      wait.sent += 1;
+    }
+  } finally {
+    wait.sending = false;
+  }
+  // Части уходят по порядку, поэтому «конец» можно слать сразу за последней:
+  // агент допишет файл и ответит путём.
+  if (attachWait === wait && wait.sent === wait.total && !wait.ended) {
+    wait.ended = true;
+    if (!send({ t: 'attach_end', id: wait.id })) {
+      attachQueue = [];
+      endAttachWait('Вложение: нет соединения с сервером.', true);
+    }
+  }
+}
+
+// Агент записал часть: показываем, сколько прошло, и шлём следующую.
+function onAttachProgress(msg) {
+  const wait = attachWait;
+  if (!wait || msg.id !== wait.id) return;
+  if (msg.seq < wait.acked) return;
+  wait.acked = msg.seq + 1;
+  const got = Math.min(Number(msg.got) || 0, wait.file.size);
+  const left = attachQueue.length ? `, ещё ${attachQueue.length}` : '';
+  setHint(`Сохраняю «${wait.name}» — ${fileSize(got)} из ${fileSize(wait.file.size)}${left}…`);
+  armAttachTimer(
+    ATTACH_CHUNK_MS,
+    `Вложение «${wait.name}»: передача прервалась.`,
+  );
+  pumpAttach();
 }
 
 // Ответ агента: он сохранил файл в каталог проекта и вернул путь. Ошибку
@@ -362,6 +474,15 @@ function onAttached(msg) {
     setHint('');
   }
   sendNextAttach();
+}
+
+// Сколько уже передано — по-человечески: килобайты у маленького, мегабайты у
+// большого.
+function fileSize(bytes) {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} МБ`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
 }
 
 function endAttachWait(error, isError) {

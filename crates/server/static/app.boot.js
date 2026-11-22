@@ -233,6 +233,10 @@ function onMessage(msg) {
     // показываем — раньше здесь стояло «Доставлено агенту.», и на телефоне
     // оно всплывало внизу списка сессий при старте.
     else onDirsError(msg.id, msg.error);
+  } else if (msg.t === 'attach_ready') {
+    onAttachReady(msg);
+  } else if (msg.t === 'attach_progress') {
+    onAttachProgress(msg);
   } else if (msg.t === 'attached') {
     onAttached(msg);
   } else if (msg.t === 'transcript') {

@@ -508,17 +508,32 @@ pub enum AgentMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
-    /// Ответ на `Attach`: путь сохранённого вложения относительно каталога
+    /// Вложение дописано: `path` — путь сохранённого файла относительно каталога
     /// сессии. Панель вставляет его в поле ввода — как будто путь набрали
     /// руками, — и сообщение уходит агенту вместе с вопросом. `error` — почему
     /// сохранить не удалось (нет сессии, каталог недоступен, файл слишком
-    /// большой).
+    /// большой, не хватило места).
     Attached {
         id: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+    },
+    /// Вложение открыто: каталог и файл созданы, части можно слать. Панель ждёт
+    /// этот ответ перед началом передачи, поэтому его молчание сразу выдаёт
+    /// агента старой версии — без него пришлось бы ждать первой части.
+    AttachReady {
+        id: String,
+    },
+    /// Часть вложения `seq` записана: `got` — сколько байт файла уже на диске.
+    /// По этому ответу панель шлёт следующую часть и показывает, сколько
+    /// передано. Молчание вместо него — признак того, что агент старый или
+    /// передача встала.
+    AttachProgress {
+        id: String,
+        seq: u64,
+        got: u64,
     },
     /// Ответ на `Transcribe`: распознанный текст записи. `error` — почему
     /// распознать не удалось (нет модели, не скачалась, битая запись).
@@ -602,11 +617,17 @@ pub const MAX_AUDIO_BYTES: usize = 1_200_000;
 /// агент уменьшает снимок, пока PNG не влезет в этот предел.
 pub const MAX_SCREEN_BYTES: usize = 4 << 20;
 
-/// Наибольший размер вложения (`ServerMsg::Attach`). В base64 файл вырастает на
-/// треть, поэтому 5 МБ — это около 7 МБ строки: сообщение WebSocket (8 МБ) должно
-/// остаться целым. Больше — уже не записка агенту, а передача файла, для которой
-/// нужен отдельный поток, а не сообщение протокола.
-pub const MAX_ATTACH_BYTES: u64 = 5 << 20;
+/// Наибольший размер вложения. Файл идёт к агенту частями по
+/// `MAX_ATTACH_CHUNK_BYTES`: каждая часть — отдельное сообщение, и в base64 она
+/// весит около 1,4 МБ, поэтому предел сообщения WebSocket (8 МБ) остаётся
+/// целым. Один файл целиком больше не едет одним сообщением: передача может
+/// идти минутами, а соединение видит движение на каждой части.
+pub const MAX_ATTACH_BYTES: u64 = 50 << 20;
+
+/// Размер части вложения до кодирования в base64. Часть — отдельное сообщение
+/// WebSocket, поэтому таймаут молчания соединения остаётся коротким: даже на
+/// медленном канале части идут чаще, чем раз в минуту.
+pub const MAX_ATTACH_CHUNK_BYTES: usize = 1 << 20;
 
 /// Сколько сессий хранят своё место чтения. Давно не тронутые вытесняются: иначе
 /// файл рос бы вместе со всеми сессиями, которые когда-либо открывали.
@@ -1028,18 +1049,50 @@ mod attach_tests {
 
     #[test]
     fn attach_round_trip() {
-        let msg = ServerMsg::Attach {
+        let begin = ServerMsg::AttachBegin {
             id: "1".into(),
             session: "claude:x".into(),
             name: "план.pdf".into(),
-            data: "TWFu".into(),
+            size: 1234,
         };
-        let text = serde_json::to_string(&msg).unwrap();
-        assert!(text.starts_with("{\"t\":\"attach\""), "{text}");
+        let text = serde_json::to_string(&begin).unwrap();
+        assert!(text.starts_with("{\"t\":\"attach_begin\""), "{text}");
         let back: ServerMsg = serde_json::from_str(&text).unwrap();
         assert!(
-            matches!(back, ServerMsg::Attach { name, data, .. } if name == "план.pdf" && data == "TWFu")
+            matches!(back, ServerMsg::AttachBegin { name, size, .. } if name == "план.pdf" && size == 1234)
         );
+
+        let chunk = ServerMsg::AttachChunk {
+            id: "1".into(),
+            seq: 7,
+            data: "TWFu".into(),
+        };
+        let text = serde_json::to_string(&chunk).unwrap();
+        assert!(text.starts_with("{\"t\":\"attach_chunk\""), "{text}");
+        let back: ServerMsg = serde_json::from_str(&text).unwrap();
+        assert!(matches!(back, ServerMsg::AttachChunk { seq, data, .. } if seq == 7 && data == "TWFu"));
+
+        for (msg, tag) in [
+            (ServerMsg::AttachEnd { id: "1".into() }, "attach_end"),
+            (ServerMsg::AttachCancel { id: "1".into() }, "attach_cancel"),
+        ] {
+            let text = serde_json::to_string(&msg).unwrap();
+            assert!(text.starts_with(&format!("{{\"t\":\"{tag}\"")), "{text}");
+        }
+
+        let msg = AgentMsg::AttachReady { id: "1".into() };
+        let text = serde_json::to_string(&msg).unwrap();
+        assert!(text.starts_with("{\"t\":\"attach_ready\""), "{text}");
+
+        let msg = AgentMsg::AttachProgress {
+            id: "1".into(),
+            seq: 7,
+            got: 8,
+        };
+        let text = serde_json::to_string(&msg).unwrap();
+        assert!(text.starts_with("{\"t\":\"attach_progress\""), "{text}");
+        let back: AgentMsg = serde_json::from_str(&text).unwrap();
+        assert!(matches!(back, AgentMsg::AttachProgress { seq, got, .. } if seq == 7 && got == 8));
 
         let msg = AgentMsg::Attached {
             id: "1".into(),
@@ -1050,6 +1103,23 @@ mod attach_tests {
         assert!(text.starts_with("{\"t\":\"attached\""), "{text}");
         let back: AgentMsg = serde_json::from_str(&text).unwrap();
         assert!(matches!(back, AgentMsg::Attached { path, .. } if path.ends_with("план.pdf")));
+    }
+
+    /// Размер части и предел одного сообщения должны сходиться: часть в base64
+    /// вместе с обёрткой обязана помещаться в сообщение WebSocket (8 МБ у
+    /// сервера), иначе панель пообещает 50 МБ, а соединение оборвётся на
+    /// середине. Здесь же держится и само обещание «до 50 МБ» из README.
+    #[test]
+    fn attach_chunk_fits_websocket_message() {
+        let base64 = MAX_ATTACH_CHUNK_BYTES.div_ceil(3) * 4;
+        let envelope = 1024; // id, seq, ключи и кавычки
+        let ws_message = 8 << 20; // предел сообщения у сервера (ws_browser, ws_agent)
+        assert!(
+            base64 + envelope <= ws_message,
+            "часть {base64} + обёртка {envelope} > сообщения {ws_message}"
+        );
+        assert_eq!(MAX_ATTACH_BYTES >> 20, 50);
+        assert!(MAX_ATTACH_CHUNK_BYTES < usize::try_from(MAX_ATTACH_BYTES).unwrap());
     }
 }
 
@@ -1285,16 +1355,37 @@ pub enum ServerMsg {
         session: String,
         path: String,
     },
-    /// Сохранить вложение в каталог сессии `session`: файл `name` с содержимым
-    /// `data` (base64). Агент кладёт его в `.aipanel-uploads` внутри проекта —
-    /// там, откуда сессия читает файлы, — и отвечает `AgentMsg::Attached` с
-    /// относительным путём для поля ввода. Каталог вложений сам себя игнорирует
-    /// в git (`.gitignore` со звёздочкой), чтобы файлы не попадали в коммиты.
-    Attach {
+    /// Сохранить вложение в каталог сессии `session`. Файл идёт частями:
+    /// `AttachBegin` называет имя и полный размер, `AttachChunk` приносит
+    /// очередную часть, `AttachEnd` заканчивает передачу. Агент кладёт файл в
+    /// `.aipanel-uploads` внутри проекта — там, откуда сессия читает файлы, — и
+    /// отвечает `AgentMsg::Attached` с относительным путём для поля ввода.
+    /// Каталог вложений сам себя игнорирует в git (`.gitignore` со звёздочкой),
+    /// чтобы файлы не попадали в коммиты.
+    AttachBegin {
         id: String,
         session: String,
         name: String,
+        /// Размер файла целиком: агент проверяет, что частей пришло ровно
+        /// столько, и не даёт занять больше, чем обещала панель.
+        size: u64,
+    },
+    /// Очередная часть вложения: `seq` с нуля, `data` — base64. Ответ на каждую
+    /// часть — `AgentMsg::AttachProgress`.
+    AttachChunk {
+        id: String,
+        seq: u64,
         data: String,
+    },
+    /// Частей больше не будет: агент дописывает файл на диск и отвечает
+    /// `AgentMsg::Attached`.
+    AttachEnd {
+        id: String,
+    },
+    /// Вложение отменено: браузер закрыли, передача сорвалась или файл не тот.
+    /// Агент удаляет недописанный файл, ответа на отмену нет.
+    AttachCancel {
+        id: String,
     },
     /// Распознать запись `audio` (base64, формат браузера: Opus в WebM/Ogg или
     /// AAC в MP4). Распознаёт агент на своей машине, поэтому запись не уходит
