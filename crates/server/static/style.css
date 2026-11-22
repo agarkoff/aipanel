@@ -1257,8 +1257,11 @@ input, textarea, select {
   touch-action: manipulation;
 }
 .md .table-mode:active { background: var(--tool); color: var(--text); }
-/* Кнопка стоит вплотную к тому, что переключает. */
-.md .table-wrap:has(+ .table-mode:not([hidden])) { margin-bottom: 2px; }
+/* Кнопка стоит вплотную к тому, что переключает — и только там, где она видна:
+   на большом экране её нет, значит и отступ под таблицей меняться не должен. */
+@media (max-width: 760px) {
+  .md .table-wrap:has(+ .table-mode:not([hidden])) { margin-bottom: 2px; }
+}
 @media (min-width: 761px) { .md .table-mode { display: none; } }
 .md input[type=checkbox] { width: auto; margin: 0 2px 0 0; vertical-align: middle; }
 
