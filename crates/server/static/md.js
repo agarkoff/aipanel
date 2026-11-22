@@ -236,6 +236,9 @@ const renderMarkdown = (() => {
     const aligns = cells(lines[i + 1]).map((c) =>
       c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : '');
     const tbl = node('table');
+    // Названия колонок из шапки: на телефоне строка становится карточкой, и имя
+    // поля печатается перед значением — отдельно его взять неоткуда.
+    const labels = [];
     const row = (line, tag) => {
       const tr = node('tr');
       const data = cells(line);
@@ -243,17 +246,25 @@ const renderMarkdown = (() => {
         const cell = node(tag);
         if (align) cell.classList.add(align);
         inline(cell, data[k] || '');
+        if (tag === 'td' && labels[k]) cell.dataset.label = labels[k];
         tr.append(cell);
       });
       return tr;
     };
-    tbl.appendChild(node('thead')).append(row(lines[i], 'th'));
+    const head = row(lines[i], 'th');
+    tbl.appendChild(node('thead')).append(head);
+    for (const th of head.cells) labels.push(th.textContent.trim());
     const body = tbl.appendChild(node('tbody'));
     i += 2;
     while (i < lines.length && lines[i].trim() && lines[i].includes('|')) body.append(row(lines[i++], 'td'));
+    // Прокрутка живёт во внутреннем блоке: у наружного остаются кромки-подсказки
+    // (`.cut-left`/`.cut-right`), которые иначе уехали бы вместе с таблицей.
+    const scroller = node('div');
+    scroller.className = 'table-scroll';
+    scroller.append(tbl);
     const wrap = node('div');
     wrap.className = 'table-wrap';
-    wrap.append(tbl);
+    wrap.append(scroller);
     parent.append(wrap);
     return i;
   }
@@ -440,5 +451,106 @@ const renderMarkdown = (() => {
       if (a.getAttribute('aria-expanded') === 'true' && now[i] && now[i].href === a.href) setImageOpen(now[i], true);
     });
   };
+
+  // ------------------------------------------------------------- таблица
+
+  // Кромки таблицы: тень у края появляется, только когда за ним осталась часть
+  // таблицы. Так видно, что таблица листается вбок, и не теряется её край.
+  function paintCuts(wrap) {
+    const scroller = wrap.firstElementChild;
+    if (!scroller) return;
+    const max = scroller.scrollWidth - scroller.clientWidth;
+    wrap.classList.toggle('cut-left', scroller.scrollLeft > 1);
+    wrap.classList.toggle('cut-right', max > 1 && scroller.scrollLeft < max - 1);
+  }
+
+  // Кнопка «таблица/карточки» под таблицей, которая не влезла. Замер решает
+  // по умолчанию, но сравнить колонки между строками карточки не дают, а замер
+  // может и промахнуться — пусть будет выход. Выбор живёт до перерисовки
+  // сообщения: пока идёт ответ, элемент собирается заново.
+  function modeButton(wrap) {
+    let btn = wrap.nextElementSibling;
+    if (btn && btn.classList && btn.classList.contains('table-mode')) return btn;
+    btn = node('button');
+    btn.type = 'button';
+    btn.className = 'table-mode';
+    btn.addEventListener('click', () => {
+      if (wrap.dataset.cards === 'off') delete wrap.dataset.cards;
+      else wrap.dataset.cards = 'off';
+      fitTable(wrap);
+    });
+    wrap.after(btn);
+    return btn;
+  }
+
+  // Таблица шире своей колонки на телефоне читается плохо: тогда строка
+  // становится карточкой «поле — значение». Решает замер, а не число колонок:
+  // таблица, которая помещается, таблицей и остаётся.
+  function fitTable(wrap) {
+    if (!wrap.isConnected) return;
+    const scroller = wrap.firstElementChild;
+    // У свёрнутого `<details>` ширины нет: замер отложен до раскрытия.
+    if (!scroller || !scroller.clientWidth) return;
+    const forced = wrap.dataset.cards === 'off';
+    // Меряем в табличном виде: в карточках переполнения нет по построению.
+    wrap.classList.remove('wide');
+    const over = scroller.scrollWidth > scroller.clientWidth + 1;
+    wrap.classList.toggle('wide', over && !forced);
+    paintCuts(wrap);
+    // Переключать есть что только у не влезающей таблицы.
+    if (!over) {
+      const old = wrap.nextElementSibling;
+      if (old && old.classList && old.classList.contains('table-mode')) old.hidden = true;
+      return;
+    }
+    const btn = modeButton(wrap);
+    btn.hidden = false;
+    btn.textContent = forced ? 'Показать карточками' : 'Показать таблицей';
+  }
+
+  // Замер — после вставки в документ и не чаще кадра: пока идёт ответ, элемент
+  // перерисовывается на каждом куске текста.
+  const pending = new Set();
+  let fitRaf = 0;
+  render.fitTables = (root) => {
+    if (!root || !root.querySelectorAll) return;
+    if (root.matches && root.matches('.table-wrap')) pending.add(root);
+    for (const wrap of root.querySelectorAll('.table-wrap')) pending.add(wrap);
+    if (fitRaf || !pending.size) return;
+    fitRaf = requestAnimationFrame(() => {
+      fitRaf = 0;
+      const list = [...pending];
+      pending.clear();
+      for (const wrap of list) fitTable(wrap);
+    });
+  };
+
+  // Ширина изменилась (поворот телефона, окно) — ответ мог стать другим.
+  // Высота меняется и от адресной строки мобильного браузера: такой вызов
+  // ничего не перемеряет, иначе каждый скролл проверял бы все таблицы ленты.
+  let fitTimer = 0;
+  let fitWidth = 0;
+  addEventListener('resize', () => {
+    clearTimeout(fitTimer);
+    fitTimer = setTimeout(() => {
+      const width = document.documentElement.clientWidth;
+      if (width === fitWidth) return;
+      fitWidth = width;
+      render.fitTables(document);
+    }, 150);
+  });
+
+  // Раскрыли свёрнутый блок: таблица внутри впервые получила ширину.
+  document.addEventListener('toggle', (e) => {
+    const d = e.target;
+    if (d && d.tagName === 'DETAILS' && d.open) render.fitTables(d);
+  }, true);
+
+  // `scroll` не всплывает — перехватываем его на документе.
+  document.addEventListener('scroll', (e) => {
+    const t = e.target;
+    if (t && t.classList && t.classList.contains('table-scroll')) paintCuts(t.parentElement);
+  }, true);
+
   return render;
 })();

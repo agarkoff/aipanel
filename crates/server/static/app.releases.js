@@ -53,6 +53,8 @@ async function loadNotes() {
     body.replaceChildren(renderMarkdown(notesText, {}));
     notesRendered = true;
   }
+  // Ширину заметки получают, когда панель показана, — замер уже после вставки.
+  renderMarkdown.fitTables(body);
 }
 
 // Открывает заметки. `fromLink` — пришли по адресу `#releases`: тогда

@@ -103,6 +103,7 @@ function applyOlder(msg) {
   }
   pendingCalls = savedCalls;
   olderBtn.after(frag);
+  renderMarkdown.fitTables(feed);
   if (anchor) {
     const shift = anchor.getBoundingClientRect().top - anchorTop;
     if (shift) feed.scrollTop += shift;

@@ -1181,14 +1181,85 @@ input, textarea, select {
 .tool-images { margin: 4px 0 0 10px; font-size: 13px; }
 .tool-images .tool-image { overflow-wrap: anywhere; }
 .tool-images .img-preview { margin: 4px 0 6px; }
-.md .table-wrap { overflow-x: auto; margin: 0 0 .6em; }
-.md table { border-collapse: collapse; font-size: .95em; }
-.md th, .md td { border: 1px solid var(--line); padding: 5px 10px; text-align: left; vertical-align: top; }
+/* Таблица шире колонки листается вбок, но не теряет строку: первый столбец
+   прилипает к левому краю, а тень у кромки говорит, что за ней осталась часть
+   таблицы. На телефоне, где таблица не влезает и в целый экран, строка
+   становится карточкой — это `.wide`, правила ниже. */
+.md .table-wrap { position: relative; margin: 0 0 .6em; }
+.md .table-scroll { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+/* Кромки живут на наружном блоке: у самого прокручиваемого они уехали бы
+   вместе с таблицей. */
+.md .table-wrap.cut-left::before,
+.md .table-wrap.cut-right::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 18px;
+  pointer-events: none;
+}
+/* Тень в тон текста: в тёмной теме чёрная не видна, светлая видна. */
+.md .table-wrap.cut-left::before {
+  left: 0;
+  background: linear-gradient(to right, color-mix(in srgb, var(--text) 16%, transparent), transparent);
+}
+.md .table-wrap.cut-right::after {
+  right: 0;
+  background: linear-gradient(to left, color-mix(in srgb, var(--text) 16%, transparent), transparent);
+}
+/* Рамки у ячеек, а не у таблицы со схлопыванием: схлопнутые рамки липкая
+   ячейка оставляет на прежнем месте, и при прокрутке по столбцу едет сетка. */
+.md table {
+  border-collapse: separate;
+  border-spacing: 0;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  font-size: .95em;
+}
+.md th, .md td {
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 5px 10px;
+  text-align: left;
+  vertical-align: top;
+}
 /* Слова в ячейках не рвутся посередине: слишком широкая таблица прокручивается по горизонтали. */
 .md th, .md td { overflow-wrap: break-word; }
 .md th { background: var(--tool); font-weight: 600; }
 .md th.center, .md td.center { text-align: center; }
 .md th.right, .md td.right { text-align: right; }
+/* Первый столбец остаётся на месте при прокрутке вбок: по нему видно, о какой
+   строке речь. Подложка нужна непрозрачная и в цвет того, на чём лежит. */
+.md th:first-child, .md td:first-child { position: sticky; left: 0; }
+.md th:first-child { z-index: 2; }
+.md td:first-child { z-index: 1; background: var(--bg); }
+.item.user .md td:first-child { background: var(--user); }
+.item.queued .md td:first-child { background: var(--tool); }
+.item details .md td:first-child { background: var(--tool); }
+.md .table-wrap.cut-left td:first-child { box-shadow: 10px 0 10px -8px color-mix(in srgb, var(--text) 45%, transparent); }
+/* Кнопка «таблица/карточки» под таблицей, которая не влезла. Замер решает по
+   умолчанию, но сравнить колонки между строками карточки не дают. На широком
+   экране переключать нечего: там таблица и так таблица. */
+.md .table-mode {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin: 0 0 .7em;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.md .table-mode:active { background: var(--tool); color: var(--text); }
+/* Кнопка стоит вплотную к тому, что переключает. */
+.md .table-wrap:has(+ .table-mode:not([hidden])) { margin-bottom: 2px; }
+@media (min-width: 761px) { .md .table-mode { display: none; } }
 .md input[type=checkbox] { width: auto; margin: 0 2px 0 0; vertical-align: middle; }
 
 /* Строка под сообщением: время слева, избранное и копирование — по правому краю. */
@@ -1785,8 +1856,50 @@ button .icon { display: none; }
   .item summary { padding: 4px 0; }
   .item details .body { max-height: 50dvh; }
   .item.diff .diff-body { max-height: 50dvh; }
-  .md table { font-size: .88em; }
+  .md table { font-size: .88em; width: 100%; }
   .md th, .md td { padding: 4px 8px; }
+  /* Таблица во всю ширину экрана: 24px полей ленты для неё — это ещё одна
+     колонка. Плашки (сообщение пользователя, заметки) остаются как были. */
+  :where(.item.assistant.text) .md .table-wrap { margin-left: -12px; margin-right: -12px; }
+  /* Не влезла и во всю ширину: строка становится карточкой, имя колонки —
+     над значением. Класс ставит замер в md.js, а не число колонок. */
+  .md .table-wrap.wide { margin-left: 0; margin-right: 0; }
+  .md .table-wrap.wide .table-scroll { overflow: visible; }
+  .md .table-wrap.wide table { display: block; border: 0; font-size: .9em; }
+  .md .table-wrap.wide thead { display: none; }
+  .md .table-wrap.wide tbody, .md .table-wrap.wide tr { display: block; }
+  .md .table-wrap.wide tr {
+    margin: 0 0 6px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .md .table-wrap.wide tr:last-child { margin-bottom: 0; }
+  .md .table-wrap.wide td {
+    display: block;
+    position: static;
+    border: 0;
+    border-top: 1px solid var(--line);
+    padding: 5px 10px;
+    background: none;
+    box-shadow: none;
+    /* Прокрутки здесь уже нет: длинное слово рвётся, а не лезет за край. */
+    overflow-wrap: anywhere;
+  }
+  .md .table-wrap.wide td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin: 0 0 1px;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.35;
+  }
+  .md .table-wrap.wide td:first-child {
+    border-top: 0;
+    padding: 7px 10px 5px;
+    font-weight: 600;
+  }
+  .md .table-wrap.wide td:first-child::before { display: none; }
   .md pre { padding: 8px 10px; }
   .md pre code { font-size: 12px; }
   .md ul, .md ol { padding-left: 1.25em; }

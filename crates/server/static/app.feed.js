@@ -781,6 +781,8 @@ function placeItem(item, target) {
   }
   if (item.id === flashId) placed.classList.add('flash');
   nodes.set(item.id, placed);
+  // Широкая таблица решается по замеру после вставки: до неё ширины у неё нет.
+  renderMarkdown.fitTables(placed);
   refreshCallTime(item.id, placed);
   // Конец вызова: его строка могла быть нарисована раньше — снимаем таймер
   // и готовим время к показу при наведении.
