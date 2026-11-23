@@ -31,6 +31,7 @@ node tests/ui/search.mjs                      # если менялся поис
 node tests/ui/scroll.mjs                      # если менялось место чтения (прокрутка)
 node tests/ui/files.mjs                       # если менялись панель файлов и её вкладки
 node tests/ui/releases.mjs                    # если менялись Release Notes и шапка
+node tests/ui/conn.mjs                        # если менялось переподключение и проверка связи
 node tests/e2e/real.mjs                       # если менялись агент, сервер или протокол
 node tests/hl.mjs                             # если менялся hl.js (подсветка)
 ```

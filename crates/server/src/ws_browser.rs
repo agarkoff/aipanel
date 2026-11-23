@@ -48,6 +48,10 @@ pub(crate) enum BrowserMsg {
         session: String,
     },
     Unwatch,
+    /// Проверка, что соединение живо: сервер отвечает `pong`. Панель спрашивает
+    /// после возврата в окно — пока вкладка была в фоне, сокет мог умереть без
+    /// ведома браузера (см. `probeConn` в `app.boot.js`).
+    Ping,
     /// Догрузить более ранние сообщения ленты: агент ответит `older`.
     Older {
         agent: String,
@@ -492,6 +496,13 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             }
         }
         BrowserMsg::Unwatch => inner.unwatch(browser),
+        // Проверка связи: ответ уходит только этому браузеру и никого больше не
+        // касается — ни агента, ни другие вкладки.
+        BrowserMsg::Ping => {
+            if let Some(b) = inner.browsers.get(&browser) {
+                let _ = b.tx.try_send(json!({"t": "pong"}).to_string());
+            }
+        }
         BrowserMsg::Older { agent, session } => {
             if !inner.browser_owns(browser, &agent) {
                 return;

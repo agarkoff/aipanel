@@ -1055,6 +1055,36 @@ mod tests {
         assert_eq!(app.lock().watched_sessions("alice", "pc"), ["opencode:s1"]);
     }
 
+    #[test]
+    fn ping_answers_only_the_browser_that_asked() {
+        let (tx1, mut rx1) = mpsc::channel::<String>(1);
+        let (tx2, mut rx2) = mpsc::channel::<String>(1);
+        let mut inner = Inner::default();
+        for (id, tx) in [(1, tx1), (2, tx2)] {
+            inner.browsers.insert(
+                id,
+                BrowserEntry {
+                    tx,
+                    owner: "alice".into(),
+                    watching: None,
+                    sub: None,
+                },
+            );
+        }
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        // Панель вернулась в окно и спрашивает, жива ли связь: ответ нужен
+        // только ей, соседняя вкладка о проверке ничего не знает.
+        on_browser_msg(&app, 1, BrowserMsg::Ping);
+        assert_eq!(rx1.try_recv().unwrap(), "{\"t\":\"pong\"}");
+        assert!(rx2.try_recv().is_err());
+    }
+
     fn session(key: &str, status: &str) -> SessionInfo {
         serde_json::from_value(json!({
             "key": key, "tool": "claude", "title": format!("t-{key}"), "cwd": "/p",

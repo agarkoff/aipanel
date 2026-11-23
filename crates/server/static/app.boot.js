@@ -88,11 +88,21 @@ let panelUpdatedTo = '';
 // Когда пропала связь: по этому времени считается подсказка серого значка.
 let connLostAt = 0;
 let connTimer = null;
+// Когда страница ушла в фон: окно свернули, вкладку переключили или погасили
+// экран телефона. 0 — страницу видно.
+let awaySince = document.visibilityState === 'hidden' ? Date.now() : 0;
+// Отложенное переподключение и ожидание ответа на проверку связи.
+let retryTimer = null;
+let probeTimer = null;
+// Сколько ждём ответ на проверку: сервер отвечает сразу, а молчание дольше
+// значит, что соединения уже нет.
+const PROBE_WAIT = 1500;
 
 // Серый значок: связь пропала. Подсказку обновляем раз в секунду — по ней видно,
 // сколько панель уже без сервера (на телефоне значок маленький, но заметный).
 function markConnOffline() {
-  connLostAt = Date.now();
+  // Время первой потери не сдвигаем: пока страница была в фоне, оно тоже шло.
+  if (!connLostAt) connLostAt = Date.now();
   clearInterval(connTimer);
   const tick = () => {
     const secs = Math.max(1, Math.round((Date.now() - connLostAt) / 1000));
@@ -109,6 +119,7 @@ function markConnOffline() {
 function markConnOnline() {
   clearInterval(connTimer);
   connTimer = null;
+  connLostAt = 0;
   $('conn').title = 'Соединение с сервером';
   if ($('hint').textContent.startsWith('Нет связи с панелью')) setHint('');
   if (panelUpdatedTo) {
@@ -121,10 +132,70 @@ function markConnOnline() {
   }
 }
 
+// Страница ушла в фон — окно свернули, вкладку переключили, экран телефона
+// погас. Такую страницу браузер замораживает, и сокет умирает без закрытия:
+// в логе сервера это «ошибка соединения». Пока страницы не видно, о связи не
+// тревожим и не переподключаемся — на телефоне это будило бы сеть каждые две
+// секунды, а человек всё равно ничего не видит. Вернувшись, панель сама
+// проверит, жива ли связь.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    awaySince = Date.now();
+    // Подсказку «нет связи N с» в фоне не обновляем: её всё равно не видно.
+    clearInterval(connTimer);
+    connTimer = null;
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    return;
+  }
+  const away = awaySince ? Date.now() - awaySince : 0;
+  awaySince = 0;
+  // Сокета уже нет — подключаемся сразу, а не через две секунды, как при
+  // обычном обрыве: человек уже смотрит на панель.
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    connect();
+    return;
+  }
+  // Сокет «открыт», но пока вкладка была в фоне, он мог умереть без ведома
+  // браузера: панель выглядела бы живой, а команды уходили бы в никуда.
+  // Короткий переход в другую вкладку проверять незачем.
+  if (away > 1000) probeConn();
+});
+
+// Проверка связи после возврата в окно: сервер отвечает `pong`. Не ответил —
+// соединение мёртвое, подключаемся заново.
+function probeConn() {
+  const sock = ws;
+  if (!sock) return;
+  clearTimeout(probeTimer);
+  probeTimer = setTimeout(() => {
+    probeTimer = null;
+    if (ws !== sock) return;
+    // Старое соединение больше не наше: его `onclose` ничего не переподключит.
+    ws = null;
+    try {
+      sock.close();
+    } catch {}
+    connect();
+  }, PROBE_WAIT);
+  send({ t: 'ping' });
+}
+
+// Ответ на проверку пришёл: связь жива, соединение оставляем как есть.
+function probeDone() {
+  clearTimeout(probeTimer);
+  probeTimer = null;
+}
+
 function connect() {
+  clearTimeout(retryTimer);
+  retryTimer = null;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  ws = new WebSocket(`${proto}://${location.host}/ws`);
-  ws.onopen = () => {
+  const sock = new WebSocket(`${proto}://${location.host}/ws`);
+  ws = sock;
+  sock.onopen = () => {
+    // Соединение успели заменить (не прошла проверка связи): это старое.
+    if (sock !== ws) return;
     $('conn').classList.add('on');
     markConnOnline();
     // После переподключения агент мог перезапуститься: списки команд берём заново.
@@ -153,9 +224,18 @@ function connect() {
     // Сервер мог перезапуститься без агентов в сети: напоминаем свою подписку.
     if (pushSub) sendPush({ t: 'push_subscribe', sub: pushSubJson(pushSub) });
   };
-  ws.onmessage = (e) => onMessage(JSON.parse(e.data));
-  ws.onclose = async () => {
+  sock.onmessage = (e) => {
+    // Сообщения старого соединения, которое мы уже заменили, не нужны.
+    if (sock !== ws) return;
+    onMessage(JSON.parse(e.data));
+  };
+  sock.onclose = async () => {
+    // Закрылся сокет, который мы уже заменили: его обрыв никого не касается.
+    if (sock !== ws) return;
+    ws = null;
     $('conn').classList.remove('on');
+    // В фоне не тревожим и не переподключаемся: вернёмся — подключимся сразу.
+    if (awaySince) return;
     markConnOffline();
     const res = await fetch('/api/me').catch(() => null);
     if (res && res.status === 401) {
@@ -168,7 +248,9 @@ function connect() {
     if (me && me.version && who && who.version && shortVersion(me.version) !== shortVersion(who.version)) {
       panelUpdatedTo = shortVersion(me.version);
     }
-    setTimeout(connect, 2000);
+    // Пока ждали ответ, страницу могли вернуть и панель уже подключилась сама.
+    if (ws || awaySince) return;
+    retryTimer = setTimeout(connect, 2000);
   };
 }
 
@@ -181,7 +263,10 @@ function send(msg) {
 }
 
 function onMessage(msg) {
-  if (msg.t === 'agents') {
+  // Ответ на проверку связи после возврата в окно (см. `probeConn`).
+  if (msg.t === 'pong') {
+    probeDone();
+  } else if (msg.t === 'agents') {
     agents = msg.agents;
     noteListPlace(msg.scroll);
     noteSessions(agents);
