@@ -1515,7 +1515,15 @@ function select(agent, session, sub, item) {
   clearTimeout(copyIdTimer);
   $('copy-id').classList.remove('copied');
   $('sm-id').classList.remove('copied');
-  $('feed').replaceChildren(el('div', 'empty', 'Загрузка ленты…'));
+  // Надпись «Загрузка ленты» показываем не сразу: лента обычно приходит за доли
+  // секунды, и надпись при входе в сессию успевала только мелькнуть. Пустая
+  // лента на время перехода читается как обычная смена экрана, а надпись
+  // появляется, только если ждать и правда долго.
+  $('feed').replaceChildren();
+  clearTimeout(feedWaitTimer);
+  feedWaitTimer = setTimeout(() => {
+    if (!nodes.size) $('feed').replaceChildren(el('div', 'empty', 'Загрузка ленты…'));
+  }, FEED_WAIT);
   resetPin();
   resetOlder();
   // Где человек остановился в этой сессии, знает агент: место приходит раньше
@@ -1561,6 +1569,8 @@ function closeView(keepUrl) {
   // Место чтения ленты — тоже до того, как сессия перестала быть открытой.
   flushFeedPlace();
   feedRestore = null;
+  clearTimeout(feedWaitTimer);
+  feedWaitTimer = null;
   pendingJump = null;
   clearTimeout(feedSaveTimer);
   feedSaveTimer = null;

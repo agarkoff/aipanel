@@ -120,7 +120,7 @@ const stub = `
         setTimeout(() => this.emit({
           t: 'history', agent: msg.agent, session: msg.session, reset: true,
           items: window.__history, more: false,
-        }), 0);
+        }), window.__watchDelay || 0);
       } else if (msg.t === 'scroll') {
         setTimeout(() => this.emit({ t: 'scroll', id: msg.id, agent: msg.agent, session: msg.session, pos: null }), 0);
       } else if (msg.t === 'favorites') {
@@ -431,6 +431,29 @@ try {
     'место чтения осталось у того же сообщения',
     changed.anchor === changed.was.id && Math.abs(changed.off - changed.was.off) <= 1,
     { было: changed.was, стало: { id: changed.anchor, off: changed.off } },
+  );
+
+  // --- вход в сессию: «Загрузка ленты» не мелькает ---------------------------
+
+  // Лента приходит быстро — надписи не должно быть вовсе, вместо неё сразу лента.
+  await evaluate(`document.getElementById('back').click()`);
+  if (!(await waitFor(`!!document.querySelector('#sessions .session')`))) throw new Error('список не вернулся');
+  await evaluate('window.__watchDelay = 100');
+  await evaluate(`document.querySelector('#sessions .session').click()`);
+  await sleep(160);
+  check('быстрый вход: «Загрузка ленты» не мелькнула', !(await evaluate(`!!document.querySelector('#feed .empty')`)));
+  check('быстрый вход: лента на месте', await waitFor(`document.querySelectorAll('#feed .item').length === ${history.length}`, 5000));
+
+  // Лента идёт долго — надпись появляется и уступает место ленте.
+  await evaluate(`document.getElementById('back').click()`);
+  if (!(await waitFor(`!!document.querySelector('#sessions .session')`))) throw new Error('список не вернулся');
+  await evaluate('window.__watchDelay = 900');
+  await evaluate(`document.querySelector('#sessions .session').click()`);
+  await sleep(450);
+  check('долгий вход: «Загрузка ленты» видна', (await evaluate(`document.getElementById('feed').textContent`)).includes('Загрузка ленты'));
+  check(
+    'долгий вход: лента заменила надпись',
+    await waitFor(`document.querySelectorAll('#feed .item').length === ${history.length} && !document.querySelector('#feed .empty')`, 5000),
   );
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);

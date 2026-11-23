@@ -166,6 +166,10 @@ let followEnd = true;
 // отправить ему обратно.
 let feedRestore = null; // { key, pos, ready, tries, timer } — ставим место чтения
 let feedSaveTimer = null;
+// Надпись «Загрузка ленты» показывается не сразу: лента обычно приходит за доли
+// секунды, и надпись успевала только мелькнуть при входе в сессию.
+let feedWaitTimer = null;
+const FEED_WAIT = 300;
 let feedSentPlace = ''; // подпись последнего отправленного положения
 let listRestore = null; // место списка от агента, ещё не применённое
 let listPlaceTs = 0; // время записи этого места: более старое не возвращаем

@@ -886,6 +886,9 @@ function quietGone(items) {
 }
 
 function applyHistory(msg) {
+  // Лента пришла — надпись «Загрузка ленты» больше не понадобится.
+  clearTimeout(feedWaitTimer);
+  feedWaitTimer = null;
   msg.items = (msg.items || []).map(plainItem);
   // Лента уже на экране, а агент присылает её заново — так бывает при
   // переподключении к серверу и перезапуске агента. Пересобирать её нельзя: она
