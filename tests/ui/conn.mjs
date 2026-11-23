@@ -386,6 +386,10 @@ try {
   // За время без связи переписка изменилась: ответ дописался, пришло новое
   // сообщение, а одно исчезло (так уходит элемент очереди, когда попадает в ход).
   const gone = await evaluate(`(() => {
+    const feed = document.getElementById('feed');
+    const box = feed.getBoundingClientRect();
+    const first = [...feed.querySelectorAll('#feed .item')].find((n) => n.getBoundingClientRect().bottom > box.top + 1);
+    window.__anchor = { id: first.dataset.id, off: Math.round(first.getBoundingClientRect().top - box.top) };
     const h = window.__history;
     h[h.length - 1].text = 'Ответ, который дописался, пока связи не было';
     h.push({ id: 'm-new', ts: Date.now(), role: 'assistant', kind: 'text', text: 'Новое сообщение после переподключения' });
@@ -401,15 +405,21 @@ try {
   await sleep(400);
   const changed = await evaluate(`(() => {
     const feed = document.getElementById('feed');
+    const box = feed.getBoundingClientRect();
     const items = [...feed.querySelectorAll('#feed .item')];
     const has = (text) => items.some((n) => n.textContent.includes(text));
+    const first = items.find((n) => n.getBoundingClientRect().bottom > box.top + 1);
     return {
       count: items.length,
       appended: has('Новое сообщение после переподключения'),
       updated: has('Ответ, который дописался'),
       gone: !feed.querySelector('[data-id="${gone}"]'),
+      // Сообщение у верхней кромки и его смещение: читающий остался там же.
+      anchor: first.dataset.id,
+      off: Math.round(first.getBoundingClientRect().top - box.top),
       // Неизменившиеся элементы остались теми же узлами: их не перерисовывали.
       same: items.slice(3, 28).every((n, i) => n === window.__nodes[i + 4]),
+      was: window.__anchor,
     };
   })()`);
   check('новое сообщение дописано', changed.appended, changed);
@@ -417,6 +427,11 @@ try {
   check('исчезнувшее сообщение убрано', changed.gone, changed);
   check('остальные сообщения не перерисованы', changed.same, changed);
   check('лента той же длины', changed.count === history.length, { было: history.length, стало: changed.count });
+  check(
+    'место чтения осталось у того же сообщения',
+    changed.anchor === changed.was.id && Math.abs(changed.off - changed.was.off) <= 1,
+    { было: changed.was, стало: { id: changed.anchor, off: changed.off } },
+  );
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
   if (pageErrors.length) console.error('Ошибки на странице:', pageErrors);

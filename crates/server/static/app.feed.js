@@ -928,8 +928,9 @@ function applyHistory(msg) {
   const stick = Date.now() > scrollHoldUntil && !feedRestore && followEnd;
   // Ленту собрали заново не по воле человека (агент перечитал транскрипт,
   // переподключение к серверу): возвращаем его на то же место, а не в конец.
-  // Тихим обновлением двигать нечего: узлы остались те же.
-  const place = msg.reset && !quiet && !stick && !feedRestore ? feedPlace() : null;
+  // Тихим обновлением двигать нечего — узлы остались те же; место нужно, только
+  // если выше него что-то исчезло, иначе лента под читающим дёрнется.
+  const place = msg.reset && !stick && !feedRestore && (!quiet || drop.length) ? feedPlace() : null;
   if (msg.reset && !quiet) {
     feed.replaceChildren();
     if (!msg.items.length) feed.append(el('div', 'empty', 'Лента пуста.'));
