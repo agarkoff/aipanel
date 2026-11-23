@@ -37,8 +37,6 @@ use convert::{
     text_hash, turn_from_messages,
 };
 
-const TEXT_LIMIT: usize = 20_000;
-const RESULT_LIMIT: usize = 4_000;
 /// Сколько последних сообщений читается, чтобы собрать токены текущего хода.
 /// Ход длиннее страницы считается неизвестным (о таком случае пишется строка в
 /// лог, см. `note_turn_limit`): видно, насколько предел мешает на самом деле.
@@ -172,7 +170,7 @@ impl Feed {
             ts: ev["created"].as_i64().unwrap_or_else(crate::util::now_ms),
             role: "assistant".into(),
             kind: item_kind.into(),
-            text: truncate(&text, TEXT_LIMIT),
+            text,
             tool: None,
             sub: None,
             after: None,
@@ -2759,5 +2757,40 @@ mod tests {
         assert!(!older_page(&json!({"data": [], "cursor": {"next": "cur"}})).1);
         // Старый opencode курсоров не знает — догрузку не предлагаем.
         assert!(!older_page(&json!({"data": []})).1);
+    }
+
+    /// Длинный текст приходит в ленту целиком: его показывает блок с прокруткой,
+    /// обрезки по пределу больше нет — ни у сообщений, ни у вывода инструментов,
+    /// ни у итогов подагентов.
+    #[test]
+    fn long_feed_text_is_not_cut() {
+        let long = format!("{}конец", "слово ".repeat(6_000));
+        let mut items = Vec::new();
+        convert(
+            &json!({"id":"m1","type":"assistant","time":{"created":1,"completed":2},
+            "content":[
+                {"type":"text","text": &long},
+                {"type":"tool","name":"bash","state":{"status":"completed",
+                    "input":{"command":"printenv"},
+                    "content":[{"type":"text","text": &long}],
+                    "time":{"start":1,"end":2}}}
+            ]}),
+            &mut items,
+        );
+        let kinds: Vec<_> = items.iter().map(|i| i.kind.as_str()).collect();
+        assert_eq!(kinds, ["text", "tool_use", "tool_result"]);
+        assert_eq!(items[0].text, long, "сообщение целиком");
+        assert_eq!(items[2].text, long, "результат целиком");
+
+        // Итог фонового подагента — synthetic-сообщение, а не часть ответа.
+        items.clear();
+        convert(
+            &json!({"id":"m2","type":"synthetic","time":{"created":3},
+                "text": format!("<subagent id=\"c1\">\n{long}\n</subagent>"),
+                "metadata":{"source":"subagent","childID":"c1"}}),
+            &mut items,
+        );
+        assert_eq!(items[0].kind, "subagent_result");
+        assert_eq!(items[0].text, long);
     }
 }

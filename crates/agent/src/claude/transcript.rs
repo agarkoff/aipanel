@@ -14,12 +14,10 @@ use aipanel_proto::{Item, TurnUsage};
 use serde_json::Value;
 
 use crate::util::{
-    create_diff, edit_diff, is_subagent_tool, parse_iso_ms, to_ms, tool_text, truncate, DIFF_LIMIT,
+    create_diff, edit_diff, is_subagent_tool, parse_iso_ms, to_ms, tool_text, truncate,
 };
 
-use super::{
-    St, HEAD_META_BYTES, RESULT_LIMIT, TAIL_META_BYTES, TEXT_LIMIT, TURN_CHUNK, TURN_MAX_BYTES,
-};
+use super::{St, HEAD_META_BYTES, TAIL_META_BYTES, TURN_CHUNK, TURN_MAX_BYTES};
 
 #[derive(Clone, Default)]
 pub(super) struct TailMeta {
@@ -536,7 +534,7 @@ impl Queue {
                     ts: v["timestamp"].as_str().map_or(0, parse_iso_ms),
                     role: "user".into(),
                     kind: "queued".into(),
-                    text: truncate(text, TEXT_LIMIT),
+                    text: text.to_owned(),
                     tool: None,
                     sub: None,
                     after: None,
@@ -716,7 +714,7 @@ pub(super) fn push_diff(v: &Value, uuid: &str, ts: i64, out: &mut Vec<Item>) {
         ts,
         role: "assistant".into(),
         kind: "diff".into(),
-        text: truncate(&text, DIFF_LIMIT),
+        text,
         tool: None,
         sub: None,
         after: None,
@@ -788,7 +786,7 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
             0,
             "system",
             "notice",
-            truncate(s, TEXT_LIMIT),
+            s.to_owned(),
             Some("compact".into()),
             None,
         ),
@@ -799,21 +797,14 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
                 .collect::<Vec<_>>()
                 .join("\n");
             if !text.trim().is_empty() {
-                push(
-                    0,
-                    "system",
-                    "notice",
-                    truncate(&text, TEXT_LIMIT),
-                    Some("compact".into()),
-                    None,
-                );
+                push(0, "system", "notice", text, Some("compact".into()), None);
             }
         }
         Value::String(s) if role == "user" && is_notice(&v, s) => {
-            push(0, "system", "notice", truncate(s, TEXT_LIMIT), None, None);
+            push(0, "system", "notice", s.to_owned(), None, None);
         }
         Value::String(s) if !s.trim().is_empty() => {
-            push(0, role, "text", truncate(s, TEXT_LIMIT), None, None);
+            push(0, role, "text", s.to_owned(), None, None);
         }
         Value::Array(blocks) => {
             for (i, b) in blocks.iter().enumerate() {
@@ -821,13 +812,13 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
                     Some("text") => {
                         let text = b["text"].as_str().unwrap_or_default();
                         if !text.trim().is_empty() {
-                            push(i, role, "text", truncate(text, TEXT_LIMIT), None, None);
+                            push(i, role, "text", text.to_owned(), None, None);
                         }
                     }
                     Some("thinking") => {
                         let text = b["thinking"].as_str().unwrap_or_default();
                         if !text.trim().is_empty() {
-                            push(i, role, "thinking", truncate(text, TEXT_LIMIT), None, None);
+                            push(i, role, "thinking", text.to_owned(), None, None);
                         }
                     }
                     Some("tool_use") => {
@@ -872,12 +863,11 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
                                 "assistant",
                                 "tool_use",
                                 match name {
-                                    // Панель разбирает вопросы из JSON: обрезка по пределу
-                                    // аргументов (4000) сломала бы его на длинных вопросах.
-                                    Some("AskUserQuestion") => truncate(
-                                        &serde_json::to_string(&b["input"]).unwrap_or_default(),
-                                        TEXT_LIMIT,
-                                    ),
+                                    // Панель разбирает вопросы из JSON: урезанный JSON
+                                    // она показала бы обычным вызовом, без вариантов.
+                                    Some("AskUserQuestion") => {
+                                        serde_json::to_string(&b["input"]).unwrap_or_default()
+                                    }
                                     name => tool_text(name, &b["input"]),
                                 },
                                 name.map(str::to_owned),
@@ -908,24 +898,10 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
                             // а отметка о запуске (`backgroundTaskId`): её место
                             // занимает карточка, а итог придёт уведомлением.
                             if v["toolUseResult"]["backgroundTaskId"].as_str().is_none() {
-                                push(
-                                    i,
-                                    "tool",
-                                    "subagent_result",
-                                    truncate(&text, RESULT_LIMIT),
-                                    None,
-                                    linked,
-                                );
+                                push(i, "tool", "subagent_result", text, None, linked);
                             }
                         } else {
-                            push(
-                                i,
-                                "tool",
-                                "tool_result",
-                                truncate(&text, RESULT_LIMIT),
-                                None,
-                                None,
-                            );
+                            push(i, "tool", "tool_result", text, None, None);
                         }
                     }
                     _ => {}
@@ -1007,7 +983,7 @@ pub(super) fn parse_queued(line: &str, out: &mut Vec<Item>) {
         ts,
         role: if notice { "system" } else { "user" }.into(),
         kind: if notice { "notice" } else { "text" }.into(),
-        text: truncate(text, TEXT_LIMIT),
+        text: text.to_owned(),
         tool: None,
         sub: None,
         after: None,

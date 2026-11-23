@@ -10,11 +10,9 @@ use std::{
 use aipanel_proto::{Item, ModelInfo, Prompt, PromptField, PromptOption, PromptWhen, TurnUsage};
 use serde_json::Value;
 
-use crate::util::{
-    create_diff, edit_diff, is_edit_tool, tool_path, tool_text, truncate, DIFF_LIMIT,
-};
+use crate::util::{create_diff, edit_diff, is_edit_tool, tool_path, tool_text, truncate};
 
-use super::{PAGE, PROMPT_FIELDS, PROMPT_OPTIONS, RESULT_LIMIT, TEXT_LIMIT, TURN_PAGE};
+use super::{PAGE, PROMPT_FIELDS, PROMPT_OPTIONS, TURN_PAGE};
 
 /// Что удалось прочитать о ходе сессии.
 pub(super) struct TurnRead {
@@ -285,7 +283,7 @@ pub(super) fn queued_from_prompt(v: &Value, text: &str) -> Option<Item> {
             .unwrap_or_else(crate::util::now_ms),
         role: "user".into(),
         kind: "queued".into(),
-        text: truncate(d["payload"]["text"].as_str().unwrap_or(text), TEXT_LIMIT),
+        text: d["payload"]["text"].as_str().unwrap_or(text).to_owned(),
         tool: None,
         sub: None,
         after: None,
@@ -310,7 +308,7 @@ pub(super) fn queued_items(v: &Value, delivered: &HashSet<u64>) -> Vec<Item> {
             ts: q["time"]["created"].as_i64().unwrap_or(0),
             role: "user".into(),
             kind: "queued".into(),
-            text: truncate(text, TEXT_LIMIT),
+            text: text.to_owned(),
             tool: None,
             sub: None,
             after: None,
@@ -412,7 +410,7 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
             ts,
             "user",
             "text",
-            truncate(m["text"].as_str().unwrap_or_default(), TEXT_LIMIT),
+            m["text"].as_str().unwrap_or_default().to_owned(),
             None,
             None,
         ),
@@ -430,7 +428,7 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
                             ts,
                             "assistant",
                             "text",
-                            truncate(c["text"].as_str().unwrap_or_default(), TEXT_LIMIT),
+                            c["text"].as_str().unwrap_or_default().to_owned(),
                             None,
                             None,
                         );
@@ -442,7 +440,7 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
                             ts,
                             "assistant",
                             "thinking",
-                            truncate(c["text"].as_str().unwrap_or_default(), TEXT_LIMIT),
+                            c["text"].as_str().unwrap_or_default().to_owned(),
                             None,
                             None,
                         );
@@ -504,7 +502,7 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
                                         finished,
                                         "tool",
                                         "subagent_result",
-                                        truncate(&result, RESULT_LIMIT),
+                                        result,
                                         None,
                                         child,
                                     );
@@ -530,7 +528,7 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
                             finished,
                             "tool",
                             "tool_result",
-                            truncate(&result, RESULT_LIMIT),
+                            result,
                             None,
                             None,
                         );
@@ -554,7 +552,7 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
                                 finished,
                                 "assistant",
                                 "diff",
-                                truncate(patch, DIFF_LIMIT),
+                                patch.to_owned(),
                                 None,
                                 None,
                             );
@@ -566,7 +564,7 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
                                     finished,
                                     "assistant",
                                     "diff",
-                                    truncate(&text, DIFF_LIMIT),
+                                    text,
                                     None,
                                     None,
                                 );
@@ -580,15 +578,7 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
                 let text = m["error"]["message"]
                     .as_str()
                     .map_or_else(|| m["error"].to_string(), str::to_owned);
-                push(
-                    "err".into(),
-                    ts,
-                    "system",
-                    "error",
-                    truncate(&text, RESULT_LIMIT),
-                    None,
-                    None,
-                );
+                push("err".into(), ts, "system", "error", text, None, None);
             }
         }
         Some("shell") => {
@@ -606,7 +596,7 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
                 done,
                 "tool",
                 "tool_result",
-                truncate(&content_text(&m["output"]), RESULT_LIMIT),
+                content_text(&m["output"]),
                 None,
                 None,
             );
@@ -634,7 +624,7 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
                     ts,
                     "tool",
                     "subagent_result",
-                    truncate(&text, RESULT_LIMIT),
+                    text,
                     None,
                     child.map(str::to_owned),
                 );

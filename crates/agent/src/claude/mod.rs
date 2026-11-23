@@ -60,8 +60,6 @@ const MAX_CHUNK: u64 = 32 * 1024 * 1024;
 const TURN_MAX_BYTES: u64 = 32 * 1024 * 1024;
 const TURN_CHUNK: u64 = 1024 * 1024;
 const HISTORY_ITEMS: usize = 200;
-const TEXT_LIMIT: usize = 20_000;
-const RESULT_LIMIT: usize = 4_000;
 /// Сколько хвоста транскрипта одной сессии просматривает поиск и сколько
 /// последних совпадений из неё берёт. Старое начало файла не читается: поиск
 /// нужен в первую очередь по недавней переписке, а файлы бывают огромными.
@@ -1386,7 +1384,7 @@ impl Claude {
                         text: format!(
                             "claude -p завершился с кодом {}: {}",
                             status.code().map_or("?".into(), |c| c.to_string()),
-                            truncate(err.trim(), 2000)
+                            err.trim()
                         ),
                         tool: None,
                         sub: None,
@@ -2896,5 +2894,38 @@ mod tests {
             .expect("subagent_dir встал на собственной блокировке");
         assert_eq!(found, Some(project.join(sid).join("subagents")));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Длинный текст из транскрипта панель получает целиком: обрезки по пределу
+    /// нет ни у сообщений, ни у вывода инструментов.
+    #[test]
+    fn long_feed_text_is_not_cut() {
+        let long = "слово ".repeat(6_000);
+        let text = serde_json::to_string(&long).unwrap();
+        let mut items = Vec::new();
+        parse_line(
+            &format!(
+                r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":{text}}}]}},"uuid":"u1","timestamp":"2026-11-16T10:00:00.000Z"}}"#
+            ),
+            &mut items,
+        );
+        let got = items
+            .iter()
+            .find(|i| i.kind == "text")
+            .expect("ответ должен быть в ленте");
+        assert_eq!(got.text, long);
+
+        items.clear();
+        parse_line(
+            &format!(
+                r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"t1","content":{text}}}]}},"uuid":"u2","timestamp":"2026-11-16T10:01:00.000Z"}}"#
+            ),
+            &mut items,
+        );
+        let got = items
+            .iter()
+            .find(|i| i.kind == "tool_result")
+            .expect("результат должен быть в ленте");
+        assert_eq!(got.text, long);
     }
 }

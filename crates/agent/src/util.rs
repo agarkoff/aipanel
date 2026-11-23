@@ -174,7 +174,8 @@ pub fn basename(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-/// Короткое описание входа инструмента: команда или путь, иначе JSON.
+/// Текст входа инструмента: команда или путь, иначе JSON. В ленте он
+/// показывается целиком — у блока инструмента своя прокрутка.
 pub fn tool_input(input: &Value) -> String {
     for key in [
         "command",
@@ -188,19 +189,13 @@ pub fn tool_input(input: &Value) -> String {
         if let Some(s) = input.get(key).and_then(Value::as_str) {
             let rest = input.as_object().map_or(1, serde_json::Map::len);
             if rest == 1 || key == "command" {
-                return truncate(s, 4000);
+                return s.to_owned();
             }
             break;
         }
     }
-    truncate(
-        &serde_json::to_string_pretty(input).unwrap_or_default(),
-        4000,
-    )
+    serde_json::to_string_pretty(input).unwrap_or_default()
 }
-
-/// Предел размера диффа в ленте: большие правки не должны раздувать сообщение.
-pub const DIFF_LIMIT: usize = 40_000;
 
 /// Инструменты, которые меняют файлы: их содержимое показывается диффом.
 pub fn is_edit_tool(name: &str) -> bool {
@@ -231,7 +226,7 @@ pub fn tool_text(name: Option<&str>, input: &Value) -> String {
         .filter(|n| is_edit_tool(n))
         .and_then(|_| tool_path(input))
     {
-        Some(path) => truncate(path, 4000),
+        Some(path) => path.to_owned(),
         None => tool_input(input),
     }
 }
