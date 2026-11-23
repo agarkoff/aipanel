@@ -860,9 +860,40 @@ function rememberRequest(item) {
   return true;
 }
 
+// Та же переписка уже на экране? `null` — нет, ленту нужно собрать заново.
+// Иначе — список показанных элементов, которых в новой странице больше нет: на
+// первой странице агент отдельных удалений не присылает, и без них в ленте
+// остался бы, например, элемент очереди, который уже ушёл в ход.
+function quietGone(items) {
+  if (!items.length) return null;
+  // Страница начинается с показанного элемента: перед нами та же переписка, и
+  // страница авторитетна для своего куска ленты (всё, что раньше, — догруженная
+  // история, её не трогаем).
+  const start = nodes.get(items[0].id);
+  if (!start) return null;
+  const page = new Set(items.map((item) => item.id));
+  const ids = new Map();
+  for (const [id, node] of nodes) ids.set(node, id);
+  const gone = [];
+  let inside = false;
+  for (const node of $('feed').children) {
+    if (node === start) inside = true;
+    if (!inside) continue;
+    const id = ids.get(node);
+    if (id && !page.has(id)) gone.push(id);
+  }
+  return gone;
+}
+
 function applyHistory(msg) {
   msg.items = (msg.items || []).map(plainItem);
-  if (msg.reset) {
+  // Лента уже на экране, а агент присылает её заново — так бывает при
+  // переподключении к серверу и перезапуске агента. Пересобирать её нельзя: она
+  // моргает, картинки и подсветка перерисовываются, раскрытые блоки
+  // схлопываются, а читающий теряет место. Обновляем на месте: изменившееся
+  // перерисуем, новое допишем, исчезнувшее уберём.
+  const quiet = msg.reset && !feedRestore && !pendingJump ? quietGone(msg.items) : null;
+  if (msg.reset && !quiet) {
     cacheReset('');
     feedRequests.clear();
     // Лента собрана заново: ждать догрузку ради нажатия на старый закреп
@@ -878,11 +909,18 @@ function applyHistory(msg) {
     callTimes.clear();
     pendingCalls = [];
   }
-  for (const id of msg.drop || []) cacheDrop('', id);
+  const drop = [...(msg.drop || []), ...(quiet || [])];
+  for (const id of drop) cacheDrop('', id);
+  // Что перерисовывать: в тихом обновлении неизменившиеся элементы не трогаем —
+  // сама перерисовка и есть то моргание, которого быть не должно.
+  const render = [];
   for (const item of msg.items) {
+    const prev = feedItems.has('') ? feedItems.get('').get(item.id) : undefined;
     cachePut('', item);
     // Отправленное из панели уже в ленте: очередь больше не нужна.
     if (rememberRequest(item)) consumeSentRequest(item.text);
+    if (quiet && prev && nodes.has(item.id) && JSON.stringify(prev) === JSON.stringify(item)) continue;
+    render.push(item);
   }
   const feed = $('feed');
   // Лента следует за концом, только пока человек у низа: «рядом с ним» не в
@@ -890,14 +928,15 @@ function applyHistory(msg) {
   const stick = Date.now() > scrollHoldUntil && !feedRestore && followEnd;
   // Ленту собрали заново не по воле человека (агент перечитал транскрипт,
   // переподключение к серверу): возвращаем его на то же место, а не в конец.
-  const place = msg.reset && !stick && !feedRestore ? feedPlace() : null;
-  if (msg.reset) {
+  // Тихим обновлением двигать нечего: узлы остались те же.
+  const place = msg.reset && !quiet && !stick && !feedRestore ? feedPlace() : null;
+  if (msg.reset && !quiet) {
     feed.replaceChildren();
     if (!msg.items.length) feed.append(el('div', 'empty', 'Лента пуста.'));
   } else if (msg.items.length && !nodes.size) {
     feed.replaceChildren();
   }
-  for (const id of msg.drop || []) {
+  for (const id of drop) {
     const node = nodes.get(id);
     if (node) {
       node.remove();
@@ -909,7 +948,7 @@ function applyHistory(msg) {
     callTimes.delete(id);
     favButtons.delete(id);
   }
-  for (const item of msg.items) {
+  for (const item of render) {
     placeItem(item, feed);
   }
   // Кнопка догрузки — всегда первая строка ленты; очистка выше её выбросила.

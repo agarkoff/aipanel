@@ -1,12 +1,14 @@
-// Проверка связи после возврата в окно: пока вкладка была в фоне (свернули
-// окно, погасили экран телефона), сокет мог умереть — и браузер об этом не
-// всегда знает. Панель не должна ни пугать подсказкой «нет связи», пока её
-// никто не видит, ни подключаться вслепую: она спрашивает сервер («ping» →
-// «pong») и, не дождавшись ответа, подключается сразу, без двух секунд.
+// Проверка связи после возврата в окно и переподключения: пока вкладка была в
+// фоне (свернули окно, погасили экран телефона), сокет мог умереть — и браузер
+// об этом не всегда знает. Панель не должна ни пугать подсказкой «нет связи»,
+// пока её никто не видит, ни подключаться вслепую: она спрашивает сервер
+// («ping» → «pong») и, не дождавшись ответа, подключается сразу, без двух
+// секунд. А когда агент присылает ленту заново, она не должна собираться
+// заново: человек не обязан видеть переподключение вообще.
 //
 // Сервер и агент заменены заглушкой: WebSocket создаётся подставным классом,
 // видимость страницы переключает сам тест. Так проверяется именно поведение
-// app.boot.js, а не сеть.
+// app.boot.js и app.feed.js, а не сеть.
 //
 // Запуск: node tests/ui/conn.mjs
 // Нужен установленный Chrome (или Edge); путь можно задать в CHROME_PATH.
@@ -44,13 +46,47 @@ if (!chromePath) {
   process.exit(0);
 }
 
+// ---------------------------------------------------------------- данные ленты
+
+const session = {
+  key: 'opencode:conn-test',
+  tool: 'opencode',
+  title: 'Тест связи',
+  cwd: 'C:\\conn-test',
+  status: 'idle',
+  live: true,
+  updated_at: Date.now(),
+  delivery: 'api',
+  model: 'opencode-go/deepseek-v4.1-flash',
+};
+
+// Лента выше экрана: так видно, что переподключение не двигает место чтения.
+const filler =
+  'Строка ленты для проверки переподключения: она нужна, чтобы лента была выше экрана ' +
+  'и место чтения можно было проверить.';
+const history = [];
+for (let i = 1; i <= 30; i++) {
+  history.push({
+    id: `m${i}`,
+    ts: Date.now() - (31 - i) * 1000,
+    role: i % 3 === 0 ? 'user' : 'assistant',
+    kind: 'text',
+    text: i % 3 === 0 ? `Вопрос ${i}` : `${filler}\n\n${filler}`,
+  });
+}
+
 // ---------------------------------------------------------------- заглушка
 
 // Сокеты записываются в `__socks`, отправленное панелью — в `__sent`.
 // `die()` — обрыв, о котором браузер сообщает панели (`onclose`);
 // `__hidden` и `__setHidden` — видимость вкладки: свернули окно или нет.
+// На `watch` приходит вся лента с `reset` — так отвечает агент, когда панель
+// переподключается и просит её заново.
 const stub = `
 (() => {
+  const session = ${JSON.stringify(session)};
+  window.__history = ${JSON.stringify(history)};
+  window.__watched = 0;
   window.__socks = [];
   window.__sent = [];
   window.__hidden = false;
@@ -73,13 +109,26 @@ const stub = `
         if (this.readyState !== 0) return;
         this.readyState = 1;
         if (this.onopen) this.onopen();
+        this.emit({ t: 'agents', agents: [{ name: 'conn-test', online: true, os: 'test', version: 'test', sessions: [session] }] });
       }, 0);
     }
     send(text) {
       const msg = JSON.parse(text);
       window.__sent.push(msg);
-      // Живой сервер отвечает на проверку сразу; тест может «потерять» ответ.
-      if (msg.t === 'ping' && window.__pong) setTimeout(() => this.emit({ t: 'pong' }), 0);
+      if (msg.t === 'watch') {
+        window.__watched += 1;
+        setTimeout(() => this.emit({
+          t: 'history', agent: msg.agent, session: msg.session, reset: true,
+          items: window.__history, more: false,
+        }), 0);
+      } else if (msg.t === 'scroll') {
+        setTimeout(() => this.emit({ t: 'scroll', id: msg.id, agent: msg.agent, session: msg.session, pos: null }), 0);
+      } else if (msg.t === 'favorites') {
+        setTimeout(() => this.emit({ t: 'favorites', agent: msg.agent, session: msg.session, items: [] }), 0);
+      } else if (msg.t === 'ping' && window.__pong) {
+        // Живой сервер отвечает на проверку сразу; тест может «потерять» ответ.
+        setTimeout(() => this.emit({ t: 'pong' }), 0);
+      }
     }
     close() { this.die(); }
     die() {
@@ -95,7 +144,7 @@ const stub = `
   const realFetch = window.fetch.bind(window);
   window.fetch = (url, opts) =>
     String(url) === '/api/me'
-      ? Promise.resolve(new Response(JSON.stringify({ user: 'tester', version: '19.29.0' }), {
+      ? Promise.resolve(new Response(JSON.stringify({ user: 'tester', version: '19.30.0' }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }))
@@ -299,6 +348,75 @@ try {
   await evaluate('window.__socks[window.__socks.length - 1].die()');
   check('на виду панель подключается заново', await waitFor('window.__socks.length === 4', 4000), await sockets());
   check('значок связи вернулся', await waitFor('document.getElementById("conn").classList.contains("on")', 2000));
+
+  // --- лента не моргает, когда агент присылает её заново ---------------------
+
+  await evaluate(`document.querySelector('#sessions .session').click()`);
+  if (!(await waitFor(`document.querySelectorAll('#feed .item').length === ${history.length}`, 8000))) {
+    throw new Error('лента не открылась');
+  }
+  const before = await evaluate(`(() => {
+    const feed = document.getElementById('feed');
+    feed.scrollTop = Math.round((feed.scrollHeight - feed.clientHeight) / 2);
+    window.__nodes = [...feed.querySelectorAll('#feed .item')];
+    return { count: window.__nodes.length, top: feed.scrollTop, scrollable: feed.scrollHeight > feed.clientHeight };
+  })()`);
+  check('лента прокручивается (тест на месте)', before.scrollable, before);
+
+  // Переподключение: агент присылает ту же ленту с `reset`, но пересобирать её
+  // нельзя — человек не должен видеть ни перерисовки, ни сдвига места чтения.
+  let watched = await evaluate('window.__watched');
+  await evaluate(`window.__socks[window.__socks.length - 1].die()`);
+  if (!(await waitFor(`window.__watched > ${watched} && window.__socks.length === 5`, 8000))) {
+    throw new Error('панель не переподключилась заново');
+  }
+  await sleep(400);
+  const after = await evaluate(`(() => {
+    const feed = document.getElementById('feed');
+    const items = [...feed.querySelectorAll('#feed .item')];
+    return {
+      count: items.length,
+      same: items.length === window.__nodes.length && items.every((n, i) => n === window.__nodes[i]),
+      top: feed.scrollTop,
+    };
+  })()`);
+  check('лента не пересобралась', after.same, { было: before.count, стало: after.count });
+  check('место чтения не сдвинулось', Math.abs(after.top - before.top) <= 1, { до: before.top, после: after.top });
+
+  // За время без связи переписка изменилась: ответ дописался, пришло новое
+  // сообщение, а одно исчезло (так уходит элемент очереди, когда попадает в ход).
+  const gone = await evaluate(`(() => {
+    const h = window.__history;
+    h[h.length - 1].text = 'Ответ, который дописался, пока связи не было';
+    h.push({ id: 'm-new', ts: Date.now(), role: 'assistant', kind: 'text', text: 'Новое сообщение после переподключения' });
+    const gone = h.splice(3, 1)[0].id;
+    window.__nodes = [...document.querySelectorAll('#feed .item')];
+    return gone;
+  })()`);
+  watched = await evaluate('window.__watched');
+  await evaluate(`window.__socks[window.__socks.length - 1].die()`);
+  if (!(await waitFor(`window.__watched > ${watched} && window.__socks.length === 6`, 8000))) {
+    throw new Error('панель не переподключилась после изменения ленты');
+  }
+  await sleep(400);
+  const changed = await evaluate(`(() => {
+    const feed = document.getElementById('feed');
+    const items = [...feed.querySelectorAll('#feed .item')];
+    const has = (text) => items.some((n) => n.textContent.includes(text));
+    return {
+      count: items.length,
+      appended: has('Новое сообщение после переподключения'),
+      updated: has('Ответ, который дописался'),
+      gone: !feed.querySelector('[data-id="${gone}"]'),
+      // Неизменившиеся элементы остались теми же узлами: их не перерисовывали.
+      same: items.slice(3, 28).every((n, i) => n === window.__nodes[i + 4]),
+    };
+  })()`);
+  check('новое сообщение дописано', changed.appended, changed);
+  check('изменившийся ответ обновлён', changed.updated, changed);
+  check('исчезнувшее сообщение убрано', changed.gone, changed);
+  check('остальные сообщения не перерисованы', changed.same, changed);
+  check('лента той же длины', changed.count === history.length, { было: history.length, стало: changed.count });
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
   if (pageErrors.length) console.error('Ошибки на странице:', pageErrors);
