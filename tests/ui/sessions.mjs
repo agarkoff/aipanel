@@ -493,6 +493,10 @@ try {
     row.querySelector('.session').click();
   })()`);
   await sleep(150);
+  check(
+    'после выбора сессии в списке курсор в поле ввода',
+    await evaluate(`document.activeElement === document.getElementById('text')`),
+  );
   await evaluate(`[...document.querySelectorAll('#sessions .name')]
     .find((n) => n.textContent === 'Бегунок').click()`);
   await sleep(100);

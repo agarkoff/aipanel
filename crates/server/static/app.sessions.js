@@ -515,7 +515,11 @@ function rowEntry(agent, session, inProject) {
       entry.when = el('span', 'when');
       entry.meta = el('span', 'meta');
       entry.btn.append(entry.dot, entry.name, entry.when, entry.meta);
-      entry.btn.addEventListener('click', () => select(entry.agentName, entry.key));
+      entry.btn.addEventListener('click', () => {
+        select(entry.agentName, entry.key);
+        // Открыли сессию — курсор сразу в поле: человек кликнул по строке, чтобы писать.
+        focusComposer();
+      });
 
       // Название открытой сессии правится нажатием на него; остальная строка
       // по-прежнему открывает сессию. Правится именно открытая (selected), а не

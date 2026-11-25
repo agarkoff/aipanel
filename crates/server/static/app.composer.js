@@ -570,6 +570,19 @@ $('text').addEventListener('blur', () => {
 const touchInput = matchMedia('(pointer: coarse)').matches;
 if (!touchInput) $('text').placeholder += '. Enter — отправить, Shift+Enter — новая строка, / — команды';
 
+// Курсор в поле ввода: сессию выбирают, чтобы сразу писать, и искать поле мышью
+// после этого незачем. На телефоне курсор не ставим — клавиатура открылась бы
+// поверх ленты, которую только что открыли читать.
+function focusComposer() {
+  if (touchInput) return;
+  const area = $('text');
+  // Панель подагента поле прячет, а у сессии без связи писать некуда.
+  if ($('composer').hidden || area.disabled) return;
+  // preventScroll: список бывает прокручен так, что браузер подтянул бы к полю
+  // всю страницу и сбил место, с которого человек читает ленту.
+  area.focus({ preventScroll: true });
+}
+
 $('text').addEventListener('keydown', (e) => {
   // Список команд обрабатывает стрелки, Enter и Escape раньше нас: если он уже
   // занялся клавишей, полю остаётся только всё остальное.
