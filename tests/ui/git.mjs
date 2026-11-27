@@ -119,7 +119,10 @@ const DETAILS = Object.fromEntries(
               { path: 'name.rs', orig: 'old-name.rs', status: 'R', additions: 1, deletions: 1 },
               { path: 'logo.png', status: 'M', additions: 0, deletions: 0, binary: true },
             ]
-          : [{ path: 'src/main.rs', status: 'D', additions: 0, deletions: 12 }],
+          : [
+              { path: 'src/main.rs', status: 'D', additions: 0, deletions: 12 },
+              { path: 'src/deep/impl.rs', status: 'A', additions: 5, deletions: 0 },
+            ],
       additions: c.hash === COMMITS[0].hash ? 161 : 0,
       deletions: c.hash === COMMITS[0].hash ? 4 : 12,
     },
@@ -463,16 +466,17 @@ try {
   );
 
   // Файлы — деревом каталогов: папки идут раньше файлов, вложенность видна
-  // отступом, папка сворачивается.
+  // отступом, папка сворачивается, а цепочка каталогов без своих файлов
+  // схлопывается в одну строку, как Compact Middle Packages в IDEA.
   check(
-    'файлы показаны деревом каталогов',
-    JSON.stringify(detail.dirs) === JSON.stringify(['crates', 'server', 'static', 'docs']),
+    'файлы показаны деревом, цепочка каталогов схлопнута',
+    JSON.stringify(detail.dirs) === JSON.stringify(['crates/server/static', 'docs']),
     detail.dirs,
   );
   const nested = Object.fromEntries(detail.files.map((f) => [f.name, f.depth]));
   check(
     'вложенность файлов видна отступом',
-    nested['app.git.js'] === '3' && nested['git.md'] === '1' && nested['logo.png'] === '0',
+    nested['app.git.js'] === '1' && nested['git.md'] === '1' && nested['logo.png'] === '0',
     nested,
   );
   const folded = await evaluate(`(() => {
@@ -558,8 +562,11 @@ try {
     'нажатие на коммит показывает его подробности',
     other.subject === 'Агент: история коммитов' &&
       other.author.includes('ann@example.ru') &&
-      JSON.stringify(other.dirs) === JSON.stringify(['src']) &&
-      JSON.stringify(other.files) === JSON.stringify([{ status: 'D', name: 'main.rs' }]),
+      JSON.stringify(other.dirs) === JSON.stringify(['src', 'deep']) &&
+      JSON.stringify(other.files) === JSON.stringify([
+        { status: 'A', name: 'impl.rs' },
+        { status: 'D', name: 'main.rs' },
+      ]),
     other,
   );
 

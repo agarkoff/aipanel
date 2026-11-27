@@ -583,7 +583,10 @@ function gitTreeNodes(node, depth) {
       out.push(renderCommitFile(child.file, depth));
       continue;
     }
-    const collapsed = gitPanel.collapsed.has(child.path);
+    // Цепочка каталогов без своих файлов показывается одной строкой, как
+    // Compact Middle Packages в IDEA: `crates/server/static`.
+    const compact = compactGitDir(child);
+    const collapsed = gitPanel.collapsed.has(compact.node.path);
     const dir = el('div', `git-dir${collapsed ? ' collapsed' : ''}`);
     dir.setAttribute('role', 'treeitem');
     dir.setAttribute('aria-expanded', String(!collapsed));
@@ -595,20 +598,35 @@ function gitTreeNodes(node, depth) {
     twist.append(icon(['M6 3l5 5-5 5']));
     twist.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (gitPanel.collapsed.has(child.path)) gitPanel.collapsed.delete(child.path);
-      else gitPanel.collapsed.add(child.path);
+      if (gitPanel.collapsed.has(compact.node.path)) gitPanel.collapsed.delete(compact.node.path);
+      else gitPanel.collapsed.add(compact.node.path);
       renderGitDetail();
     });
-    const name = el('span', 'git-dir-name', baseName(child.path));
-    name.title = child.path;
+    const name = el('span', 'git-dir-name', compact.name);
+    name.title = compact.node.path;
     row.append(twist, name);
     dir.append(row);
     const kidsBox = el('div', 'git-dir-kids');
-    for (const item of gitTreeNodes(child, depth + 1)) kidsBox.append(item);
+    for (const item of gitTreeNodes(compact.node, depth + 1)) kidsBox.append(item);
     dir.append(kidsBox);
     out.push(dir);
   }
   return out;
+}
+
+// Схлопывание середины пути: если в каталоге нет своих файлов и внутри ровно
+// один подкаталог, они сливаются в одну строку. Останавливаемся на каталоге,
+// где уже есть файл или несколько детей: их прятать нельзя.
+function compactGitDir(node) {
+  let name = baseName(node.path);
+  let cur = node;
+  while (cur.children.size === 1) {
+    const only = cur.children.values().next().value;
+    if (only.file) break;
+    name += `/${baseName(only.path)}`;
+    cur = only;
+  }
+  return { name, node: cur };
 }
 
 function renderCommitFile(file, depth) {
