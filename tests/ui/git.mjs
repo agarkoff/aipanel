@@ -740,6 +740,19 @@ try {
   })()`);
   check('папка дерева сворачивается и разворачивается', folded.collapsed && folded.hidden && folded.back, folded);
 
+  // Имена каталогов — обычным цветом текста, а не серым.
+  const dirTone = await evaluate(`(() => {
+    const box = document.getElementById('git-detail');
+    const name = box.querySelector('.git-dir-name');
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--text)';
+    box.append(probe);
+    const expected = getComputedStyle(probe).color;
+    probe.remove();
+    return { color: name ? getComputedStyle(name).color : '', expected };
+  })()`);
+  check('имена каталогов обычным цветом текста', dirTone.color === dirTone.expected, dirTone);
+
   // Ширина панели подробностей: разделитель тянется мышью и меняется
   // стрелками, а новая ширина уходит агенту и применяется из его состояния.
   const split = await evaluate(`(() => {
