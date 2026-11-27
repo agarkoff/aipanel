@@ -17,6 +17,8 @@
   --limit: #6d6d66;
   --diff-add: #e7f5e9;
   --diff-del: #fbe9e7;
+  /* Выделенная строка дерева файлов — светло-сиреневая, как в IDEA. */
+  --select: #e9e4ff;
   /* Подсветка синтаксиса (hl.js) */
   --hl-k: #a626a4;
   --hl-t: #b35900;
@@ -42,6 +44,8 @@
     --limit: #7c7e84;
     --diff-add: #1e3524;
     --diff-del: #3b2321;
+    /* В тёмной теме — сирень на просвет, чтобы текст остался читаемым. */
+    --select: #332e4d;
     --hl-k: #d197e8;
     --hl-t: #e5b567;
     --hl-s: #9ccc7a;
@@ -1551,15 +1555,22 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 .git-dir.collapsed > .git-dir-row .git-dir-twist svg { transform: rotate(0deg); }
 .git-dir.collapsed > .git-dir-kids { display: none; }
 .git-dir-name { color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.git-dir-row .tree-icon-slot { margin-right: 2px; }
+.git-dir-row .git-type-icon { margin-right: 2px; }
+/* Значок типа в духе IDEA: цветная плашка с буквой. */
+.git-type-icon { flex: none; display: block; width: 16px; height: 16px; }
 .git-file {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   align-items: baseline;
   padding: 2px 0 2px calc(18px + var(--depth, 0) * 14px);
+  border-radius: 4px;
   font-size: 12px;
+  cursor: pointer;
 }
+.git-file:hover { background: var(--bg); }
+/* Выбранный файл — светло-сиреневая строка на всю ширину дерева, как в IDEA. */
+.git-file.selected { background: var(--select); }
 .git-file-path { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
 .git-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Цвет имени вместо буквы статуса: новый — зелёный, изменённый — синий,

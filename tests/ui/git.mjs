@@ -213,8 +213,6 @@ const stub = `
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
   const details = ${JSON.stringify(DETAILS)};
-  // 1×1 PNG: заглушка отдаёт его на любой ключ значка.
-  const ICON = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
   class FakeSocket {
     static OPEN = 1;
     constructor() {
@@ -232,12 +230,6 @@ const stub = `
         this.emit({ t: 'commits', id: msg.id, branch: 'master', commits, error: null });
       } else if (msg.t === 'commit') {
         this.emit({ t: 'commit', id: msg.id, commit: details[msg.hash] || null, error: null });
-      } else if (msg.t === 'file_icons') {
-        this.emit({
-          t: 'file_icons',
-          id: msg.id,
-          icons: msg.keys.map((key) => ({ key, data: ICON })),
-        });
       } else if (msg.t === 'git_state_set') {
         state.sessions = state.sessions.filter((key) => key !== msg.session);
         if (msg.open) state.sessions.push(msg.session);
@@ -645,6 +637,7 @@ try {
           name: name?.textContent,
           tone: name ? [...name.classList].find((c) => c.startsWith('tone-')) || '' : '',
           color: name ? getComputedStyle(name).color : '',
+          icon: r.querySelector('.git-type-icon')?.dataset.type || '',
           orig: r.querySelector('.git-file-orig')?.textContent || '',
           depth: r.style.getPropertyValue('--depth'),
           stat: r.querySelector('.git-file-stat')?.textContent,
@@ -730,20 +723,61 @@ try {
       byName['name.rs'].tone === 'tone-modified',
     { files: detail.files, colors: detail.colors, marks: detail.statusMarks },
   );
-  // Значки типов — системные, как в панели файлов: их отдаёт оболочка машины.
+  // Значки типов — как в IDEA: своя рисованная плашка на тип, без запросов к
+  // оболочке машины.
   check(
-    'у файлов коммита системные значки',
-    await waitFor(`!!document.querySelector('#git-detail .tree-icon-slot img.tree-icon.system')`),
-    await evaluate(`document.querySelector('#git-detail .git-file-path')?.innerHTML || ''`),
-  );
-  const iconKeys = await evaluate(
-    `window.__sent.filter((m) => m.t === 'file_icons').flatMap((m) => m.keys)`,
+    'значки типов как в IDEA: js, md, картинка и папка',
+    byName['app.git.js'].icon === 'js' &&
+      byName['git.md'].icon === 'md' &&
+      byName['logo.png'].icon === 'image' &&
+      (await evaluate(`document.querySelector('#git-detail .git-dir-row .git-type-icon')?.dataset.type`)) === 'dir',
+    detail.files.map((f) => [f.name, f.icon]),
   );
   check(
-    'значки спрашиваются по типу файла и папки',
-    iconKeys.includes('dir') && iconKeys.includes('ext:js') && iconKeys.includes('ext:md'),
-    iconKeys,
+    'значки не запрашиваются у оболочки',
+    (await evaluate(`window.__sent.filter((m) => m.t === 'file_icons').length`)) === 0,
   );
+
+  // Выделение файла: светло-сиреневая строка на всю ширину дерева, как в IDEA.
+  const picked = await evaluate(`(() => {
+    const box = document.getElementById('git-detail');
+    const target = [...box.querySelectorAll('.git-file')].find(
+      (r) => r.querySelector('.git-file-name')?.textContent === 'app.git.js',
+    );
+    target.click();
+    const tree = box.querySelector('.git-tree').getBoundingClientRect();
+    const row = target.getBoundingClientRect();
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--select)';
+    box.append(probe);
+    const expected = getComputedStyle(probe).color;
+    probe.remove();
+    return {
+      selected: box.querySelectorAll('.git-file.selected').length,
+      background: getComputedStyle(target).backgroundColor,
+      expected,
+      rowWidth: Math.round(row.width),
+      treeWidth: Math.round(tree.width),
+    };
+  })()`);
+  check(
+    'выделенный файл — сиреневая строка на всю ширину дерева',
+    picked.selected === 1 &&
+      picked.background === picked.expected &&
+      Math.abs(picked.rowWidth - picked.treeWidth) <= 1,
+    picked,
+  );
+  const moved = await evaluate(`(() => {
+    const box = document.getElementById('git-detail');
+    const row = [...box.querySelectorAll('.git-file')].find(
+      (r) => r.querySelector('.git-file-name')?.textContent === 'git.md',
+    );
+    row.click();
+    return [...box.querySelectorAll('.git-file.selected')].map(
+      (r) => r.querySelector('.git-file-name')?.textContent,
+    );
+  })()`);
+  check('выделение переходит на другой файл', JSON.stringify(moved) === JSON.stringify(['git.md']), moved);
   check(
     'в шапке файлов число и общий итог изменений',
     detail.head.includes('4 файла') && detail.head.includes('+161') && detail.head.includes('−4'),

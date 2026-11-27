@@ -61,6 +61,7 @@ const gitPanel = {
   detailWidth: 0, // ширина панели подробностей; 0 — по умолчанию
   dragging: false, // тянут разделитель ширины
   collapsed: new Set(), // свёрнутые папки дерева файлов (полные пути)
+  fileSelected: '', // выделенный файл в дереве подробностей (путь)
 };
 
 function gitStateOf(agentName) {
@@ -330,6 +331,8 @@ function loadGitDetail(hash) {
   gitPanel.detailReq = id;
   gitPanel.detailHash = hash;
   gitPanel.detail = null;
+  // Дерево другого коммита — другое выделение.
+  gitPanel.fileSelected = '';
   gitPanel.detailError = '';
   gitPanel.detailLoading = true;
   gitPanel.detailTimer = setTimeout(() => {
@@ -386,6 +389,7 @@ function clearGitDetail() {
   gitPanel.detailError = '';
   gitPanel.detailLoading = false;
   gitPanel.detailOpen = false;
+  gitPanel.fileSelected = '';
   renderGitDetail();
 }
 
@@ -644,14 +648,140 @@ function gitFileTone(status) {
   return 'modified';
 }
 
-// Ключ системного значка по имени файла: `dir`, `file` или `ext:<расширение>`.
-// Необычное расширение не отправляем: агент такой значок всё равно не найдёт.
-function gitIconKey(name, dir) {
-  if (dir) return 'dir';
-  const dot = name.lastIndexOf('.');
-  if (dot <= 0 || dot === name.length - 1) return 'file';
-  const ext = name.slice(dot + 1).toLowerCase();
-  return /^[a-z0-9_+-]{1,32}$/.test(ext) ? `ext:${ext}` : 'file';
+// Значки типов в духе IDEA: цветная плашка с буквой или фигурой. Нарисованы
+// здесь, а не взяты из IDEA: её значки — чужая графика, в публичный репозиторий
+// их не положить. Цвета и буквы подобраны так, чтобы типы различались с одного
+// взгляда: K — Kotlin, {} — JSON, M — Markdown, папка — папка.
+const GIT_TYPE_ICONS = {
+  kt: ['K', '#A97BFF'],
+  kts: ['K', '#A97BFF'],
+  java: ['C', '#2F74C0'],
+  xml: ['<>', '#9C6ADE'],
+  xsd: ['<>', '#9C6ADE'],
+  wsdl: ['<>', '#9C6ADE'],
+  json: ['{}', '#C9A227', '#3B3000'],
+  yaml: ['Y', '#6E8B3D'],
+  yml: ['Y', '#6E8B3D'],
+  md: ['M', '#4A90D9'],
+  markdown: ['M', '#4A90D9'],
+  properties: ['P', '#6B7A8F'],
+  gradle: ['G', '#3C8C4A'],
+  rs: ['R', '#C2410C'],
+  toml: ['T', '#6B7280'],
+  js: ['JS', '#E6C200', '#3B3000'],
+  mjs: ['JS', '#E6C200', '#3B3000'],
+  cjs: ['JS', '#E6C200', '#3B3000'],
+  jsx: ['JS', '#E6C200', '#3B3000'],
+  ts: ['TS', '#2F74C0'],
+  tsx: ['TS', '#2F74C0'],
+  html: ['<>', '#D9491F'],
+  htm: ['<>', '#D9491F'],
+  css: ['#', '#2B6CB0'],
+  scss: ['S', '#C6538C'],
+  sass: ['S', '#C6538C'],
+  less: ['L', '#2B6CB0'],
+  sql: ['S', '#336791'],
+  sh: ['>_', '#4B5563'],
+  bash: ['>_', '#4B5563'],
+  zsh: ['>_', '#4B5563'],
+  ps1: ['>_', '#2F74C0'],
+  bat: ['>_', '#4B5563'],
+  cmd: ['>_', '#4B5563'],
+  py: ['P', '#3572A5'],
+  go: ['G', '#00ADD8', '#04323F'],
+  c: ['C', '#5C6BC0'],
+  h: ['C', '#5C6BC0'],
+  cc: ['C', '#5C6BC0'],
+  cpp: ['C', '#5C6BC0'],
+  hpp: ['C', '#5C6BC0'],
+  cs: ['C', '#7B4FBF'],
+  rb: ['R', '#B02A37'],
+  swift: ['S', '#E06C00'],
+  php: ['P', '#6C5FA8'],
+  lua: ['L', '#2C5F8D'],
+  dockerfile: ['D', '#2496ED'],
+  txt: ['T', '#8A94A6'],
+  log: ['T', '#8A94A6'],
+  conf: ['C', '#6B7280'],
+  cfg: ['C', '#6B7280'],
+  ini: ['C', '#6B7280'],
+  lock: ['L', '#8A94A6'],
+};
+const GIT_IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'ico', 'webp', 'bmp']);
+const GIT_ARCHIVE_EXT = new Set(['zip', 'jar', 'gz', 'tgz', 'tar', '7z', 'rar']);
+
+function svgNode(tag, attrs) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+  return node;
+}
+
+// Значок файла или папки для дерева коммита. `data-type` — для тестов и подсказки.
+function gitTypeIcon(name, dir) {
+  const svg = svgNode('svg', { viewBox: '0 0 16 16', class: 'git-type-icon', 'aria-hidden': 'true' });
+  if (dir) {
+    svg.dataset.type = 'dir';
+    svg.append(
+      svgNode('path', {
+        d: 'M1.5 4.4c0-.4.3-.7.7-.7h3.5l1.5 1.5h6.1c.4 0 .7.3.7.7v6.3c0 .4-.3.7-.7.7H2.2a.7.7 0 0 1-.7-.7z',
+        fill: '#8C9AAD',
+      }),
+      svgNode('path', {
+        d: 'M1.5 6.3h13v5.9c0 .4-.3.7-.7.7H2.2a.7.7 0 0 1-.7-.7z',
+        fill: '#A9B6C6',
+      }),
+    );
+    return svg;
+  }
+  const lower = String(name || '').toLowerCase();
+  let ext = '';
+  const dot = lower.lastIndexOf('.');
+  if (dot > 0 && dot < lower.length - 1) ext = lower.slice(dot + 1);
+  if (lower === 'dockerfile') ext = 'dockerfile';
+  if (GIT_IMAGE_EXT.has(ext)) {
+    svg.dataset.type = 'image';
+    svg.append(
+      svgNode('rect', { x: 1.5, y: 1.5, width: 13, height: 13, rx: 3, fill: '#2E8B57' }),
+      svgNode('circle', { cx: 5.6, cy: 5.6, r: 1.3, fill: '#FFFFFF' }),
+      svgNode('path', { d: 'M2.6 12.2 6.2 7.9l2 2.4 1.7-2.1 3.1 4z', fill: '#FFFFFF' }),
+    );
+    return svg;
+  }
+  if (GIT_ARCHIVE_EXT.has(ext)) {
+    svg.dataset.type = 'archive';
+    svg.append(
+      svgNode('rect', { x: 1.5, y: 1.5, width: 13, height: 13, rx: 3, fill: '#B07D3A' }),
+      svgNode('rect', { x: 5, y: 4, width: 6, height: 8, rx: 1, fill: 'none', stroke: '#FFFFFF', 'stroke-width': 1.2 }),
+      svgNode('path', { d: 'M8 4v3.2M8 8.8v3.2', stroke: '#FFFFFF', 'stroke-width': 1.2, 'stroke-linecap': 'round' }),
+    );
+    return svg;
+  }
+  const icon = GIT_TYPE_ICONS[ext];
+  if (!icon) {
+    // Неизвестный тип — лист с текстом, как у IDEA для обычных файлов.
+    svg.dataset.type = 'file';
+    svg.append(
+      svgNode('rect', { x: 1.5, y: 1.5, width: 13, height: 13, rx: 3, fill: '#8A94A6' }),
+      svgNode('path', { d: 'M5 5.6h6M5 8h6M5 10.4h4', stroke: '#FFFFFF', 'stroke-width': 1.2, 'stroke-linecap': 'round' }),
+    );
+    return svg;
+  }
+  const [glyph, background, foreground] = icon;
+  svg.dataset.type = ext;
+  const rect = svgNode('rect', { x: 1.5, y: 1.5, width: 13, height: 13, rx: 3, fill: background });
+  const text = svgNode('text', {
+    x: 8,
+    y: 8.6,
+    'text-anchor': 'middle',
+    'dominant-baseline': 'middle',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    'font-weight': '700',
+    'font-size': glyph.length > 1 ? 6.4 : 9,
+    fill: foreground || '#FFFFFF',
+  });
+  text.textContent = glyph;
+  svg.append(rect, text);
+  return svg;
 }
 
 // Метка проверки подписи коммита — те же состояния, что у GitHub и Gitea.
@@ -852,7 +982,7 @@ function gitTreeNodes(node, depth) {
     });
     const name = el('span', 'git-dir-name', compact.name);
     name.title = compact.node.path;
-    row.append(twist, fileIconSlot(gitPanel.agent, 'dir', 'folder'), name);
+    row.append(twist, gitTypeIcon(compact.name, true), name);
     dir.append(row);
     const kidsBox = el('div', 'git-dir-kids');
     for (const item of gitTreeNodes(compact.node, depth + 1)) kidsBox.append(item);
@@ -885,8 +1015,8 @@ function renderCommitFile(file, depth) {
 
   const where = el('span', 'git-file-path');
   const name = baseName(file.path) || String(file.path || '');
-  // Значок типа — системный, как в панели файлов: картинку даёт оболочка.
-  where.append(fileIconSlot(gitPanel.agent, gitIconKey(name, false), 'file'));
+  // Значок типа — как в IDEA: цветная плашка типа, нарисованная на месте.
+  where.append(gitTypeIcon(name, false));
   const label = el('span', `git-file-name tone-${gitFileTone(status)}`, name);
   where.append(label);
   let title = file.path || '';
@@ -908,7 +1038,25 @@ function renderCommitFile(file, depth) {
     if (!file.additions && !file.deletions) stat.append(el('span', 'git-file-bin', '0'));
   }
   row.append(stat);
+  row.dataset.path = file.path || '';
+  row.setAttribute('aria-selected', String(file.path === gitPanel.fileSelected));
+  if (file.path === gitPanel.fileSelected) row.classList.add('selected');
+  row.addEventListener('click', (e) => {
+    e.stopPropagation();
+    selectGitFile(file.path);
+  });
   return row;
+}
+
+// Выделение файла: вся строка на всю ширину дерева, светло-сиреневая — как в
+// IDEA. Перерисовывать дерево не нужно, поэтому прокрутка и свёрнутость целы.
+function selectGitFile(path) {
+  gitPanel.fileSelected = String(path || '');
+  for (const row of $('git-detail').querySelectorAll('.git-file')) {
+    const on = row.dataset.path === gitPanel.fileSelected;
+    row.classList.toggle('selected', on);
+    row.setAttribute('aria-selected', String(on));
+  }
 }
 
 // Выделение строки: у списка нет выбора элемента, но фокус должен быть виден

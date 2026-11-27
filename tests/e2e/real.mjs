@@ -760,12 +760,18 @@ enabled = false
              && box.querySelector('.git-branch-name')?.textContent === 'master'
              && box.querySelector('.git-branches-label')?.textContent === 'Ветка'
              && box.querySelector('.git-file-name.tone-new')
-             && box.querySelector('.git-file-path .tree-icon-slot')
+             && box.querySelector('.git-file-path .git-type-icon')
              && box.querySelector('.git-file-status') === null;
          })()`,
         15000,
       ),
       await evaluate(`document.getElementById('git-detail')?.innerText || ''`),
+    );
+    // Файл в дереве выделяется строкой на всю ширину, как в IDEA.
+    await evaluate(`(() => { document.querySelector('#git-detail .git-file')?.click(); return true; })()`);
+    check(
+      'Git: файл в дереве выделяется',
+      await waitFor(`!!document.querySelector('#git-detail .git-file.selected')`, 5000),
     );
     let gitText = '';
     for (let i = 0; i < 100; i++) {
