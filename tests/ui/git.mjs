@@ -560,9 +560,20 @@ try {
   const detail = await evaluate(`(() => {
     const box = document.getElementById('git-detail');
     const rect = box.getBoundingClientRect();
+    // Цвета переменных темы: имя файла красится ими, а не буквой статуса.
+    const varColor = (name) => {
+      const s = document.createElement('span');
+      s.style.color = 'var(' + name + ')';
+      box.append(s);
+      const color = getComputedStyle(s).color;
+      s.remove();
+      return color;
+    };
     return {
       hidden: box.hidden,
-      title: document.getElementById('git-detail-title').textContent,
+      headerHidden: getComputedStyle(box.querySelector('.git-detail-head')).display === 'none',
+      hasTitle: Boolean(document.getElementById('git-detail-title')),
+      colors: { new: varColor('--idle'), modified: varColor('--accent'), deleted: varColor('--muted') },
       subject: box.querySelector('.git-detail-subject')?.textContent,
       rows: [...box.querySelectorAll('.git-detail-row')].map((r) => ({
         label: r.querySelector('dt')?.textContent,
@@ -606,14 +617,19 @@ try {
         };
       })(),
       head: (box.querySelector('.git-files-head')?.textContent || '').replace(/\\s+/g, ' ').trim(),
-      files: [...box.querySelectorAll('.git-file')].map((r) => ({
-        status: r.querySelector('.git-file-status')?.textContent,
-        name: r.querySelector('.git-file-name')?.textContent,
-        orig: r.querySelector('.git-file-orig')?.textContent || '',
-        depth: r.style.getPropertyValue('--depth'),
-        stat: r.querySelector('.git-file-stat')?.textContent,
-        bin: r.querySelector('.git-file-bin')?.textContent,
-      })),
+      statusMarks: box.querySelectorAll('.git-file-status').length,
+      files: [...box.querySelectorAll('.git-file')].map((r) => {
+        const name = r.querySelector('.git-file-name');
+        return {
+          name: name?.textContent,
+          tone: name ? [...name.classList].find((c) => c.startsWith('tone-')) || '' : '',
+          color: name ? getComputedStyle(name).color : '',
+          orig: r.querySelector('.git-file-orig')?.textContent || '',
+          depth: r.style.getPropertyValue('--depth'),
+          stat: r.querySelector('.git-file-stat')?.textContent,
+          bin: r.querySelector('.git-file-bin')?.textContent,
+        };
+      }),
       dirs: [...box.querySelectorAll('.git-dir-name')].map((n) => n.textContent),
       left: Math.round(rect.left),
       listRight: Math.round(document.querySelector('.git-list').getBoundingClientRect().right),
@@ -623,6 +639,11 @@ try {
     'подробности коммита показаны справа от истории',
     !detail.hidden && detail.left >= detail.listRight - 1,
     detail,
+  );
+  check(
+    'шапки с хешем в подробностях нет',
+    detail.headerHidden && !detail.hasTitle,
+    { headerHidden: detail.headerHidden, hasTitle: detail.hasTitle },
   );
   check(
     'в подробностях тема, автор с почтой, дата и полный хеш',
@@ -668,15 +689,25 @@ try {
     detail.branches,
   );
   check('у коммита без тегов блока тегов нет', detail.tags === null, detail.tags);
+  const byName = Object.fromEntries(detail.files.map((f) => [f.name, f]));
   check(
-    'файлы коммита: статус, имя, статистика и двоичный файл',
+    'файлы коммита: имя, статистика и двоичный файл',
     detail.files.length === 4 &&
-      detail.files.every((f) => f.status && f.name) &&
-      detail.files.some((f) => f.name === 'app.git.js' && f.status === 'M' && f.stat === '+120−3') &&
-      detail.files.some((f) => f.name === 'git.md' && f.status === 'A') &&
-      detail.files.some((f) => f.name === 'logo.png' && f.bin === 'двоичный') &&
-      detail.files.some((f) => f.name === 'name.rs' && f.orig === 'old-name.rs' && f.status === 'R'),
+      detail.files.every((f) => f.name) &&
+      byName['app.git.js'].stat === '+120−3' &&
+      byName['logo.png'].bin === 'двоичный' &&
+      byName['name.rs'].orig === 'old-name.rs',
     detail.files,
+  );
+  check(
+    'цвет имени вместо буквы статуса: новый зелёный, изменённый синий',
+    detail.statusMarks === 0 &&
+      byName['git.md'].tone === 'tone-new' &&
+      byName['git.md'].color === detail.colors.new &&
+      byName['app.git.js'].tone === 'tone-modified' &&
+      byName['app.git.js'].color === detail.colors.modified &&
+      byName['name.rs'].tone === 'tone-modified',
+    { files: detail.files, colors: detail.colors, marks: detail.statusMarks },
   );
   check(
     'в шапке файлов число и общий итог изменений',
@@ -771,10 +802,22 @@ try {
       subject: box.querySelector('.git-detail-subject')?.textContent,
       author: [...box.querySelectorAll('.git-detail-row')].map((r) => r.querySelector('dd')?.textContent).join(' '),
       dirs: [...box.querySelectorAll('.git-dir-name')].map((n) => n.textContent),
-      files: [...box.querySelectorAll('.git-file')].map((r) => ({
-        status: r.querySelector('.git-file-status')?.textContent,
-        name: r.querySelector('.git-file-name')?.textContent,
-      })),
+      files: [...box.querySelectorAll('.git-file')].map((r) => {
+        const name = r.querySelector('.git-file-name');
+        return {
+          name: name?.textContent,
+          tone: name ? [...name.classList].find((c) => c.startsWith('tone-')) || '' : '',
+          color: name ? getComputedStyle(name).color : '',
+        };
+      }),
+      deletedColor: (() => {
+        const s = document.createElement('span');
+        s.style.color = 'var(--muted)';
+        box.append(s);
+        const color = getComputedStyle(s).color;
+        s.remove();
+        return color;
+      })(),
       signature: (() => {
         const line = box.querySelector('.git-signature');
         return line ? { cls: line.className, text: line.innerText } : null;
@@ -804,10 +847,12 @@ try {
     other.subject === 'Агент: история коммитов' &&
       other.author.includes('ann@example.ru') &&
       JSON.stringify(other.dirs) === JSON.stringify(['src', 'deep']) &&
-      JSON.stringify(other.files) === JSON.stringify([
-        { status: 'A', name: 'impl.rs' },
-        { status: 'D', name: 'main.rs' },
-      ]) &&
+      JSON.stringify(other.files.map((f) => [f.name, f.tone])) ===
+        JSON.stringify([
+          ['impl.rs', 'tone-new'],
+          ['main.rs', 'tone-deleted'],
+        ]) &&
+      other.files.find((f) => f.name === 'main.rs').color === other.deletedColor &&
       other.branches !== null &&
       other.branches.chips.some((chip) => chip.name === 'topic/x' && chip.current) &&
       other.tags !== null &&

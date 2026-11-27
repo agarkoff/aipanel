@@ -621,6 +621,15 @@ const GIT_STATUS_WORDS = {
   U: 'конфликт',
 };
 
+// Цвет имени файла вместо буквы статуса: новый — зелёный, изменённый — синий,
+// удалённый — серый, конфликт — красный.
+function gitFileTone(status) {
+  if (status === 'A') return 'new';
+  if (status === 'D') return 'deleted';
+  if (status === 'U') return 'conflict';
+  return 'modified';
+}
+
 // Метка проверки подписи коммита — те же состояния, что у GitHub и Gitea.
 const GIT_SIGNATURE_WORDS = {
   verified: 'Подпись проверена',
@@ -655,7 +664,6 @@ function renderGitDetail() {
   syncGitSplit();
   if (!shown) return;
   const commit = gitPanel.detail;
-  $('git-detail-title').textContent = (commit && commit.short) || gitPanel.detailHash.slice(0, 7);
   const body = $('git-detail-body');
   if (gitPanel.detailLoading) {
     body.replaceChildren(el('div', 'git-note', 'Загрузка коммита…'));
@@ -857,21 +865,22 @@ function renderCommitFile(file, depth) {
   const row = el('div', 'git-file');
   row.setAttribute('role', 'treeitem');
   row.style.setProperty('--depth', String(depth || 0));
-  const mark = el('span', `git-file-status st-${status.toLowerCase()}`, status);
-  mark.title = GIT_STATUS_WORDS[status] || status;
-  row.append(mark);
 
   const where = el('span', 'git-file-path');
-  const name = el('span', 'git-file-name', baseName(file.path) || String(file.path || ''));
+  const name = el(
+    'span',
+    `git-file-name tone-${gitFileTone(status)}`,
+    baseName(file.path) || String(file.path || ''),
+  );
   where.append(name);
+  let title = file.path || '';
   if (file.orig && file.orig !== file.path) {
     // Переименование: новое имя в дереве, прежнее — рядом зачёркнутым.
-    const old = el('span', 'git-file-orig', baseName(file.orig));
-    where.append(old);
-    row.title = `${file.orig} → ${file.path}`;
-  } else {
-    row.title = file.path || '';
+    where.append(el('span', 'git-file-orig', baseName(file.orig)));
+    title = `${file.orig} → ${file.path}`;
   }
+  // Буквы статуса на экране нет, цвет её заменяет; словами статус — в подсказке.
+  row.title = `${GIT_STATUS_WORDS[status] || status}: ${title}`;
   row.append(where);
 
   const stat = el('span', 'git-file-stat');
