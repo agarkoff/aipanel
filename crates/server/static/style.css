@@ -827,8 +827,10 @@ input, textarea, select {
 .sm-model svg { flex: none; color: var(--muted); }
 #sm-model { min-width: 0; overflow-wrap: anywhere; }
 #sm-handoff { min-height: 36px; }
-/* Идентификатор сессии живёт в панели; копируется нажатием на всю строку. */
+/* Идентификатор сессии живёт в панели; копируется нажатием на всю строку.
+   Токены сессии за всё время — под строкой: вход и выход стоят текстом. */
 #session-id, #copy-id { display: none; }
+.sm-total { padding-left: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .sm-id {
   display: flex;
   align-items: center;

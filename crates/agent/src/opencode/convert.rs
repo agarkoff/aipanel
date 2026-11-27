@@ -7,7 +7,9 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use aipanel_proto::{Item, ModelInfo, Prompt, PromptField, PromptOption, PromptWhen, TurnUsage};
+use aipanel_proto::{
+    Item, ModelInfo, Prompt, PromptField, PromptOption, PromptWhen, TotalUsage, TurnUsage,
+};
 use serde_json::Value;
 
 use crate::util::{create_diff, edit_diff, is_edit_tool, tool_path, tool_text, truncate};
@@ -87,6 +89,23 @@ pub(super) fn last_context(msgs: &[Value]) -> Option<u64> {
         return Some(count(&t["input"]) + count(&t["cache"]["read"]) + count(&t["cache"]["write"]));
     }
     None
+}
+
+/// Токены сессии за всё время из её счётчиков: они кумулятивные (весь прогон),
+/// поэтому сообщения читать не нужно. Вход — вместе с кешем, выход — вместе с
+/// размышлением. `None`, если счётчиков нет — ответов ещё не было.
+pub(super) fn total_from_session(s: &Value) -> Option<TotalUsage> {
+    let tokens = &s["tokens"];
+    if !tokens.is_object() {
+        return None;
+    }
+    let count = |v: &Value| v.as_u64().unwrap_or(0);
+    Some(TotalUsage {
+        input: count(&tokens["input"])
+            + count(&tokens["cache"]["read"])
+            + count(&tokens["cache"]["write"]),
+        output: count(&tokens["output"]) + count(&tokens["reasoning"]),
+    })
 }
 
 pub(super) fn text_hash(text: &str) -> u64 {

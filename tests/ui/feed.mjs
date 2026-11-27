@@ -2444,6 +2444,56 @@ try {
     /^✻висит 2д 0[01]ч$/.test(turnLine.stalledNoData || '') && turnLine.stalledNoDataClass, turnLine);
   check('строка хода: сессия не работает — строки нет', turnLine.idle === null, turnLine);
 
+  // Токены сессии за всё время: строка под идентификатором в панели под стрелкой —
+  // сумма, вход и выход. Чисел нет — строки нет (агент старой версии, сессия без
+  // ответов или одни нули).
+  const sessionTotal = await evaluate(`(() => {
+    const load = (patch) => window.__sock.emit({ t: 'agents', agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test',
+      sessions: [{ ...window.__session, ...patch }] }] });
+    const line = document.getElementById('sm-total');
+    load({});
+    document.querySelector('#sessions .session').click();
+    const none = line.hidden;
+    load({ total: { input: 5100000, output: 120000 } });
+    const some = { hidden: line.hidden, text: line.textContent, tip: line.title };
+    // В открытой панели строка на виду и стоит в строке «Сессия», под идентификатором.
+    document.getElementById('more').click();
+    const box = document.getElementById('session-menu').getBoundingClientRect();
+    const own = line.getBoundingClientRect();
+    const id = document.getElementById('sm-id').getBoundingClientRect();
+    some.shown = !document.getElementById('session-menu').hidden && own.width > 0 && own.height > 0;
+    some.inside = own.left >= box.left && own.right <= box.right && own.top >= box.top && own.bottom <= box.bottom;
+    some.underId = own.top >= id.bottom && Math.abs(own.left - (id.left + 8)) < 1;
+    some.inRow = line.parentElement === document.getElementById('sm-id').parentElement;
+    document.getElementById('more').click();
+    load({ total: { input: 943, output: 0 } });
+    const few = line.textContent;
+    load({ total: { input: 0, output: 0 } });
+    const zero = line.hidden;
+    load({});
+    const gone = line.hidden;
+    closeView();
+    const closed = line.hidden;
+    return { none, some, few, zero, gone, closed };
+  })()`);
+  check('токены за всё время: без данных строки нет', sessionTotal.none, sessionTotal);
+  check('токены за всё время: сумма, вход и выход одной строкой',
+    !sessionTotal.some.hidden && sessionTotal.some.text === '5.2M токенов · ↑ 5.1M · ↓ 120k', sessionTotal.some);
+  check('токены за всё время: строка видна в открытой панели под идентификатором',
+    sessionTotal.some.shown && sessionTotal.some.inside && sessionTotal.some.underId && sessionTotal.some.inRow, sessionTotal.some);
+  check('токены за всё время: подсказка объясняет стрелки',
+    sessionTotal.some.tip === 'Токены сессии за всё время, без подагентов: ↑ на входе вместе с кешем, ↓ на выходе', sessionTotal.some);
+  check('токены за всё время: малое число — целиком и в нужном падеже',
+    sessionTotal.few === '943 токена · ↑ 943 · ↓ 0', sessionTotal.few);
+  check('токены за всё время: одни нули — строки нет', sessionTotal.zero, sessionTotal);
+  check('токены за всё время: данные ушли — строка ушла', sessionTotal.gone && sessionTotal.closed, sessionTotal);
+  const totals = await evaluate(`[
+    fmtTotal(999), fmtTotal(1000), fmtTotal(59319), fmtTotal(1000000), fmtTotal(1234567), fmtTotal(59319000), fmtTotal(2500000000),
+    tokensText(21), tokensText(943), tokensText(112), tokensText(1000), tokensText(5220000)
+  ].join('|')`);
+  check('токены за всё время: тысячи, миллионы и миллиарды коротко',
+    totals === '999|1k|59.3k|1M|1.2M|59.3M|2.5G|21 токен|943 токена|112 токенов|1k токенов|5.2M токенов', totals);
+
   // Каталог сессии: для git — репозиторий и ветка, путь — в подсказке.
   const place = await evaluate(`(() => {
     const load = (patch) => window.__sock.emit({ t: 'agents', agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test',

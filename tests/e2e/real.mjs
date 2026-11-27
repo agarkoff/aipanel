@@ -411,6 +411,22 @@ enabled = false
     await evaluate(`document.querySelector('#feed')?.innerText || ''`),
   );
 
+  // Токены сессии за всё время агент складывает по всему транскрипту: у
+  // единственного ответа с usage — 12 на входе и 34 на выходе. Ответ подагента
+  // не считается: у него свой счёт. Строка стоит под идентификатором в панели
+  // под стрелкой.
+  check(
+    'под идентификатором сессии — токены за всё время',
+    await waitFor(
+      `(() => {
+         const t = document.getElementById('sm-total');
+         return t && !t.hidden && t.textContent === '46 токенов · ↑ 12 · ↓ 34';
+       })()`,
+      10000,
+    ),
+    await evaluate(`(() => ({ hidden: document.getElementById('sm-total')?.hidden, text: document.getElementById('sm-total')?.textContent }))()`),
+  );
+
   // Поле ввода не должно показывать полосу прокрутки сразу после открытия
   // сессии: раньше оно измерялось ещё скрытым и получало высоту 2px, и у
   // правого края появлялась полоса до первого нажатия клавиши.

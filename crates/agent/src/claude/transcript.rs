@@ -10,7 +10,8 @@ use std::{
     time::SystemTime,
 };
 
-use aipanel_proto::{Item, TurnUsage};
+use aipanel_proto::{Item, TotalUsage, TurnUsage};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::util::{
@@ -146,6 +147,133 @@ pub(super) fn usage_lines(
         }
     }
     consumed as u64
+}
+
+/// Накопленные токены сессии за всё время: сумма по всем ответам её транскрипта
+/// и место, до которого файл прочитан. Транскрипт дописывается, поэтому
+/// дочитываются только новые строки.
+#[derive(Default)]
+pub(super) struct Total {
+    /// Сколько байт файла разобрано: с этого места читается продолжение.
+    len: u64,
+    /// Ответ пишется несколькими строками с одним `message.id` и одним usage,
+    /// поэтому каждый ответ входит в сумму один раз: id ответа → (вход, выход).
+    replies: HashMap<String, [u64; 2]>,
+    /// Сумма входных токенов всех ответов вместе с кешем.
+    input: u64,
+    /// Сумма выходных токенов всех ответов.
+    output: u64,
+    /// Последняя полная сумма: показывается и тогда, когда файл дочитывается.
+    usage: Option<TotalUsage>,
+}
+
+/// Строка ответа ровно в том объёме, какой нужен, чтобы учесть её токены: текст
+/// и вызовы не разбираются в дерево. Числа бывают `null` — это ноль.
+#[derive(Deserialize)]
+struct ReplyHead<'a> {
+    #[serde(default, rename = "type")]
+    kind: Option<&'a str>,
+    #[serde(default, rename = "isSidechain")]
+    sidechain: Option<bool>,
+    #[serde(default)]
+    message: Option<ReplyMessage>,
+}
+
+#[derive(Deserialize)]
+struct ReplyMessage {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    usage: Option<ReplyTokens>,
+}
+
+#[derive(Default, Deserialize)]
+struct ReplyTokens {
+    #[serde(default, rename = "input_tokens")]
+    input: Option<u64>,
+    #[serde(default, rename = "cache_creation_input_tokens")]
+    created: Option<u64>,
+    #[serde(default, rename = "cache_read_input_tokens")]
+    read: Option<u64>,
+    #[serde(default, rename = "output_tokens")]
+    output: Option<u64>,
+}
+
+/// Дочитывает транскрипт не больше чем на `limit` байт и складывает токены его
+/// ответов (см. [`count_replies`]). Возвращает, сколько байт разобрано за этот
+/// раз, и сумму — но только целиком: пока файл прочитан не до конца, остаётся
+/// прежняя полная сумма, а не растущая на глазах. Файл стал короче — его
+/// переписали, и счёт начинается заново.
+pub(super) fn total_usage(
+    cache: &mut Total,
+    path: &Path,
+    len: u64,
+    limit: u64,
+) -> (u64, Option<TotalUsage>) {
+    if len < cache.len {
+        *cache = Total::default();
+    }
+    let start = cache.len;
+    if limit == 0 || len == start {
+        return (0, cache.usage);
+    }
+    let mut end = len.min(start.saturating_add(limit));
+    loop {
+        let data = read_range(path, start, end);
+        let consumed = count_replies(&data, cache);
+        if consumed > 0 || end >= len {
+            cache.len = start + consumed;
+            break;
+        }
+        // В куске нет ни одной целой строки: одна строка длиннее куска. Без
+        // этого предела чтения сумма не сдвинулась бы никогда.
+        end = len.min(start + (end - start) * 2);
+    }
+    if cache.len >= len {
+        cache.usage = (cache.input > 0 || cache.output > 0).then_some(TotalUsage {
+            input: cache.input,
+            output: cache.output,
+        });
+    }
+    (cache.len - start, cache.usage)
+}
+
+/// Складывает токены ответов из целых строк куска. Записи подагентов
+/// (`isSidechain`) не считаются: у подагента свой счёт. Возвращает, сколько
+/// байт занимают целые строки: недописанная последняя дождётся продолжения.
+fn count_replies(data: &[u8], cache: &mut Total) -> u64 {
+    let mut consumed = 0;
+    let mut rest = data;
+    while let Some(nl) = rest.iter().position(|&b| b == b'\n') {
+        let line = &rest[..nl];
+        rest = &rest[nl + 1..];
+        consumed += nl as u64 + 1;
+        // Быстрый отсев: служебных строк больше, и именно они бывают огромными.
+        if !has(line, b"\"type\":\"assistant\"") {
+            continue;
+        }
+        let Ok(head) = serde_json::from_slice::<ReplyHead>(line) else {
+            continue;
+        };
+        if head.kind != Some("assistant") || head.sidechain == Some(true) {
+            continue;
+        }
+        let Some(reply) = head.message else {
+            continue;
+        };
+        let (Some(id), Some(usage)) = (reply.id, reply.usage) else {
+            continue;
+        };
+        let context = usage.input.unwrap_or(0) + usage.created.unwrap_or(0) + usage.read.unwrap_or(0);
+        let output = usage.output.unwrap_or(0);
+        // На случай, если строки одного ответа разошлись в цифрах: в сумму идёт
+        // наибольшая из них.
+        let slot = cache.replies.entry(id).or_insert([0, 0]);
+        cache.input += context.saturating_sub(slot[0]);
+        cache.output += output.saturating_sub(slot[1]);
+        *slot = [slot[0].max(context), slot[1].max(output)];
+    }
+    consumed
 }
 
 /// Метка времени строки транскрипта без выделения памяти.

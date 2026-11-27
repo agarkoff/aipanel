@@ -12,6 +12,24 @@ function fmtTokens(n) {
   return `${(n / 1000).toFixed(n < 10000 ? 2 : 1).replace(/\.?0+$/, '')}k`;
 }
 
+// Токены сессии за всё время — числом покрупнее строки хода: сумма за длинную
+// переписку уходит в миллионы, и «5931.9k» читалось бы хуже, чем «5.9M».
+function fmtTotal(n) {
+  if (n < 1000) return String(n);
+  const [size, suffix] = n < 1e6 ? [1e3, 'k'] : n < 1e9 ? [1e6, 'M'] : [1e9, 'G'];
+  return `${(n / size).toFixed(1).replace(/\.0$/, '')}${suffix}`;
+}
+
+// «21 токен», «943 токена», «5.2M токенов»: у сокращённого числа падеж не виден.
+function tokensText(n) {
+  if (n >= 1000) return `${fmtTotal(n)} токенов`;
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${n} токен`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} токена`;
+  return `${n} токенов`;
+}
+
 // Длительность короче суток — часами, дальше днями: «500ч» не говорит ничего,
 // а «20д 21м» — это тот же срок, записанный так, как его читают.
 function fmtElapsed(ms) {
@@ -109,6 +127,7 @@ function renderHeader() {
     $('rename').hidden = true;
     $('subtitle').textContent = '';
     $('subtitle').removeAttribute('title');
+    $('sm-total').hidden = true;
     $('session-id').hidden = true;
     $('copy-id').hidden = true;
     badge.hidden = true;
@@ -136,6 +155,7 @@ function renderHeader() {
   $('rename').disabled = !agent.online;
   $('subtitle').textContent = `${agent.name} · ${session.tool} · ${placeFull(session)}`;
   $('subtitle').title = placeHint(session);
+  renderTotal(session);
   $('session-id').hidden = false;
   $('session-id').textContent = sessionId(session.key);
   $('copy-id').hidden = false;
@@ -208,6 +228,20 @@ function renderHeader() {
         ? STALLED_HINT
         : DELIVERY[session.delivery] || '';
   }
+}
+
+// Токены сессии за всё время: строкой под её идентификатором в панели под
+// стрелкой. Кроме суммы стоят вход и выход: панель бывает открыта и на телефоне,
+// где подсказки нет. Агент старой версии или сессия без ответов — строки нет.
+function renderTotal(session) {
+  const total = session.total;
+  const known =
+    total && Number.isFinite(total.input) && Number.isFinite(total.output) && total.input + total.output > 0;
+  const line = $('sm-total');
+  line.hidden = !known;
+  if (!known) return;
+  line.textContent = `${tokensText(total.input + total.output)} · ↑ ${fmtTotal(total.input)} · ↓ ${fmtTotal(total.output)}`;
+  line.title = 'Токены сессии за всё время, без подагентов: ↑ на входе вместе с кешем, ↓ на выходе';
 }
 
 // Время сброса лимита: сегодня — только часы, иначе ещё и дата.

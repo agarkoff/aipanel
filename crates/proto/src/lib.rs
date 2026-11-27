@@ -26,6 +26,10 @@ pub struct SessionInfo {
     /// Токены текущего хода по данным транскрипта; нет, если их нечем подтвердить.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<TurnUsage>,
+    /// Токены сессии за всё время; нет, если их нечем подтвердить — ответов ещё
+    /// не было или транскрипт прочитан не до конца.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<TotalUsage>,
     /// Git-репозиторий, в котором лежит `cwd`; нет — обычный каталог.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<RepoInfo>,
@@ -63,6 +67,19 @@ pub struct TurnUsage {
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub input: u64,
     /// Выходные токены всех ответов хода; 0 — ответов ещё нет.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub output: u64,
+}
+
+/// Токены сессии за всё время — сумма по всем её запросам. У Claude Code это
+/// все ответы её транскрипта, у opencode — счётчики сессии. Токены подагентов не
+/// входят: у каждого из них свой счёт.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TotalUsage {
+    /// Сумма входных токенов всех запросов вместе с кешем.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub input: u64,
+    /// Сумма выходных токенов всех ответов.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub output: u64,
 }
@@ -1156,6 +1173,43 @@ mod tasks_tests {
                 _ => panic!("не тот вариант"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod total_tests {
+    use super::*;
+
+    /// Сумма токенов за сессию едет в списке сессий, а агент старой версии
+    /// разбирается по-прежнему: поля нет — числа неизвестны, панель их не покажет.
+    #[test]
+    fn session_total_is_optional() {
+        let base = r#"{"key":"claude:x","tool":"claude","title":"t","cwd":"/p","status":"idle","live":false,"updated_at":1,"delivery":"none""#;
+        let info: SessionInfo =
+            serde_json::from_str(&format!(r#"{base},"total":{{"input":5100000,"output":120000}}}}"#))
+                .unwrap();
+        assert_eq!(
+            info.total,
+            Some(TotalUsage {
+                input: 5_100_000,
+                output: 120_000
+            })
+        );
+        // Нулевая половина не едет, а отсутствующая читается как ноль.
+        let half: TotalUsage = serde_json::from_str(r#"{"output":34}"#).unwrap();
+        assert_eq!(
+            half,
+            TotalUsage {
+                input: 0,
+                output: 34
+            }
+        );
+        assert_eq!(serde_json::to_string(&half).unwrap(), r#"{"output":34}"#);
+
+        let old: SessionInfo = serde_json::from_str(&format!("{base}}}")).unwrap();
+        assert_eq!(old.total, None);
+        let back = serde_json::to_value(&old).unwrap();
+        assert!(back.get("total").is_none());
     }
 }
 

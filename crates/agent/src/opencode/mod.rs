@@ -34,7 +34,7 @@ use crate::{
 use convert::{
     convert, form_prompt, last_context, models_from, older_page, permission_prompt,
     prompt_session_ids, prompts_hash, queued_from_prompt, queued_items, session_model, split_model,
-    text_hash, turn_from_messages,
+    text_hash, total_from_session, turn_from_messages,
 };
 
 /// Сколько последних сообщений читается, чтобы собрать токены текущего хода.
@@ -814,6 +814,7 @@ impl OpenCode {
                 .into(),
                 model: session_model(&s["model"]),
                 turn,
+                total: total_from_session(s),
                 repo: None,
             });
         }
@@ -2374,6 +2375,17 @@ mod tests {
         assert_eq!(last_context(&msgs), Some(1100));
         // Ответов ещё нет — контекста тоже.
         assert_eq!(last_context(&[json!({"type":"user"})]), None);
+    }
+
+    /// Счётчики сессии в списке кумулятивные: вход с кешем, выход с размышлением.
+    #[test]
+    fn session_total_comes_from_counters() {
+        let total = total_from_session(&json!({"tokens":{"input":100,"output":40,"reasoning":10,"cache":{"read":500,"write":7}}}))
+            .unwrap();
+        assert_eq!((total.input, total.output), (607, 50));
+        // Счётчиков нет — суммы нет, а не ноль.
+        assert!(total_from_session(&json!({"title":"без ответов"})).is_none());
+        assert!(total_from_session(&json!({"tokens":null})).is_none());
     }
 
     #[test]

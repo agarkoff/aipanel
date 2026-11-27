@@ -39,7 +39,7 @@ use crate::{
 
 use transcript::{
     last_update, read_feed, read_items, scan_ask, scan_tasks, search_items, sub_turn, tail_meta,
-    turn_usage, ParseOpts, Queue, SubTurn, TailMeta, TurnCache,
+    total_usage, turn_usage, ParseOpts, Queue, SubTurn, TailMeta, Total, TurnCache,
 };
 
 const TAIL_META_BYTES: u64 = 256 * 1024;
@@ -59,6 +59,13 @@ const MAX_CHUNK: u64 = 32 * 1024 * 1024;
 /// и каким куском читать. Ход длиннее предела считается неизвестным.
 const TURN_MAX_BYTES: u64 = 32 * 1024 * 1024;
 const TURN_CHUNK: u64 = 1024 * 1024;
+/// Сколько байт одного транскрипта разбирается за обход, чтобы сложить токены
+/// сессии за всё время. Транскрипты бывают в сотни мегабайт, поэтому большой
+/// файл дочитывается за несколько обходов, и ни один не читает всё сразу.
+const TOTAL_CHUNK: u64 = 8 * 1024 * 1024;
+/// Сколько всех транскриптов читается за один обход: предел работы на обход,
+/// чтобы список сессий не ждал, пока разберётся вся история.
+const TOTAL_BUDGET: u64 = 64 * 1024 * 1024;
 const HISTORY_ITEMS: usize = 200;
 /// Сколько хвоста транскрипта одной сессии просматривает поиск и сколько
 /// последних совпадений из неё берёт. Старое начало файла не читается: поиск
@@ -159,6 +166,9 @@ pub struct Claude {
     /// транскрипты впустую.
     search_gen: AtomicU64,
     st: Mutex<St>,
+    /// Токены сессий за всё время: файл транскрипта -> накопленная сумма.
+    /// Своя блокировка, отдельно от состояния: чтение файлов идёт без него.
+    totals: Mutex<HashMap<PathBuf, Total>>,
 }
 
 impl Claude {
@@ -178,6 +188,7 @@ impl Claude {
             http,
             search_gen: AtomicU64::new(0),
             st: Mutex::new(St::default()),
+            totals: Mutex::new(HashMap::new()),
         }
     }
 
@@ -315,6 +326,9 @@ impl Claude {
         let mut out = Vec::new();
         let mut known = HashMap::new();
         let mut used = HashSet::new();
+        // Транскрипт каждой сессии списка, в том же порядке: по ним потом
+        // складываются токены за всё время (`fill_totals`).
+        let mut paths: Vec<Option<PathBuf>> = Vec::new();
 
         // Открытые сессии.
         if let Ok(entries) = fs::read_dir(self.home.join("sessions")) {
@@ -376,8 +390,10 @@ impl Claude {
                     delivery: if cfg!(windows) { "console" } else { "none" }.into(),
                     model: meta.model.unwrap_or_default(),
                     turn,
+                    total: None,
                     repo: None,
                 });
+                paths.push(transcript.clone());
                 known.insert(
                     sid.to_owned(),
                     Known {
@@ -413,6 +429,7 @@ impl Claude {
         closed.truncate(self.cfg.max_recent);
         for (sid, path, mtime, meta) in closed {
             used.insert(path.clone());
+            paths.push(Some(path.clone()));
             let updated = last_update(&meta, mtime);
             let cwd = meta.cwd.clone().unwrap_or_default();
             let running = st.headless.contains_key(&sid) || st.launched.contains_key(&sid);
@@ -443,6 +460,7 @@ impl Claude {
                 .into(),
                 model: meta.model.unwrap_or_default(),
                 turn,
+                total: None,
                 repo: None,
             });
             known.insert(
@@ -459,7 +477,40 @@ impl Claude {
         st.tails.retain(|p, _| used.contains(p));
         st.turns.retain(|p, _| used.contains(p));
         st.known = known;
+        // Токены за всё время читают файлы, и читать приходится много: без
+        // блокировки состояния, иначе лента и подагенты ждут конца чтения.
+        drop(st);
+        self.fill_totals(&mut out, &paths);
         out
+    }
+
+    /// Токены каждой сессии списка за всё время (см. [`transcript::total_usage`]).
+    /// За обход читается не больше `TOTAL_CHUNK` байт на транскрипт и
+    /// `TOTAL_BUDGET` на все, так что большой транскрипт разбирается за несколько
+    /// обходов; порядок тот же, что в списке, — сначала открытые сессии, дальше
+    /// закрытые от свежих к старым. Кеш живёт, пока транскрипт в списке.
+    fn fill_totals(&self, out: &mut [SessionInfo], paths: &[Option<PathBuf>]) {
+        let mut cache = self
+            .totals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache.retain(|p, _| paths.iter().flatten().any(|used| used == p));
+        let mut budget = TOTAL_BUDGET;
+        for (info, path) in out.iter_mut().zip(paths) {
+            let Some(path) = path else {
+                continue;
+            };
+            let Ok(len) = fs::metadata(path).map(|m| m.len()) else {
+                continue;
+            };
+            let limit = budget.min(TOTAL_CHUNK);
+            let (read, total) =
+                total_usage(cache.entry(path.clone()).or_default(), path, len, limit);
+            // Строка длиннее куска читается целиком, поэтому прочитано может
+            // быть больше лимита.
+            budget = budget.saturating_sub(read);
+            info.total = total;
+        }
     }
 
     /// Поиск по тексту переписки всех сессий этой машины. Читает хвосты
@@ -1897,9 +1948,10 @@ mod tests {
 
     use super::transcript::{
         is_prompt, line_model, parse_line, parse_line_opts, read_turn, sub_turn, sum_turn,
-        ParseOpts,
+        total_usage, ParseOpts, Total,
     };
     use crate::util::parse_iso_ms;
+    use aipanel_proto::TotalUsage;
 
     fn prompt_line(ts: &str) -> String {
         format!(
@@ -2052,6 +2104,147 @@ mod tests {
         let (_, times) = sub_turn(&mut st, &path);
         assert_eq!(times.started_at, start);
         assert_eq!(times.ended_at, parse_iso_ms("2026-11-15T03:00:07.000Z"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Токены сессии за всё время складываются по всему транскрипту: строки
+    /// одного ответа считаются один раз, запись подагента не считается, а файл
+    /// разбирается кусками — сумма появляется, только когда он прочитан целиком.
+    #[test]
+    fn session_total_counts_each_reply_once() {
+        let dir = std::env::temp_dir().join(format!("aipanel-total-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.jsonl");
+        // Ответ с вызовом инструмента — без usage, так пишет Claude Code; запись
+        // подагента в основном транскрипте помечена `isSidechain`.
+        let bare = r#"{"type":"assistant","message":{"id":"msg_0","content":[{"type":"tool_use","id":"t1"}]}}"#;
+        let sidechain = r#"{"type":"assistant","isSidechain":true,"message":{"id":"msg_sub","content":[],"usage":{"input_tokens":9,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":9}}}"#;
+        let text = [
+            prompt_line("2026-11-15T03:00:00.000Z"),
+            bare.to_owned(),
+            reply_line("msg_1", 2, 1000, 300),
+            reply_line("msg_1", 2, 1000, 300),
+            TOOL_RESULT.to_owned(),
+            sidechain.to_owned(),
+            prompt_line("2026-11-15T03:10:00.000Z"),
+            reply_line("msg_2", 3, 1500, 120),
+            String::new(),
+        ]
+        .join("\n");
+        let whole = TotalUsage {
+            input: 2505,
+            output: 420,
+        };
+        fs::write(&path, &text).unwrap();
+        let len = text.len() as u64;
+        assert_eq!(
+            total_usage(&mut Total::default(), &path, len, u64::MAX),
+            (len, Some(whole))
+        );
+
+        // Кусками по 40 байт: строки длиннее куска и читаются до конца, а сумма
+        // показывается только последним куском.
+        let mut cache = Total::default();
+        let mut read = 0;
+        let mut shown = Vec::new();
+        while read < len {
+            let (got, total) = total_usage(&mut cache, &path, len, 40);
+            assert!(got > 0);
+            read += got;
+            shown.push(total.is_some());
+        }
+        assert_eq!(shown.pop(), Some(true));
+        assert!(shown.into_iter().all(|shown| !shown));
+        // Обход без новых строк ничего не читает и сумму не меняет.
+        assert_eq!(total_usage(&mut cache, &path, len, u64::MAX), (0, Some(whole)));
+
+        // Дописанный ответ входит в сумму, а недописанная строка ждёт продолжения.
+        let extra = reply_line("msg_3", 4, 700, 15);
+        let grown = format!("{text}{extra}\n");
+        let partial = grown.len() - 9;
+        fs::write(&path, &grown[..partial]).unwrap();
+        assert_eq!(total_usage(&mut cache, &path, partial as u64, u64::MAX), (0, Some(whole)));
+        fs::write(&path, &grown).unwrap();
+        assert_eq!(
+            total_usage(&mut cache, &path, grown.len() as u64, u64::MAX),
+            (
+                extra.len() as u64 + 1,
+                Some(TotalUsage {
+                    input: 3209,
+                    output: 435
+                })
+            )
+        );
+
+        // Файл переписали более коротким: счёт начинается заново, и пока файл
+        // не дочитан, прежней суммы нет.
+        fs::write(&path, &text).unwrap();
+        assert_eq!(total_usage(&mut cache, &path, len, 0), (0, None));
+        assert_eq!(total_usage(&mut cache, &path, len, u64::MAX), (len, Some(whole)));
+
+        // Ответов с токенами нет — суммы нет, а не ноль.
+        let quiet = format!("{}\n{bare}\n", prompt_line("2026-11-15T03:00:00.000Z"));
+        fs::write(&path, &quiet).unwrap();
+        assert_eq!(
+            total_usage(&mut Total::default(), &path, quiet.len() as u64, u64::MAX),
+            (quiet.len() as u64, None)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Список сессий несёт токены каждой за всё время — из её транскрипта;
+    /// у сессии, транскрипт которой ещё не завёлся, их нет.
+    #[test]
+    fn scan_reports_session_total() {
+        let dir = std::env::temp_dir().join(format!("aipanel-claude-total-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let project = dir.join("projects").join("p");
+        fs::create_dir_all(&project).unwrap();
+        let sid = "dddddddd-eeee-ffff-0000-111111111111";
+        fs::write(
+            project.join(format!("{sid}.jsonl")),
+            [
+                r#"{"type":"user","cwd":"D:/p","timestamp":"2026-11-15T03:00:00.000Z","message":{"role":"user","content":"hi"}}"#
+                    .to_owned(),
+                reply_line("msg_1", 2, 1000, 300),
+                reply_line("msg_1", 2, 1000, 300),
+                reply_line("msg_2", 3, 1500, 120),
+            ]
+            .join("\n")
+                + "\n",
+        )
+        .unwrap();
+
+        let cfg = ClaudeCfg {
+            home: Some(dir.clone()),
+            ..ClaudeCfg::default()
+        };
+        let claude = Claude::new(cfg, Arc::new(Notify::new()));
+        let whole = TotalUsage {
+            input: 2505,
+            output: 420,
+        };
+        let list = claude.scan();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].total, Some(whole));
+
+        // Открытая сессия без транскрипта: считать нечего, а не ноль.
+        let sessions = dir.join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let pid = std::process::id();
+        fs::write(
+            sessions.join(format!("{pid}.json")),
+            format!(
+                "{{\"pid\":{pid},\"sessionId\":\"eeeeeeee-ffff-0000-1111-222222222222\",\"cwd\":\"D:/p\",\"name\":\"n\",\"status\":\"idle\"}}"
+            ),
+        )
+        .unwrap();
+        let list = claude.scan();
+        assert_eq!(list.len(), 2);
+        assert!(list[0].live);
+        assert_eq!(list[0].total, None);
+        assert_eq!(list[1].total, Some(whole));
         let _ = fs::remove_dir_all(&dir);
     }
 
