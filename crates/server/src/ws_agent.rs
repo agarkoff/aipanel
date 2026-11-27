@@ -755,6 +755,15 @@ pub(crate) fn on_agent_msg(
                     key: truncate(s.key, 200),
                     detail: truncate(s.detail, 500),
                 }),
+                branches: c
+                    .branches
+                    .into_iter()
+                    .take(aipanel_proto::MAX_COMMIT_BRANCHES)
+                    .map(|b| aipanel_proto::CommitBranch {
+                        name: truncate(b.name, 200),
+                        current: b.current,
+                    })
+                    .collect(),
             });
             let allowed = inner
                 .pending

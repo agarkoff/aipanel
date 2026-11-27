@@ -940,6 +940,10 @@ mod tests {
                         key: "SHA256:QQAw".into(),
                         detail: "Good \"git\" signature".into(),
                     }),
+                    branches: vec![aipanel_proto::CommitBranch {
+                        name: "master".into(),
+                        current: true,
+                    }],
                 })),
                 error: None,
             },
@@ -951,6 +955,8 @@ mod tests {
         assert!(out.contains("src/main.rs"));
         assert!(out.contains("\"state\":\"verified\""));
         assert!(out.contains("agarkov.s2@rwb.ru"));
+        assert!(out.contains("\"branches\""));
+        assert!(out.contains("\"current\":true"));
         assert!(app.lock().pending.is_empty());
 
         // Не хеш, а ревизия: до агента такая строка не доходит.

@@ -552,6 +552,24 @@ function renderCommitDetail(commit) {
     box.append(line);
   }
 
+  // Ветки, в которых есть коммит (`git branch --contains`). В отличие от
+  // пометок `refs`, которые указывают ровно на коммит, старый коммит бывает
+  // сразу в нескольких ветках.
+  if (Array.isArray(commit.branches) && commit.branches.length) {
+    const line = el('div', 'git-branches');
+    line.append(el('span', 'git-branches-label', commit.branches.length === 1 ? 'Ветка' : 'Ветки'));
+    const list = el('span', 'git-branches-list');
+    for (const branch of commit.branches) {
+      const name = String((branch && branch.name) || '');
+      if (!name) continue;
+      const chip = el('span', `git-branch-chip${branch.current ? ' current' : ''}`, name);
+      if (branch.current) chip.title = 'Текущая ветка';
+      list.append(chip);
+    }
+    line.append(list);
+    if (list.childElementCount) box.append(line);
+  }
+
   const meta = el('dl', 'git-detail-meta');
   const row = (label, value, code) => {
     const line = el('div', 'git-detail-row');

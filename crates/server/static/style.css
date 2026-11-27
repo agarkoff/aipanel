@@ -1479,6 +1479,23 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   font-size: 10.5px;
   color: var(--muted);
 }
+/* Ветки, в которых есть коммит: текущая выделена цветом. */
+.git-branches { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 11.5px; }
+.git-branches-label { color: var(--muted); }
+.git-branches-list { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.git-branch-chip {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--tool);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+.git-branch-chip.current { color: var(--accent); font-weight: 600; }
 .git-detail-meta { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 11.5px; }
 .git-detail-row { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 8px; align-items: baseline; }
 .git-detail-label { color: var(--muted); }

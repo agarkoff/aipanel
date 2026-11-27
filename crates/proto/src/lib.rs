@@ -304,6 +304,18 @@ pub struct CommitSignature {
     pub detail: String,
 }
 
+/// Ветка, в которой есть коммит. В отличие от `refs` (пометок, указывающих
+/// ровно на коммит), это ответ `git branch --contains`: старый коммит бывает
+/// в нескольких ветках сразу.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommitBranch {
+    /// `master` или `origin/master` (у удалённой — с именем remote).
+    pub name: String,
+    /// Ветка, на которой сейчас стоит HEAD агента.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub current: bool,
+}
+
 /// Подробности коммита для панели справа от истории — как окно коммита в IDEA:
 /// полное сообщение, автор, дата, хеш и изменённые файлы со статистикой.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -342,6 +354,9 @@ pub struct CommitDetail {
     /// Подпись коммита; пусто — коммит не подписан, метки в панели нет.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<CommitSignature>,
+    /// Ветки, в которых есть этот коммит (`git branch --contains`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<CommitBranch>,
 }
 
 /// Состояние нижней панели Git: открыта ли она и какой ширины панель
@@ -1058,6 +1073,10 @@ pub const MAX_COMMIT_BODY: usize = 20_000;
 /// Больше экрана она всё равно не станет; предел не даёт мусору из чужого
 /// браузера раздуть файл состояния.
 pub const MAX_GIT_WIDTH: u32 = 2000;
+
+/// Сколько веток коммита отдаёт одна подробность. Старый коммит бывает в
+/// сотне веток, но список длиннее — уже не список, а простыня.
+pub const MAX_COMMIT_BRANCHES: usize = 100;
 
 /// Наибольшая длина одного значка в base64. PNG 32×32 занимает пару
 /// килобайт; больше — уже не значок.

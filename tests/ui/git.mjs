@@ -122,6 +122,19 @@ const DETAILS = Object.fromEntries(
           : c.hash === COMMITS[1].hash
             ? { state: 'bad', signer: 'someone@example.ru', key: 'SHA256:bad', detail: 'BAD signature' }
             : undefined,
+      branches:
+        c.hash === COMMITS[0].hash
+          ? [
+              { name: 'master', current: true },
+              { name: 'origin/master', current: false },
+              { name: 'release/19.28', current: false },
+            ]
+          : c.hash === COMMITS[1].hash
+            ? [
+                { name: 'master', current: false },
+                { name: 'topic/x', current: true },
+              ]
+            : undefined,
       files:
         c.hash === COMMITS[0].hash
           ? [
@@ -439,6 +452,17 @@ try {
           key: line.querySelector('.git-signature-key')?.textContent,
         };
       })(),
+      branches: (() => {
+        const line = box.querySelector('.git-branches');
+        if (!line) return null;
+        return {
+          label: line.querySelector('.git-branches-label')?.textContent,
+          chips: [...line.querySelectorAll('.git-branch-chip')].map((chip) => ({
+            name: chip.textContent,
+            current: chip.classList.contains('current'),
+          })),
+        };
+      })(),
       head: (box.querySelector('.git-files-head')?.textContent || '').replace(/\\s+/g, ' ').trim(),
       files: [...box.querySelectorAll('.git-file')].map((r) => ({
         status: r.querySelector('.git-file-status')?.textContent,
@@ -480,6 +504,18 @@ try {
       (detail.signature.key || '').startsWith('SHA256:') &&
       detail.signature.title.includes('Good'),
     detail.signature,
+  );
+  check(
+    'в подробностях ветки, в которых есть коммит',
+    detail.branches !== null &&
+      detail.branches.label === 'Ветки' &&
+      JSON.stringify(detail.branches.chips) ===
+        JSON.stringify([
+          { name: 'master', current: true },
+          { name: 'origin/master', current: false },
+          { name: 'release/19.28', current: false },
+        ]),
+    detail.branches,
   );
   check(
     'файлы коммита: статус, имя, статистика и двоичный файл',
@@ -592,6 +628,16 @@ try {
         const line = box.querySelector('.git-signature');
         return line ? { cls: line.className, text: line.innerText } : null;
       })(),
+      branches: (() => {
+        const line = box.querySelector('.git-branches');
+        if (!line) return null;
+        return {
+          chips: [...line.querySelectorAll('.git-branch-chip')].map((chip) => ({
+            name: chip.textContent,
+            current: chip.classList.contains('current'),
+          })),
+        };
+      })(),
     };
   })()`);
   check(
@@ -602,7 +648,9 @@ try {
       JSON.stringify(other.files) === JSON.stringify([
         { status: 'A', name: 'impl.rs' },
         { status: 'D', name: 'main.rs' },
-      ]),
+      ]) &&
+      other.branches !== null &&
+      other.branches.chips.some((chip) => chip.name === 'topic/x' && chip.current),
     other,
   );
   check(
@@ -617,6 +665,10 @@ try {
   check(
     'у коммита без подписи метки нет',
     await evaluate(`document.querySelector('#git-detail .git-signature') === null`),
+  );
+  check(
+    'у коммита без веток списка веток нет',
+    await evaluate(`document.querySelector('#git-detail .git-branches') === null`),
   );
 
   // Обновление истории: тот же список спрашивается заново.

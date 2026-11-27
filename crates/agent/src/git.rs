@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use aipanel_proto::{
-    valid_commit_hash, CommitDetail, CommitFile, CommitInfo, CommitSignature, GitState,
-    MAX_COMMIT_FILES, MAX_COMMITS,
+    valid_commit_hash, CommitBranch, CommitDetail, CommitFile, CommitInfo, CommitSignature,
+    GitState, MAX_COMMIT_BRANCHES, MAX_COMMIT_FILES, MAX_COMMITS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -178,6 +178,7 @@ pub fn show(cwd: &str, hash: &str) -> Result<CommitDetail, String> {
         deletions,
         files_truncated,
         signature,
+        branches: branches(cwd, &hash),
     })
 }
 
@@ -313,6 +314,40 @@ fn signature_of(raw: &str) -> Option<CommitSignature> {
         key: parts.next().unwrap_or_default().trim().to_owned(),
         detail: parts.next().unwrap_or_default().trim().to_owned(),
     })
+}
+
+/// Ветки, в которых есть коммит: `git branch --all --contains`. Ошибку не
+/// показываем — без веток подробности коммита всё равно полезны.
+fn branches(cwd: &str, hash: &str) -> Vec<CommitBranch> {
+    match git(cwd, &["branch", "--all", "--contains", hash]) {
+        Ok(text) => parse_branches(&text),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Разбор `git branch --all --contains`: `* master`, `+ worktree`, `remotes/…`.
+/// `*` — текущая ветка, `+` — выписана в другом worktree (тоже ветка),
+/// `(HEAD detached …)` — не ветка.
+fn parse_branches(text: &str) -> Vec<CommitBranch> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim_end();
+            if line.trim().is_empty() {
+                return None;
+            }
+            let current = line.starts_with('*');
+            let name = line.trim_start_matches(['*', '+']).trim();
+            if name.is_empty() || name.starts_with('(') {
+                return None;
+            }
+            let name = name.strip_prefix("remotes/").unwrap_or(name);
+            Some(CommitBranch {
+                name: name.to_owned(),
+                current,
+            })
+        })
+        .take(MAX_COMMIT_BRANCHES)
+        .collect()
 }
 
 /// Статистика изменений одного файла из `--numstat`.
@@ -670,6 +705,22 @@ mod tests {
         );
     }
 
+    /// Ветки коммита: текущая помечена, удалённые без `remotes/`, отсоединённый
+    /// HEAD в список не попадает.
+    #[test]
+    fn parse_branches_marks_current_and_strips_remotes() {
+        let got = parse_branches(
+            "* master\n  remotes/origin/master\n+ worktree-branch\n  (HEAD detached at abc)\n\n",
+        );
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0].name, "master");
+        assert!(got[0].current);
+        assert_eq!(got[1].name, "origin/master");
+        assert!(!got[1].current);
+        assert_eq!(got[2].name, "worktree-branch");
+        assert_eq!(parse_branches(""), Vec::new());
+    }
+
     /// Подпись: коды `%G?` превращаются в состояния, а `%GS`/`%GF`/`%GG` — в
     /// подписанта, ключ и подсказку.
     #[test]
@@ -794,6 +845,10 @@ mod tests {
         assert!(!commit.files_truncated);
         // Коммит без подписи: метки в панели нет.
         assert!(commit.signature.is_none());
+        // В тестовом репозитории одна ветка — текущая master.
+        assert_eq!(commit.branches.len(), 1);
+        assert_eq!(commit.branches[0].name, "master");
+        assert!(commit.branches[0].current);
 
         assert_eq!(
             show(cwd, "abc1234").unwrap_err(),
