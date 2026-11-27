@@ -131,7 +131,7 @@ const DETAILS = Object.fromEntries(
 const stub = `
 (() => {
   const sent = [];
-  const state = { open: false };
+  const state = { open: false, width: 0 };
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
   const details = ${JSON.stringify(DETAILS)};
@@ -154,6 +154,7 @@ const stub = `
         this.emit({ t: 'commit', id: msg.id, commit: details[msg.hash] || null, error: null });
       } else if (msg.t === 'git_state_set') {
         state.open = msg.open;
+        if (typeof msg.width === 'number') state.width = msg.width;
         this.emitAgents();
       }
     }
@@ -164,7 +165,7 @@ const stub = `
         t: 'agents',
         agents: [{
           name: 'pc', online: true, os: 'windows', version: '19.28.0',
-          limits: [], pins: [], closed: [], git: { open: state.open },
+          limits: [], pins: [], closed: [], git: { open: state.open, width: state.width },
           sessions,
         }],
       });
@@ -416,10 +417,13 @@ try {
       head: (box.querySelector('.git-files-head')?.textContent || '').replace(/\\s+/g, ' ').trim(),
       files: [...box.querySelectorAll('.git-file')].map((r) => ({
         status: r.querySelector('.git-file-status')?.textContent,
-        path: r.querySelector('.git-file-path')?.textContent,
+        name: r.querySelector('.git-file-name')?.textContent,
+        orig: r.querySelector('.git-file-orig')?.textContent || '',
+        depth: r.style.getPropertyValue('--depth'),
         stat: r.querySelector('.git-file-stat')?.textContent,
         bin: r.querySelector('.git-file-bin')?.textContent,
       })),
+      dirs: [...box.querySelectorAll('.git-dir-name')].map((n) => n.textContent),
       left: Math.round(rect.left),
       listRight: Math.round(document.querySelector('.git-list').getBoundingClientRect().right),
     };
@@ -443,14 +447,13 @@ try {
     detail.body,
   );
   check(
-    'файлы коммита: статус, путь, статистика и двоичный файл',
+    'файлы коммита: статус, имя, статистика и двоичный файл',
     detail.files.length === 4 &&
-      detail.files[0].status === 'M' &&
-      detail.files[0].path === 'crates/server/static/app.git.js' &&
-      detail.files[0].stat === '+120−3' &&
-      detail.files[1].status === 'A' &&
-      detail.files[2].path === 'old-name.rs→name.rs' &&
-      detail.files[3].bin === 'двоичный',
+      detail.files.every((f) => f.status && f.name) &&
+      detail.files.some((f) => f.name === 'app.git.js' && f.status === 'M' && f.stat === '+120−3') &&
+      detail.files.some((f) => f.name === 'git.md' && f.status === 'A') &&
+      detail.files.some((f) => f.name === 'logo.png' && f.bin === 'двоичный') &&
+      detail.files.some((f) => f.name === 'name.rs' && f.orig === 'old-name.rs' && f.status === 'R'),
     detail.files,
   );
   check(
@@ -458,6 +461,83 @@ try {
     detail.head.includes('4 файла') && detail.head.includes('+161') && detail.head.includes('−4'),
     detail.head,
   );
+
+  // Файлы — деревом каталогов: папки идут раньше файлов, вложенность видна
+  // отступом, папка сворачивается.
+  check(
+    'файлы показаны деревом каталогов',
+    JSON.stringify(detail.dirs) === JSON.stringify(['crates', 'server', 'static', 'docs']),
+    detail.dirs,
+  );
+  const nested = Object.fromEntries(detail.files.map((f) => [f.name, f.depth]));
+  check(
+    'вложенность файлов видна отступом',
+    nested['app.git.js'] === '3' && nested['git.md'] === '1' && nested['logo.png'] === '0',
+    nested,
+  );
+  const folded = await evaluate(`(() => {
+    const box = document.getElementById('git-detail');
+    box.querySelector('.git-dir-twist').click();
+    const collapsed = !!box.querySelector('.git-dir.collapsed');
+    const kids = box.querySelector('.git-dir.collapsed .git-dir-kids');
+    const hidden = !kids || kids.getBoundingClientRect().height === 0;
+    box.querySelector('.git-dir-twist').click();
+    return { collapsed, hidden, back: !box.querySelector('.git-dir.collapsed') };
+  })()`);
+  check('папка дерева сворачивается и разворачивается', folded.collapsed && folded.hidden && folded.back, folded);
+
+  // Ширина панели подробностей: разделитель тянется мышью и меняется
+  // стрелками, а новая ширина уходит агенту и применяется из его состояния.
+  const split = await evaluate(`(() => {
+    const s = document.getElementById('git-split');
+    return { hidden: s.hidden, width: Math.round(s.getBoundingClientRect().width), cursor: getComputedStyle(s).cursor };
+  })()`);
+  check(
+    'между историей и подробностями есть разделитель',
+    !split.hidden && split.width >= 5 && split.cursor === 'col-resize',
+    split,
+  );
+  const dragged = await evaluate(`(() => {
+    const split = document.getElementById('git-split');
+    const box = document.getElementById('git-detail');
+    const r = split.getBoundingClientRect();
+    const before = Math.round(box.getBoundingClientRect().width);
+    split.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: r.left + 3 }));
+    document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left - 57 }));
+    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    return {
+      before,
+      after: Math.round(box.getBoundingClientRect().width),
+      saved: window.__sent.filter((m) => m.t === 'git_state_set').map((m) => m.width),
+    };
+  })()`);
+  check('ширина панели тянется мышью', dragged.after - dragged.before >= 50, dragged);
+  check('новая ширина ушла агенту', dragged.saved.includes(dragged.after), dragged);
+
+  const restored = await evaluate(`(() => {
+    window.__state.width = 300;
+    window.__socket.emitAgents();
+    return Math.round(document.getElementById('git-detail').getBoundingClientRect().width);
+  })()`);
+  check('ширина из состояния агента применяется', restored === 300, restored);
+
+  const keyed = await evaluate(`(() => {
+    const split = document.getElementById('git-split');
+    const box = document.getElementById('git-detail');
+    const before = Math.round(box.getBoundingClientRect().width);
+    split.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    return { before, after: Math.round(box.getBoundingClientRect().width) };
+  })()`);
+  check('стрелка с клавиатуры меняет ширину панели', keyed.after === keyed.before + 24, keyed);
+
+  const reset = await evaluate(`(() => {
+    document.getElementById('git-split').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    return document.getElementById('git-detail').style.width;
+  })()`);
+  check('двойной щелчок возвращает ширину по умолчанию', reset === '', reset);
+
+  // Строки стали ниже: одна строка истории — около 23 точек, не 27.
+  check('строка истории стала ниже', line.height <= 26, line);
 
   // Нажатие на другой коммит меняет подробности.
   await evaluate(`document.querySelectorAll('#git-body .git-commit')[1].click()`);
@@ -467,16 +547,19 @@ try {
     return {
       subject: box.querySelector('.git-detail-subject')?.textContent,
       author: [...box.querySelectorAll('.git-detail-row')].map((r) => r.querySelector('dd')?.textContent).join(' '),
-      files: [...box.querySelectorAll('.git-file')].map(
-        (r) => (r.querySelector('.git-file-status')?.textContent || '') + ' ' + (r.querySelector('.git-file-path')?.textContent || ''),
-      ),
+      dirs: [...box.querySelectorAll('.git-dir-name')].map((n) => n.textContent),
+      files: [...box.querySelectorAll('.git-file')].map((r) => ({
+        status: r.querySelector('.git-file-status')?.textContent,
+        name: r.querySelector('.git-file-name')?.textContent,
+      })),
     };
   })()`);
   check(
     'нажатие на коммит показывает его подробности',
     other.subject === 'Агент: история коммитов' &&
       other.author.includes('ann@example.ru') &&
-      JSON.stringify(other.files) === JSON.stringify(['D src/main.rs']),
+      JSON.stringify(other.dirs) === JSON.stringify(['src']) &&
+      JSON.stringify(other.files) === JSON.stringify([{ status: 'D', name: 'main.rs' }]),
     other,
   );
 
@@ -499,9 +582,10 @@ try {
       COMMITS[1].hash,
   );
 
-  // Состояние панели сохраняется у агента, как у панели файлов.
+  // Состояние панели сохраняется у агента, как у панели файлов: открытость и
+  // ширина подробностей.
   const saved = await evaluate(`window.__sent.filter((m) => m.t === 'git_state_set').map((m) => m.open)`);
-  check('открытие панели сохранено у агента', JSON.stringify(saved) === JSON.stringify([true]), saved);
+  check('открытие панели сохранено у агента', saved.length >= 1 && saved.every(Boolean), saved);
 
   // Esc закрывает панель, не трогая ленту.
   await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
@@ -514,7 +598,7 @@ try {
   check('Esc закрывает панель и оставляет ленту', closed.hidden && closed.feed !== 'none', closed);
   check(
     'закрытие панели тоже сохранено',
-    JSON.stringify(closed.saved) === JSON.stringify([true, false]),
+    closed.saved[closed.saved.length - 1] === false && closed.saved.slice(0, -1).every(Boolean),
     closed.saved,
   );
 
@@ -550,6 +634,10 @@ try {
   check(
     'на телефоне панель открылась списком, а не подробностями',
     await evaluate(`document.getElementById('git-detail').hidden`),
+  );
+  check(
+    'на телефоне разделителя ширины нет',
+    await evaluate(`document.getElementById('git-split').hidden`),
   );
   await evaluate(`document.querySelectorAll('#git-body .git-commit')[0].click()`);
   await sleep(150);

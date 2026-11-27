@@ -1380,11 +1380,37 @@ input, textarea, select {
 }
 .git-refresh svg, .git-close svg { width: 15px; height: 15px; }
 .git-refresh:hover, .git-close:hover { background: var(--bg); color: var(--text); }
-.git-body { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 0; }
+.git-body { flex: 1; min-height: 0; overflow-y: auto; padding: 1px 0; }
 /* Список и подробности стоят рядом, как в окне Git в IDEA: слева история,
    справа — выбранный коммит. */
 .git-main { flex: 1; min-height: 0; display: flex; }
 .git-list { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* Разделитель ширины: между историей и подробностями, тянется мышью. */
+.git-split {
+  flex: none;
+  position: relative;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.git-split[hidden] { display: none; }
+.git-split::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: var(--line);
+}
+.git-split:hover::after,
+.git-split.dragging::after,
+.git-split:focus-visible::after {
+  width: 2px;
+  background: var(--accent);
+}
+.git-split:focus-visible { outline: none; }
+body.git-resizing { cursor: col-resize; user-select: none; }
 .git-detail {
   flex: none;
   display: flex;
@@ -1459,13 +1485,40 @@ input, textarea, select {
   font-weight: 600;
 }
 .git-files-title { flex: 1; }
-.git-files { display: flex; flex-direction: column; }
+/* Файлы коммита — деревом каталогов, как в окне коммита IDEA: папка
+   сворачивается, вложенность видна отступом. */
+.git-tree { display: flex; flex-direction: column; }
+.git-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 0 1px calc(var(--depth, 0) * 14px);
+  color: var(--muted);
+  font-size: 12px;
+}
+.git-dir-twist {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.git-dir-twist svg { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .12s ease; }
+.git-dir.collapsed > .git-dir-row .git-dir-twist svg { transform: rotate(0deg); }
+.git-dir.collapsed > .git-dir-kids { display: none; }
+.git-dir-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-file {
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr) auto;
   gap: 8px;
   align-items: baseline;
-  padding: 3px 0;
+  padding: 2px 0 2px calc(16px + var(--depth, 0) * 14px);
   font-size: 12px;
 }
 .git-file-status {
@@ -1478,9 +1531,9 @@ input, textarea, select {
 .git-file-status.st-a { color: var(--idle); }
 .git-file-status.st-d { color: var(--wait); }
 .git-file-status.st-m { color: var(--accent); }
-.git-file-path { min-width: 0; overflow-wrap: anywhere; }
-.git-file-orig { color: var(--muted); text-decoration: line-through; }
-.git-file-arrow { margin: 0 4px; color: var(--muted); }
+.git-file-path { display: flex; align-items: baseline; gap: 4px; min-width: 0; overflow: hidden; }
+.git-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-file-orig { flex: none; color: var(--muted); text-decoration: line-through; font-size: 11px; }
 .git-file-stat { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 11px; color: var(--muted); }
 .git-file-stat.add, .git-file-stat .add { color: var(--idle); }
 .git-file-stat.del, .git-file-stat .del { color: var(--wait); }
@@ -1493,7 +1546,7 @@ input, textarea, select {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 132px 58px 76px;
   gap: 0 14px;
-  padding: 3px 16px;
+  padding: 2px 16px;
   border-bottom: 1px solid var(--line);
   border-left: 2px solid transparent;
   color: var(--muted);
@@ -1507,7 +1560,7 @@ input, textarea, select {
   grid-template-areas: "subject author when hash";
   align-items: baseline;
   gap: 0 14px;
-  padding: 5px 16px;
+  padding: 3px 16px;
   border-left: 2px solid transparent;
   cursor: default;
 }
@@ -1613,7 +1666,9 @@ input, textarea, select {
   .git-detail-head { min-height: 40px; padding: 2px 6px; }
   .git-detail-back { display: inline-flex; width: 36px; height: 36px; }
   .git-detail-body { padding: 10px 12px 12px; }
-  .git-file { padding: 5px 0; font-size: 12.5px; }
+  .git-split { display: none; }
+  .git-dir-row { padding: 2px 0 2px calc(var(--depth, 0) * 12px); font-size: 12.5px; }
+  .git-file { padding: 4px 0 4px calc(14px + var(--depth, 0) * 12px); font-size: 12.5px; }
   /* На телефоне строка складывается в две: тема с пометками, под ней хеш,
      автор и время. Колонки, как в IDEA, сюда не помещаются, поэтому и
      заголовков колонок нет. */

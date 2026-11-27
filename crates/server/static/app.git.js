@@ -30,6 +30,9 @@ const gitPanel = {
   detailLoading: false,
   detailError: '',
   detailOpen: false, // на телефоне панель накрывает список — открыта ли она
+  detailWidth: 0, // ширина панели подробностей; 0 — по умолчанию
+  dragging: false, // тянут разделитель ширины
+  collapsed: new Set(), // свёрнутые папки дерева файлов (полные пути)
 };
 
 function gitStateOf(agentName) {
@@ -58,6 +61,10 @@ function applyGitAgents() {
   const first = !gitPanel.synced || gitPanel.stateAgent !== selected.agent;
   gitPanel.stateAgent = selected.agent;
   gitPanel.synced = true;
+  // Ширину панели подробностей помнит агент, как и её открытость: панель стоит
+  // одинаково во всех браузерах. Пока тянут разделитель, чужим значением её не
+  // перебиваем.
+  if (!gitPanel.dragging) applyGitWidth(state.width || 0);
   const cur = current();
   const repo = Boolean(cur && cur.session.repo);
   if (first && state.open && repo) {
@@ -67,7 +74,81 @@ function applyGitAgents() {
 }
 
 function saveGitState() {
-  send({ t: 'git_state_set', open: gitPanel.shown });
+  send({ t: 'git_state_set', open: gitPanel.shown, width: gitPanel.detailWidth });
+}
+
+// Ширина панели подробностей: 0 — по умолчанию из стилей. Предел тот же, что
+// у сервера, чтобы чужое число не растянуло панель.
+function applyGitWidth(width) {
+  const value = Number(width) > 0 ? Math.min(Math.round(Number(width)), 2000) : 0;
+  gitPanel.detailWidth = value;
+  const box = $('git-detail');
+  if (value) box.style.width = `${value}px`;
+  else box.style.width = '';
+  syncGitSplit();
+}
+
+// Разделитель ширины виден только там, где подробности стоят сбоку: на телефоне
+// панель накрывает список и своей ширины не имеет.
+function syncGitSplit() {
+  const split = $('git-split');
+  const shown = !$('git-detail').hidden && wideScreen();
+  split.hidden = !shown;
+  if (shown) {
+    split.setAttribute(
+      'aria-valuenow',
+      String(Math.round($('git-detail').getBoundingClientRect().width)),
+    );
+  }
+}
+
+// Границы ширины: список должен остаться рабочим, а панель — читаемой.
+function gitWidthBounds() {
+  const main = document.querySelector('.git-main');
+  const room = Math.max(0, main.clientWidth - 240);
+  return { min: 200, max: Math.max(200, Math.min(720, room)) };
+}
+
+function setGitWidth(width, save) {
+  const { min, max } = gitWidthBounds();
+  gitPanel.detailWidth = Math.round(Math.min(max, Math.max(min, width)));
+  $('git-detail').style.width = `${gitPanel.detailWidth}px`;
+  syncGitSplit();
+  if (save) saveGitState();
+}
+
+// Ширина тянется мышью за разделитель, как в IDEA: тянем влево — панель шире.
+function startGitResize(e) {
+  if (e.button !== 0) return;
+  const box = $('git-detail');
+  if (box.hidden) return;
+  e.preventDefault();
+  gitPanel.dragging = true;
+  $('git-split').classList.add('dragging');
+  document.body.classList.add('git-resizing');
+  const startX = e.clientX;
+  const startWidth = box.getBoundingClientRect().width;
+  const move = (ev) => setGitWidth(startWidth - (ev.clientX - startX), false);
+  const done = () => {
+    gitPanel.dragging = false;
+    $('git-split').classList.remove('dragging');
+    document.body.classList.remove('git-resizing');
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', done);
+    document.removeEventListener('pointercancel', done);
+    saveGitState();
+  };
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', done);
+  document.addEventListener('pointercancel', done);
+}
+
+// С клавиатуры то же самое: стрелка влево — шире, вправо — уже.
+function onGitSplitKey(e) {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  const width = $('git-detail').getBoundingClientRect().width;
+  setGitWidth(width + (e.key === 'ArrowLeft' ? 24 : -24), true);
 }
 
 // Сессия открыта или сменилась: у неё свой репозиторий и своя история.
@@ -85,6 +166,7 @@ function syncGitSession() {
   gitPanel.loading = false;
   gitPanel.loaded = false;
   gitPanel.focus = '';
+  gitPanel.collapsed.clear();
   clearGitDetail();
   $('git-body').replaceChildren();
   renderGitTitle();
@@ -395,6 +477,7 @@ function renderGitDetail() {
   const on = Boolean(gitPanel.detailHash) && gitPanel.focus === gitPanel.detailHash;
   const shown = on && (wideScreen() || gitPanel.detailOpen);
   box.hidden = !shown;
+  syncGitSplit();
   if (!shown) return;
   const commit = gitPanel.detail;
   $('git-detail-title').textContent = (commit && commit.short) || gitPanel.detailHash.slice(0, 7);
@@ -454,31 +537,98 @@ function renderCommitDetail(commit) {
   if (!files.length) {
     box.append(el('div', 'git-note', 'В коммите нет изменённых файлов.'));
   } else {
-    const list = el('div', 'git-files');
-    list.setAttribute('role', 'list');
-    for (const file of files) list.append(renderCommitFile(file));
-    box.append(list);
+    // Файлы — деревом каталогов, как в окне коммита IDEA: папки сворачиваются,
+    // порядок — папки раньше файлов, внутри по имени.
+    const tree = el('div', 'git-tree');
+    tree.setAttribute('role', 'tree');
+    for (const node of gitTreeNodes(buildGitTree(files), 0)) tree.append(node);
+    box.append(tree);
   }
   if (commit.files_truncated) box.append(el('div', 'git-note', 'Показаны не все файлы.'));
   return box;
 }
 
-function renderCommitFile(file) {
+// Дерево путей коммита: узлы-папки с детьми и листья-файлы. Пути в git всегда
+// через `/`, поэтому и режем по нему, а не по разделителю системы.
+function buildGitTree(files) {
+  const root = { path: '', children: new Map() };
+  for (const file of files) {
+    const full = String((file && file.path) || '');
+    const parts = full.split('/').filter(Boolean);
+    if (!parts.length) continue;
+    let node = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const dirPath = node.path ? `${node.path}/${parts[i]}` : parts[i];
+      let child = node.children.get(parts[i]);
+      if (!child) {
+        child = { path: dirPath, children: new Map() };
+        node.children.set(parts[i], child);
+      }
+      node = child;
+    }
+    const name = parts[parts.length - 1];
+    node.children.set(name, { path: full, file });
+  }
+  return root;
+}
+
+function gitTreeNodes(node, depth) {
+  const out = [];
+  const kids = [...node.children.values()].sort((a, b) => {
+    if (Boolean(a.file) !== Boolean(b.file)) return a.file ? 1 : -1;
+    return a.path.localeCompare(b.path, 'ru', { sensitivity: 'base' });
+  });
+  for (const child of kids) {
+    if (child.file) {
+      out.push(renderCommitFile(child.file, depth));
+      continue;
+    }
+    const collapsed = gitPanel.collapsed.has(child.path);
+    const dir = el('div', `git-dir${collapsed ? ' collapsed' : ''}`);
+    dir.setAttribute('role', 'treeitem');
+    dir.setAttribute('aria-expanded', String(!collapsed));
+    const row = el('div', 'git-dir-row');
+    row.style.setProperty('--depth', String(depth));
+    const twist = el('button', 'git-dir-twist');
+    twist.type = 'button';
+    twist.setAttribute('aria-label', collapsed ? 'Развернуть папку' : 'Свернуть папку');
+    twist.append(icon(['M6 3l5 5-5 5']));
+    twist.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (gitPanel.collapsed.has(child.path)) gitPanel.collapsed.delete(child.path);
+      else gitPanel.collapsed.add(child.path);
+      renderGitDetail();
+    });
+    const name = el('span', 'git-dir-name', baseName(child.path));
+    name.title = child.path;
+    row.append(twist, name);
+    dir.append(row);
+    const kidsBox = el('div', 'git-dir-kids');
+    for (const item of gitTreeNodes(child, depth + 1)) kidsBox.append(item);
+    dir.append(kidsBox);
+    out.push(dir);
+  }
+  return out;
+}
+
+function renderCommitFile(file, depth) {
   const status = String(file.status || '?');
   const row = el('div', 'git-file');
-  row.setAttribute('role', 'listitem');
+  row.setAttribute('role', 'treeitem');
+  row.style.setProperty('--depth', String(depth || 0));
   const mark = el('span', `git-file-status st-${status.toLowerCase()}`, status);
   mark.title = GIT_STATUS_WORDS[status] || status;
   row.append(mark);
 
   const where = el('span', 'git-file-path');
+  const name = el('span', 'git-file-name', baseName(file.path) || String(file.path || ''));
+  where.append(name);
   if (file.orig && file.orig !== file.path) {
-    where.append(el('span', 'git-file-orig', String(file.orig)));
-    where.append(el('span', 'git-file-arrow', '→'));
-    where.append(el('span', 'git-file-new', String(file.path)));
+    // Переименование: новое имя в дереве, прежнее — рядом зачёркнутым.
+    const old = el('span', 'git-file-orig', baseName(file.orig));
+    where.append(old);
     row.title = `${file.orig} → ${file.path}`;
   } else {
-    where.textContent = file.path || '';
     row.title = file.path || '';
   }
   row.append(where);
@@ -539,6 +689,14 @@ function onGitKey(e) {
 $('git-btn').addEventListener('click', toggleGitPanel);
 $('git-refresh').addEventListener('click', loadCommits);
 $('git-close').addEventListener('click', () => hideGitPanel(true));
+// Ширину панели подробностей тянут мышью или меняют стрелками с клавиатуры;
+// двойной щелчок возвращает ширину по умолчанию.
+$('git-split').addEventListener('pointerdown', startGitResize);
+$('git-split').addEventListener('keydown', onGitSplitKey);
+$('git-split').addEventListener('dblclick', () => {
+  applyGitWidth(0);
+  saveGitState();
+});
 // На телефоне подробности накрывают список: сначала возврат к истории.
 $('git-detail-back').addEventListener('click', () => {
   gitPanel.detailOpen = false;
@@ -581,6 +739,7 @@ function resetGitView() {
   gitPanel.loading = false;
   gitPanel.loaded = false;
   gitPanel.focus = '';
+  gitPanel.collapsed.clear();
   clearGitDetail();
   $('git-body').replaceChildren();
   $('git-branch').textContent = '';

@@ -102,6 +102,9 @@ fs.mkdirSync(project, { recursive: true });
 fs.mkdirSync(stateHome, { recursive: true });
 fs.mkdirSync(CWD, { recursive: true });
 fs.writeFileSync(path.join(CWD, 'e2e-note.txt'), 'файл из e2e\nвторая строка\n');
+// Вложенный файл: подробности коммита показывают файлы деревом.
+fs.mkdirSync(path.join(CWD, 'src'), { recursive: true });
+fs.writeFileSync(path.join(CWD, 'src', 'inner.txt'), 'внутри\n');
 
 // Каталог сессии — настоящий git-репозиторий с одним коммитом: панель Git
 // спрашивает историю у агента, и в ней должен быть этот коммит. Без git
@@ -115,7 +118,7 @@ try {
       env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' },
     });
   git(['init', '-q', '-b', 'master']);
-  git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'add', 'e2e-note.txt']);
+  git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'add', '-A']);
   git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'commit', '-q', '-m', GIT_SUBJECT]);
   hasGit = true;
 } catch {}
@@ -748,6 +751,8 @@ enabled = false
            return box.innerText.includes(${JSON.stringify(GIT_SUBJECT)})
              && box.innerText.includes('E2E')
              && box.innerText.includes('e2e-note.txt')
+             && box.innerText.includes('inner.txt')
+             && !!box.querySelector('.git-dir-name')
              && box.querySelector('.git-file-status')?.textContent === 'A';
          })()`,
         15000,

@@ -377,6 +377,10 @@ pub mod state {
     struct File {
         #[serde(default)]
         open: bool,
+        /// Ширина панели подробностей; 0 — по умолчанию. Старые файлы без поля
+        /// читаются как 0.
+        #[serde(default)]
+        width: u32,
     }
 
     pub struct Store {
@@ -402,16 +406,19 @@ pub mod state {
         pub fn state(&self) -> GitState {
             GitState {
                 open: self.file.open,
+                width: self.file.width,
             }
         }
 
         /// Неизменённое состояние не пишется: панель шлёт его на каждое
         /// нажатие, а диск должен отдыхать.
         pub fn set(&mut self, state: GitState) -> Result<bool, String> {
-            if state.open == self.file.open {
+            let width = state.width.min(aipanel_proto::MAX_GIT_WIDTH);
+            if state.open == self.file.open && width == self.file.width {
                 return Ok(false);
             }
             self.file.open = state.open;
+            self.file.width = width;
             self.save()?;
             Ok(true)
         }
@@ -558,10 +565,54 @@ mod tests {
         let path = project("state").join("git.json");
         let mut store = state::Store::at(path.clone());
         assert_eq!(store.state(), GitState::default());
-        assert!(store.set(GitState { open: true }).unwrap());
-        assert!(!store.set(GitState { open: true }).unwrap());
-        assert_eq!(state::Store::at(path.clone()).state(), GitState { open: true });
-        store.set(GitState { open: false }).unwrap();
+        assert!(store
+            .set(GitState {
+                open: true,
+                width: 320
+            })
+            .unwrap());
+        assert!(!store
+            .set(GitState {
+                open: true,
+                width: 320
+            })
+            .unwrap());
+        assert_eq!(
+            state::Store::at(path.clone()).state(),
+            GitState {
+                open: true,
+                width: 320
+            }
+        );
+        // Ширину меняют и при закрытой панели: она переживает перезапуск.
+        assert!(store
+            .set(GitState {
+                open: false,
+                width: 460
+            })
+            .unwrap());
+        assert_eq!(
+            state::Store::at(path.clone()).state(),
+            GitState {
+                open: false,
+                width: 460
+            }
+        );
+        // Мусор из чужого браузера не раздувает файл состояния.
+        assert!(store
+            .set(GitState {
+                open: false,
+                width: u32::MAX
+            })
+            .unwrap());
+        assert_eq!(store.state().width, aipanel_proto::MAX_GIT_WIDTH);
+        // Ширина 0 — снова по умолчанию.
+        store
+            .set(GitState {
+                open: false,
+                width: 0,
+            })
+            .unwrap();
         assert_eq!(state::Store::at(path.clone()).state(), GitState::default());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

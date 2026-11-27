@@ -768,15 +768,26 @@ mod tests {
             vapid_contact: None,
         };
 
-        on_browser_msg(&app, 1, BrowserMsg::GitStateSet { open: true });
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::GitStateSet {
+                open: true,
+                width: 320,
+            },
+        );
         // Панель видит своё состояние сразу: следующее обновление списка
         // агентов не должно откатить нажатие до ответа агента.
         let sent = brx.try_recv().expect("нет рассылки браузерам");
         let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
         assert_eq!(json["agents"][0]["git"]["open"], true);
+        assert_eq!(json["agents"][0]["git"]["width"], 320);
         // Диск есть только у агента: состояние уходит ему на хранение.
         match arx.try_recv().unwrap() {
-            ServerMsg::GitStateSet { state } => assert!(state.open),
+            ServerMsg::GitStateSet { state } => {
+                assert!(state.open);
+                assert_eq!(state.width, 320);
+            }
             other => panic!("{other:?}"),
         }
     }
