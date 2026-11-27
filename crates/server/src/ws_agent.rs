@@ -749,6 +749,12 @@ pub(crate) fn on_agent_msg(
                 additions: c.additions,
                 deletions: c.deletions,
                 files_truncated: c.files_truncated,
+                signature: c.signature.map(|s| aipanel_proto::CommitSignature {
+                    state: truncate(s.state, 20),
+                    signer: truncate(s.signer, 200),
+                    key: truncate(s.key, 200),
+                    detail: truncate(s.detail, 500),
+                }),
             });
             let allowed = inner
                 .pending

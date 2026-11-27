@@ -914,7 +914,7 @@ mod tests {
             "pc",
             AgentMsg::Commit {
                 id: cmd,
-                commit: Some(aipanel_proto::CommitDetail {
+                commit: Some(Box::new(aipanel_proto::CommitDetail {
                     hash: "9f442cd0123456789".into(),
                     short: "9f442cd".into(),
                     subject: "Панель: коммиты".into(),
@@ -934,7 +934,13 @@ mod tests {
                     additions: 2,
                     deletions: 1,
                     files_truncated: false,
-                }),
+                    signature: Some(aipanel_proto::CommitSignature {
+                        state: "verified".into(),
+                        signer: "agarkov.s2@rwb.ru".into(),
+                        key: "SHA256:QQAw".into(),
+                        detail: "Good \"git\" signature".into(),
+                    }),
+                })),
                 error: None,
             },
         );
@@ -943,6 +949,8 @@ mod tests {
         assert!(out.contains("\"id\":\"commit:1\""));
         assert!(out.contains("Тело сообщения"));
         assert!(out.contains("src/main.rs"));
+        assert!(out.contains("\"state\":\"verified\""));
+        assert!(out.contains("agarkov.s2@rwb.ru"));
         assert!(app.lock().pending.is_empty());
 
         // Не хеш, а ревизия: до агента такая строка не доходит.

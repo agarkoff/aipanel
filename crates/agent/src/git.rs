@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use aipanel_proto::{
-    valid_commit_hash, CommitDetail, CommitFile, CommitInfo, GitState, MAX_COMMIT_FILES, MAX_COMMITS,
+    valid_commit_hash, CommitDetail, CommitFile, CommitInfo, CommitSignature, GitState,
+    MAX_COMMIT_FILES, MAX_COMMITS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -76,13 +77,18 @@ pub fn show(cwd: &str, hash: &str) -> Result<CommitDetail, String> {
             "--no-color",
             "--date=unix",
             &format!(
-                "--pretty=format:%H{FIELD}%h{FIELD}%an{FIELD}%ae{FIELD}%ct{FIELD}%D{FIELD}%s{RECORD}%B"
+                "--pretty=format:%H{FIELD}%h{FIELD}%an{FIELD}%ae{FIELD}%ct{FIELD}%D{FIELD}%s{RECORD}%B{RECORD}%G?{FIELD}%GS{FIELD}%GF{FIELD}%GG"
             ),
             &hash,
         ],
     )
     .map_err(|e| detail_error(&e, cwd))?;
-    let (fields, message) = meta.split_once(RECORD).unwrap_or((meta.as_str(), ""));
+    let mut parts = meta.split(RECORD);
+    let fields = parts.next().unwrap_or_default();
+    let message = parts.next().unwrap_or_default();
+    // Подпись идёт последней: `%GG` — свободный текст git/gpg, разделители в
+    // нём не встречаются, но порядок полей от этого не зависит.
+    let signature = signature_of(parts.next().unwrap_or_default());
     let mut fields = fields.split(FIELD);
     let full = fields.next().unwrap_or_default().trim().to_owned();
     let short = fields.next().unwrap_or_default().trim().to_owned();
@@ -171,6 +177,7 @@ pub fn show(cwd: &str, hash: &str) -> Result<CommitDetail, String> {
         additions,
         deletions,
         files_truncated,
+        signature,
     })
 }
 
@@ -281,6 +288,31 @@ fn body_of(message: &str) -> String {
         Some((_, rest)) => rest.trim_start_matches(['\n', '\r']).to_owned(),
         None => String::new(),
     }
+}
+
+/// Подпись коммита по полям `%G?`, `%GS`, `%GF`, `%GG`: код git превращается в
+/// понятное состояние, остальное — в подпись, ключ и подсказку. `None` —
+/// коммит не подписан, метку в панели показывать нечего.
+fn signature_of(raw: &str) -> Option<CommitSignature> {
+    let mut parts = raw.splitn(4, FIELD);
+    let code = parts.next().unwrap_or_default().trim();
+    let state = match code {
+        "G" => "verified",
+        // Подпись верна, но доверие ключу не подтверждено (у GPG — `U`).
+        "U" => "unverified",
+        "B" => "bad",
+        "X" | "Y" => "expired",
+        "R" => "revoked",
+        // Ключа нет: проверить нечем.
+        "E" => "missing",
+        _ => return None,
+    };
+    Some(CommitSignature {
+        state: state.to_owned(),
+        signer: parts.next().unwrap_or_default().trim().to_owned(),
+        key: parts.next().unwrap_or_default().trim().to_owned(),
+        detail: parts.next().unwrap_or_default().trim().to_owned(),
+    })
 }
 
 /// Статистика изменений одного файла из `--numstat`.
@@ -638,6 +670,42 @@ mod tests {
         );
     }
 
+    /// Подпись: коды `%G?` превращаются в состояния, а `%GS`/`%GF`/`%GG` — в
+    /// подписанта, ключ и подсказку.
+    #[test]
+    fn signature_states_are_read() {
+        let f = FIELD;
+        let raw = |code: &str, who: &str, key: &str, why: &str| format!("{code}{f}{who}{f}{key}{f}{why}");
+        let good = signature_of(&raw(
+            "G",
+            "agarkov.s2@rwb.ru",
+            "SHA256:QQAwEquc",
+            "Good \"git\" signature",
+        ))
+        .unwrap();
+        assert_eq!(good.state, "verified");
+        assert_eq!(good.signer, "agarkov.s2@rwb.ru");
+        assert_eq!(good.key, "SHA256:QQAwEquc");
+        assert!(good.detail.contains("Good"));
+        // Без подписи метки нет, даже если git ответил «N».
+        assert!(signature_of(&raw("N", "", "", "")).is_none());
+        assert!(signature_of("").is_none());
+        for (code, state) in [
+            ("U", "unverified"),
+            ("B", "bad"),
+            ("X", "expired"),
+            ("Y", "expired"),
+            ("R", "revoked"),
+            ("E", "missing"),
+        ] {
+            let sig = signature_of(&raw(code, "кто-то", "ключ", "почему")).unwrap();
+            assert_eq!(sig.state, state);
+        }
+        // Сообщение git может быть в несколько строк — оно уходит в подсказку.
+        let many = signature_of(&format!("G{f}who{f}key{f}первая\nвторая")).unwrap();
+        assert!(many.detail.contains("вторая"));
+    }
+
     #[test]
     fn parse_numstat_reads_paths_rename_and_binary() {
         let got = parse_numstat("1\t2\ta.rs\0-\t-\timg.png\0");
@@ -724,6 +792,8 @@ mod tests {
         assert_eq!(gone.status, "D");
         assert_eq!(gone.deletions, 1);
         assert!(!commit.files_truncated);
+        // Коммит без подписи: метки в панели нет.
+        assert!(commit.signature.is_none());
 
         assert_eq!(
             show(cwd, "abc1234").unwrap_err(),
@@ -731,6 +801,62 @@ mod tests {
         );
         // Не хеш, а ревизия: в git она не уходит.
         assert_eq!(show(cwd, "HEAD").unwrap_err(), "некорректный хеш коммита");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Настоящая проверка подписи: git сам сверяет одноразовый SSH-ключ.
+    #[test]
+    fn show_reads_a_signed_commit() {
+        if Command::new("ssh-keygen").arg("-V").output().is_err() {
+            return; // без OpenSSH подписывать нечем
+        }
+        let base = project("signed");
+        let cwd = base.to_str().unwrap();
+        let key = base.join("id_ed25519");
+        let generated = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(&key)
+            .output()
+            .expect("ssh-keygen");
+        if !generated.status.success() {
+            return; // в этой среде ключ не создать
+        }
+        let public = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+        let allowed = base.join("allowed_signers");
+        std::fs::write(&allowed, format!("t@example.ru {}\n", public.trim())).unwrap();
+        let slash = |p: &std::path::Path| p.to_string_lossy().replace('\\', "/");
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(cwd)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", cwd)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(&["init", "-q", "-b", "master"]);
+        run(&["config", "gpg.format", "ssh"]);
+        run(&["config", "user.name", "Тест"]);
+        run(&["config", "user.email", "t@example.ru"]);
+        run(&["config", "user.signingkey", &slash(&key)]);
+        run(&["config", "gpg.ssh.allowedSignersFile", &slash(&allowed)]);
+        std::fs::write(base.join("a.txt"), "x").unwrap();
+        run(&["add", "-A"]);
+        run(&["commit", "-q", "-S", "-m", "Подписанный"]);
+
+        let hash = git(cwd, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+        let commit = show(cwd, &hash).unwrap();
+        let signature = commit.signature.expect("git не увидел подпись");
+        assert_eq!(signature.state, "verified");
+        assert_eq!(signature.signer, "t@example.ru");
+        assert!(signature.key.starts_with("SHA256:"), "{}", signature.key);
+        assert!(!signature.detail.is_empty());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

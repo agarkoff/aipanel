@@ -118,6 +118,7 @@ try {
       env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' },
     });
   git(['init', '-q', '-b', 'master']);
+  git(['config', 'commit.gpgsign', 'false']);
   git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'add', '-A']);
   git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'commit', '-q', '-m', GIT_SUBJECT]);
   hasGit = true;
@@ -753,6 +754,7 @@ enabled = false
              && box.innerText.includes('e2e-note.txt')
              && box.innerText.includes('inner.txt')
              && !!box.querySelector('.git-dir-name')
+             && !box.querySelector('.git-signature')
              && box.querySelector('.git-file-status')?.textContent === 'A';
          })()`,
         15000,

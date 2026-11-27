@@ -470,6 +470,30 @@ const GIT_STATUS_WORDS = {
   U: 'конфликт',
 };
 
+// Метка проверки подписи коммита — те же состояния, что у GitHub и Gitea.
+const GIT_SIGNATURE_WORDS = {
+  verified: 'Подпись проверена',
+  unverified: 'Ключ не подтверждён',
+  bad: 'Подпись неверна',
+  expired: 'Срок ключа истёк',
+  revoked: 'Ключ отозван',
+  missing: 'Подпись не проверена',
+};
+
+function signatureTone(state) {
+  if (state === 'verified') return 'ok';
+  if (state === 'bad' || state === 'expired' || state === 'revoked') return 'bad';
+  return 'warn';
+}
+
+function signatureIcon(state) {
+  if (state === 'verified') return icon(['M3.5 8.5l3 3 6-6']);
+  if (state === 'bad' || state === 'expired' || state === 'revoked') {
+    return icon(['M5 5l6 6', 'M11 5l-6 6']);
+  }
+  return icon(['M8 4.5v4.5', 'M8 11.5v.5']);
+}
+
 // Панель справа от истории. На компьютере она занимает своё место, пока выбран
 // коммит; на телефоне накрывает список и открывается нажатием на строку.
 function renderGitDetail() {
@@ -504,6 +528,28 @@ function renderCommitDetail(commit) {
     const refs = el('div', 'git-refs git-detail-refs');
     for (const ref of commit.refs) refs.append(el('span', 'git-ref', String(ref)));
     box.append(refs);
+  }
+
+  // Подпись коммита — метка как «Verified» в GitHub и Gitea. У коммита без
+  // подписи метки нет: показывать «не подписан» в каждом втором незачем.
+  if (commit.signature) {
+    const sig = commit.signature;
+    const state = String(sig.state || 'unverified');
+    const line = el('div', `git-signature ${signatureTone(state)}`);
+    line.title = sig.detail || GIT_SIGNATURE_WORDS[state] || '';
+    const badge = el('span', 'git-signature-badge');
+    badge.append(signatureIcon(state));
+    badge.append(el('span', 'git-signature-text', GIT_SIGNATURE_WORDS[state] || state));
+    line.append(badge);
+    if (sig.signer) line.append(el('span', 'git-signature-signer', String(sig.signer)));
+    if (sig.key) {
+      const key = String(sig.key);
+      const short = key.length > 22 ? `${key.slice(0, 14)}…` : key;
+      const code = el('code', 'git-signature-key', short);
+      code.title = key;
+      line.append(code);
+    }
+    box.append(line);
   }
 
   const meta = el('dl', 'git-detail-meta');

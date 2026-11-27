@@ -588,7 +588,7 @@ impl Agent {
                         Some(cwd) => match git::show(cwd, &hash) {
                             Ok(commit) => AgentMsg::Commit {
                                 id,
-                                commit: Some(commit),
+                                commit: Some(Box::new(commit)),
                                 error: None,
                             },
                             Err(e) => AgentMsg::Commit {

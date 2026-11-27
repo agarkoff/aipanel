@@ -111,6 +111,17 @@ const DETAILS = Object.fromEntries(
       email: c.author === 'Стас' ? 'stas@example.ru' : 'ann@example.ru',
       ts: c.ts,
       refs: c.refs,
+      signature:
+        c.hash === COMMITS[0].hash
+          ? {
+              state: 'verified',
+              signer: 'agarkov.s2@rwb.ru',
+              key: 'SHA256:QQAwEqucm4FmIV5EWgvSNz4ikS+NbuG0c+CdWhhuupE',
+              detail: 'Good "git" signature for agarkov.s2@rwb.ru with ED25519 key SHA256:QQAw',
+            }
+          : c.hash === COMMITS[1].hash
+            ? { state: 'bad', signer: 'someone@example.ru', key: 'SHA256:bad', detail: 'BAD signature' }
+            : undefined,
       files:
         c.hash === COMMITS[0].hash
           ? [
@@ -417,6 +428,17 @@ try {
         value: r.querySelector('dd')?.textContent,
       })),
       body: box.querySelector('.git-detail-message')?.textContent,
+      signature: (() => {
+        const line = box.querySelector('.git-signature');
+        if (!line) return null;
+        return {
+          cls: line.className,
+          text: line.innerText,
+          title: line.title,
+          signer: line.querySelector('.git-signature-signer')?.textContent,
+          key: line.querySelector('.git-signature-key')?.textContent,
+        };
+      })(),
       head: (box.querySelector('.git-files-head')?.textContent || '').replace(/\\s+/g, ' ').trim(),
       files: [...box.querySelectorAll('.git-file')].map((r) => ({
         status: r.querySelector('.git-file-status')?.textContent,
@@ -448,6 +470,16 @@ try {
     'в подробностях сообщение целиком',
     (detail.body || '').includes('Вторая строка сообщения.'),
     detail.body,
+  );
+  check(
+    'подпись коммита: проверена, подписант и отпечаток ключа',
+    detail.signature !== null &&
+      detail.signature.cls.includes('ok') &&
+      detail.signature.text.includes('Подпись проверена') &&
+      detail.signature.signer === 'agarkov.s2@rwb.ru' &&
+      (detail.signature.key || '').startsWith('SHA256:') &&
+      detail.signature.title.includes('Good'),
+    detail.signature,
   );
   check(
     'файлы коммита: статус, имя, статистика и двоичный файл',
@@ -556,6 +588,10 @@ try {
         status: r.querySelector('.git-file-status')?.textContent,
         name: r.querySelector('.git-file-name')?.textContent,
       })),
+      signature: (() => {
+        const line = box.querySelector('.git-signature');
+        return line ? { cls: line.className, text: line.innerText } : null;
+      })(),
     };
   })()`);
   check(
@@ -568,6 +604,19 @@ try {
         { status: 'D', name: 'main.rs' },
       ]),
     other,
+  );
+  check(
+    'у коммита с плохой подписью метка красная',
+    other.signature !== null && other.signature.cls.includes('bad') && other.signature.text.includes('Подпись неверна'),
+    other.signature,
+  );
+
+  // Коммит без подписи: метки нет вовсе, а не «не подписан».
+  await evaluate(`document.querySelectorAll('#git-body .git-commit')[2].click()`);
+  await sleep(150);
+  check(
+    'у коммита без подписи метки нет',
+    await evaluate(`document.querySelector('#git-detail .git-signature') === null`),
   );
 
   // Обновление истории: тот же список спрашивается заново.

@@ -283,6 +283,27 @@ pub struct CommitFile {
     pub binary: bool,
 }
 
+/// Проверка подписи коммита — как значок «Verified» у GitHub и Gitea. Считает
+/// её git на машине агента (`%G?`), поэтому у неё есть ключ подписи и
+/// настроенный `allowedSignersFile`/GPG-набор.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommitSignature {
+    /// `verified` — подпись верна и ключ подтверждён, `unverified` — подпись
+    /// верна, но доверие ключу не подтверждено, `bad` — подпись не сходится,
+    /// `expired` — срок ключа истёк, `revoked` — ключ отозван, `missing` —
+    /// ключа нет, проверить нечем.
+    pub state: String,
+    /// Кто подписал: почта или `Имя <почта>`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub signer: String,
+    /// Отпечаток ключа: `SHA256:…` у SSH, идентификатор у GPG.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    /// Что сказал git (`%GG`): в панели это подсказка метки.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+
 /// Подробности коммита для панели справа от истории — как окно коммита в IDEA:
 /// полное сообщение, автор, дата, хеш и изменённые файлы со статистикой.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -318,6 +339,9 @@ pub struct CommitDetail {
     /// Файлов в коммите больше, чем поместилось в ответ: панель так и пишет.
     #[serde(default, skip_serializing_if = "is_false")]
     pub files_truncated: bool,
+    /// Подпись коммита; пусто — коммит не подписан, метки в панели нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<CommitSignature>,
 }
 
 /// Состояние нижней панели Git: открыта ли она и какой ширины панель
@@ -693,11 +717,12 @@ pub enum AgentMsg {
         error: Option<String>,
     },
     /// Подробности коммита `hash` репозитория сессии — для панели справа от
-    /// истории. `error` пуста, если коммит прочитан.
+    /// истории. `error` пуста, если коммит прочитан. В `Box`, потому что
+    /// подробности с файлами и подписью тяжелее остальных сообщений.
     Commit {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        commit: Option<CommitDetail>,
+        commit: Option<Box<CommitDetail>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
