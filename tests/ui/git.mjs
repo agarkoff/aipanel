@@ -67,6 +67,17 @@ const sessions = () => [
     repo: { name: 'api', url: 'host/o/api', branch: 'master', worktree: false, root: WORK },
   },
   {
+    key: 'claude:c',
+    tool: 'claude',
+    title: 'Вторая Git сессия',
+    cwd: WORK,
+    status: 'idle',
+    live: true,
+    updated_at: now - 30_000,
+    delivery: 'headless',
+    repo: { name: 'api', url: 'host/o/api', branch: 'master', worktree: false, root: WORK },
+  },
+  {
     key: 'opencode:b',
     tool: 'opencode',
     title: 'Без репозитория',
@@ -198,7 +209,7 @@ const DETAILS = Object.fromEntries(
 const stub = `
 (() => {
   const sent = [];
-  const state = { open: false, width: 0 };
+  const state = { width: 0, sessions: [] };
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
   const details = ${JSON.stringify(DETAILS)};
@@ -228,7 +239,8 @@ const stub = `
           icons: msg.keys.map((key) => ({ key, data: ICON })),
         });
       } else if (msg.t === 'git_state_set') {
-        state.open = msg.open;
+        state.sessions = state.sessions.filter((key) => key !== msg.session);
+        if (msg.open) state.sessions.push(msg.session);
         if (typeof msg.width === 'number') state.width = msg.width;
         this.emitAgents();
       }
@@ -240,7 +252,8 @@ const stub = `
         t: 'agents',
         agents: [{
           name: 'pc', online: true, os: 'windows', version: '19.28.0',
-          limits: [], pins: [], closed: [], git: { open: state.open, width: state.width },
+          limits: [], pins: [], closed: [],
+          git: { width: state.width, sessions: state.sessions },
           sessions,
         }],
       });
@@ -422,7 +435,7 @@ try {
   const booted = await waitFor(`!!window.__socket && !!document.getElementById('sessions')`);
   check('панель загрузилась', booted);
   await evaluate(`window.__send(${JSON.stringify(sessions())})`);
-  const ready = await waitFor(`document.querySelectorAll('#sessions .session').length === 2`);
+  const ready = await waitFor(`document.querySelectorAll('#sessions .session').length === 3`);
   check('список сессий отрисован', ready);
 
   // У обычного каталога репозитория нет: кнопки Git в шапке тоже нет.
@@ -934,6 +947,26 @@ try {
     'стрелка вниз ведёт ко второму коммиту',
     (await evaluate(`document.querySelector('#git-body .git-commit.current')?.dataset.hash`)) ===
       COMMITS[1].hash,
+  );
+
+  // У каждой сессии своя панель: на соседнюю она не переезжает, а своя
+  // открывается снова, когда возвращаешься.
+  await clickSession('Вторая Git сессия');
+  await sleep(250);
+  const away = await evaluate(`({
+    hidden: document.getElementById('git-view').hidden,
+    sessions: window.__state.sessions,
+  })`);
+  check(
+    'при переключении сессии панель скрыта',
+    away.hidden && away.sessions.includes('claude:a') && !away.sessions.includes('claude:c'),
+    away,
+  );
+  await clickSession('Git история');
+  await sleep(300);
+  check(
+    'своя панель сессии открывается снова',
+    await evaluate(`!document.getElementById('git-view').hidden`),
   );
 
   // Состояние панели сохраняется у агента, как у панели файлов: открытость и

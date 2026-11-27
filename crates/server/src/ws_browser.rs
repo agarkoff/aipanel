@@ -342,10 +342,11 @@ pub(crate) enum BrowserMsg {
         session: String,
         hash: String,
     },
-    /// Открыть (`open`) или закрыть нижнюю панель Git и задать ширину панели
-    /// подробностей (`width`, 0 — по умолчанию). Состояние хранится у агента,
-    /// поэтому панель стоит одинаково во всех браузерах.
+    /// Открыть (`open`) или закрыть нижнюю панель Git у сессии `session` и
+    /// задать ширину панели подробностей (`width`, 0 — по умолчанию). Состояние
+    /// хранится у агента, поэтому у каждой сессии своя панель во всех браузерах.
     GitStateSet {
+        session: String,
         open: bool,
         #[serde(default)]
         width: u32,
@@ -1227,18 +1228,34 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 },
             );
         }
-        BrowserMsg::GitStateSet { open, width } => {
+        BrowserMsg::GitStateSet {
+            session,
+            open,
+            width,
+        } => {
             let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
                 return;
             };
+            if !valid_session(&session) {
+                return;
+            }
             // Ширина приходит из браузера: предел, чтобы файл состояния не рос
             // от случайного числа.
             let width = width.min(aipanel_proto::MAX_GIT_WIDTH);
             // Как и состояние панели файлов, меняем сразу: иначе следующее
             // обновление списка агентов откатило бы нажатие до ответа агента.
+            // Открытость — своя у каждой сессии.
             for ((o, _), entry) in &mut inner.agents {
                 if *o == owner {
-                    entry.git = aipanel_proto::GitState { open, width };
+                    entry.git.sessions.retain(|s| s != &session);
+                    if open {
+                        entry.git.sessions.push(session.clone());
+                    }
+                    if entry.git.sessions.len() > aipanel_proto::MAX_GIT_SESSIONS {
+                        let extra = entry.git.sessions.len() - aipanel_proto::MAX_GIT_SESSIONS;
+                        entry.git.sessions.drain(0..extra);
+                    }
+                    entry.git.width = width;
                 }
             }
             inner.broadcast_agents();
@@ -1247,7 +1264,9 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             inner.to_all_agents(
                 &owner,
                 &ServerMsg::GitStateSet {
-                    state: aipanel_proto::GitState { open, width },
+                    session,
+                    open,
+                    width,
                 },
             );
         }

@@ -772,6 +772,7 @@ mod tests {
             &app,
             1,
             BrowserMsg::GitStateSet {
+                session: "claude:s1".into(),
                 open: true,
                 width: 320,
             },
@@ -780,16 +781,50 @@ mod tests {
         // агентов не должно откатить нажатие до ответа агента.
         let sent = brx.try_recv().expect("нет рассылки браузерам");
         let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
-        assert_eq!(json["agents"][0]["git"]["open"], true);
         assert_eq!(json["agents"][0]["git"]["width"], 320);
+        assert_eq!(json["agents"][0]["git"]["sessions"][0], "claude:s1");
         // Диск есть только у агента: состояние уходит ему на хранение.
         match arx.try_recv().unwrap() {
-            ServerMsg::GitStateSet { state } => {
-                assert!(state.open);
-                assert_eq!(state.width, 320);
+            ServerMsg::GitStateSet {
+                session,
+                open,
+                width,
+            } => {
+                assert_eq!(session, "claude:s1");
+                assert!(open);
+                assert_eq!(width, 320);
             }
             other => panic!("{other:?}"),
         }
+
+        // У каждой сессии своя панель: открытие второй не закрывает первую,
+        // а закрытие первой не трогает вторую.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::GitStateSet {
+                session: "claude:s2".into(),
+                open: true,
+                width: 320,
+            },
+        );
+        let _ = brx.try_recv();
+        let _ = arx.try_recv();
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::GitStateSet {
+                session: "claude:s1".into(),
+                open: false,
+                width: 320,
+            },
+        );
+        let sent = brx.try_recv().unwrap();
+        let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(
+            json["agents"][0]["git"]["sessions"],
+            serde_json::json!(["claude:s2"])
+        );
     }
 
     #[test]

@@ -770,12 +770,12 @@ enabled = false
     let gitText = '';
     for (let i = 0; i < 100; i++) {
       gitText = fs.existsSync(gitFile) ? fs.readFileSync(gitFile, 'utf8') : '';
-      if (gitText.includes('"open": true')) break;
+      if (gitText.includes(SESSION_ID)) break;
       await sleep(100);
     }
     check(
       'Git: агент записал панель в свой каталог',
-      gitText.includes('"open": true'),
+      gitText.includes('"sessions"') && gitText.includes(SESSION_ID),
       gitText.slice(0, 200),
     );
     await evaluate(`(() => { document.getElementById('git-btn').click(); return true; })()`);

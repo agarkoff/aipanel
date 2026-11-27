@@ -532,10 +532,14 @@ impl Agent {
                     Err(e) => util::log(&format!("files: {e}")),
                 }
             }
-            ServerMsg::GitStateSet { state } => {
+            ServerMsg::GitStateSet {
+                session,
+                open,
+                width,
+            } => {
                 let saved = {
                     let mut store = self.git.lock().unwrap();
-                    store.set(state)
+                    store.set(&session, open, width)
                 };
                 match saved {
                     Ok(true) => {
@@ -731,6 +735,8 @@ impl Agent {
                         me.favorites.lock().unwrap().remove_session(&session);
                         me.drafts.lock().unwrap().remove_session(&session);
                         me.scroll.lock().unwrap().remove_session(&session);
+                        // И открытая панель Git к удалённой сессии не относится.
+                        let _ = me.git.lock().unwrap().remove_session(&session);
                     }
                     me.finish(id, result.map(|()| None));
                 });

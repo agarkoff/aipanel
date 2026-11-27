@@ -36,8 +36,6 @@ function gitStamp(ts) {
 }
 
 const gitPanel = {
-  stateAgent: '', // агент, чьё состояние уже применили
-  synced: false,
   agent: '', // агент открытой сессии
   session: '',
   shown: false,
@@ -49,6 +47,9 @@ const gitPanel = {
   req: '', // id текущего запроса истории
   timer: null,
   focus: '',
+  // Открытость только что переключили: пока сервер не подтвердил, старое
+  // состояние из списка агентов не должно закрыть панель обратно.
+  pending: null,
   // Подробности выбранного коммита: панель справа от истории, как в IDEA.
   detail: null,
   detailHash: '',
@@ -78,30 +79,43 @@ function syncGitButton() {
   if (!on && gitPanel.shown) hideGitPanel(false);
 }
 
-// Состояние панели из списка агентов. Первый раз для агента панель открывается
-// так, как её оставили на компьютере; дальше чужая вкладка её не распахивает.
+// Состояние панели из списка агентов: открытость у каждой сессии своя, ширина
+// общая на машину. Панель, открытую у прежней сессии, на новую не переносим.
 function applyGitAgents() {
   syncGitButton();
   if (!selected) return;
   const state = gitStateOf(selected.agent);
   if (!state) return;
-  const first = !gitPanel.synced || gitPanel.stateAgent !== selected.agent;
-  gitPanel.stateAgent = selected.agent;
-  gitPanel.synced = true;
-  // Ширину панели подробностей помнит агент, как и её открытость: панель стоит
-  // одинаково во всех браузерах. Пока тянут разделитель, чужим значением её не
-  // перебиваем.
+  // Ширину панели подробностей помнит агент: панель стоит одинаково во всех
+  // браузерах. Пока тянут разделитель, чужим значением её не перебиваем.
   if (!gitPanel.dragging) applyGitWidth(state.width || 0);
   const cur = current();
   const repo = Boolean(cur && cur.session.repo);
-  if (first && state.open && repo) {
+  const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+  let open = repo && sessions.includes(selected.session);
+  // Только что нажали: сервер мог ещё не разослать новое состояние.
+  const pending = gitPanel.pending;
+  if (pending && pending.session === selected.session && Date.now() < pending.until) {
+    if (open === pending.open) gitPanel.pending = null;
+    else open = gitPanel.shown;
+  }
+  if (open && !gitPanel.shown) {
     // На телефоне панель не открывается сама: место ленты там дороже.
     if (wideScreen()) showGitPanel(false);
+  } else if (!open && gitPanel.shown) {
+    hideGitPanel(false);
   }
 }
 
 function saveGitState() {
-  send({ t: 'git_state_set', open: gitPanel.shown, width: gitPanel.detailWidth });
+  if (!selected) return;
+  gitPanel.pending = { session: selected.session, open: gitPanel.shown, until: Date.now() + 3000 };
+  send({
+    t: 'git_state_set',
+    open: gitPanel.shown,
+    width: gitPanel.detailWidth,
+    session: selected.session,
+  });
 }
 
 // Ширина панели подробностей: 0 — по умолчанию из стилей. Предел тот же, что
@@ -983,8 +997,7 @@ function resetGitView() {
   clearTimeout(gitPanel.timer);
   gitPanel.timer = null;
   gitPanel.req = '';
-  gitPanel.stateAgent = '';
-  gitPanel.synced = false;
+  gitPanel.pending = null;
   gitPanel.agent = '';
   gitPanel.session = '';
   gitPanel.branch = '';
