@@ -411,10 +411,15 @@ function renderGitCommit(commit, index) {
   // колонками с постоянной шириной, поэтому строки выровнены друг под другом.
   const cell = el('span', 'git-subject-cell');
   cell.append(el('span', 'git-subject', commit.subject || '(без темы)'));
-  if (Array.isArray(commit.refs) && commit.refs.length) {
-    const refs = el('span', 'git-refs');
-    for (const ref of commit.refs) refs.append(el('span', 'git-ref', String(ref)));
-    cell.append(refs);
+  // Ветки — простыми именами, теги — овальными метками: по виду сразу видно,
+  // что где, как в IDEA.
+  const refs = Array.isArray(commit.refs) ? commit.refs : [];
+  const tags = Array.isArray(commit.tags) ? commit.tags : [];
+  if (refs.length || tags.length) {
+    const marks = el('span', 'git-refs');
+    for (const ref of refs) marks.append(el('span', 'git-branch-ref', String(ref)));
+    for (const tag of tags) marks.append(el('span', 'git-ref', String(tag)));
+    cell.append(marks);
   }
   row.append(cell);
 
@@ -524,11 +529,6 @@ function renderGitDetail() {
 function renderCommitDetail(commit) {
   const box = el('div', 'git-detail-inner');
   box.append(el('h3', 'git-detail-subject', commit.subject || '(без темы)'));
-  if (Array.isArray(commit.refs) && commit.refs.length) {
-    const refs = el('div', 'git-refs git-detail-refs');
-    for (const ref of commit.refs) refs.append(el('span', 'git-ref', String(ref)));
-    box.append(refs);
-  }
 
   // Подпись коммита — метка как «Verified» в GitHub и Gitea. У коммита без
   // подписи метки нет: показывать «не подписан» в каждом втором незачем.
@@ -552,9 +552,8 @@ function renderCommitDetail(commit) {
     box.append(line);
   }
 
-  // Ветки, в которых есть коммит (`git branch --contains`). В отличие от
-  // пометок `refs`, которые указывают ровно на коммит, старый коммит бывает
-  // сразу в нескольких ветках.
+  // Ветки, в которых есть коммит (`git branch --contains`): простые имена, без
+  // овальных меток, чтобы их не путали с тегами; текущая выделена цветом.
   if (Array.isArray(commit.branches) && commit.branches.length) {
     const line = el('div', 'git-branches');
     line.append(el('span', 'git-branches-label', commit.branches.length === 1 ? 'Ветка' : 'Ветки'));
@@ -562,9 +561,23 @@ function renderCommitDetail(commit) {
     for (const branch of commit.branches) {
       const name = String((branch && branch.name) || '');
       if (!name) continue;
-      const chip = el('span', `git-branch-chip${branch.current ? ' current' : ''}`, name);
-      if (branch.current) chip.title = 'Текущая ветка';
-      list.append(chip);
+      const label = el('span', `git-branch-name${branch.current ? ' current' : ''}`, name);
+      if (branch.current) label.title = 'Текущая ветка';
+      list.append(label);
+    }
+    line.append(list);
+    if (list.childElementCount) box.append(line);
+  }
+
+  // Теги указывают ровно на этот коммит и рисуются овальными метками — так их
+  // видно за версту и не спутать с именами веток.
+  if (Array.isArray(commit.tags) && commit.tags.length) {
+    const line = el('div', 'git-tags');
+    line.append(el('span', 'git-tags-label', commit.tags.length === 1 ? 'Тег' : 'Теги'));
+    const list = el('span', 'git-tags-list');
+    for (const tag of commit.tags) {
+      const name = String(tag || '');
+      if (name) list.append(el('span', 'git-tag', name));
     }
     line.append(list);
     if (list.childElementCount) box.append(line);

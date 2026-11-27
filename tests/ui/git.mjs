@@ -79,6 +79,7 @@ const COMMITS = [
     author: 'Стас',
     ts: now - 3_600_000,
     refs: ['master', 'origin/master'],
+    tags: [],
   },
   {
     hash: 'aaaaaaa0123456789abcdef0123456789abcdef0',
@@ -86,7 +87,8 @@ const COMMITS = [
     subject: 'Агент: история коммитов',
     author: 'Ann',
     ts: now - 86_400_000,
-    refs: ['v19.28'],
+    refs: [],
+    tags: ['v19.28'],
   },
   {
     hash: 'bbbbbbb0123456789abcdef0123456789abcdef0',
@@ -95,6 +97,7 @@ const COMMITS = [
     author: 'Стас',
     ts: now - 86_400_000 * 3,
     refs: [],
+    tags: [],
   },
 ];
 
@@ -110,7 +113,7 @@ const DETAILS = Object.fromEntries(
       author: c.author,
       email: c.author === 'Стас' ? 'stas@example.ru' : 'ann@example.ru',
       ts: c.ts,
-      refs: c.refs,
+      tags: c.tags,
       signature:
         c.hash === COMMITS[0].hash
           ? {
@@ -357,7 +360,8 @@ const commitView = `[...document.querySelectorAll('#git-body .git-commit')].map(
   subject: row.querySelector('.git-subject')?.textContent,
   hash: row.querySelector('.git-hash')?.textContent,
   author: row.querySelector('.git-author')?.textContent,
-  refs: [...row.querySelectorAll('.git-ref')].map((r) => r.textContent),
+  branches: [...row.querySelectorAll('.git-branch-ref')].map((r) => r.textContent),
+  tags: [...row.querySelectorAll('.git-ref')].map((r) => r.textContent),
 }))`;
 
 try {
@@ -399,7 +403,8 @@ try {
     'у коммита хеш, автор и пометки веток',
     rows[0].hash === '9f442cd' &&
       rows[0].author === 'Стас' &&
-      JSON.stringify(rows[0].refs) === JSON.stringify(['master', 'origin/master']),
+      JSON.stringify(rows[0].branches) === JSON.stringify(['master', 'origin/master']) &&
+      JSON.stringify(rows[1].tags) === JSON.stringify(['v19.28']),
     rows[0],
   );
   // Как в IDEA: коммит — одна строка, а тема, автор, время и хеш идут колонками.
@@ -455,12 +460,26 @@ try {
       branches: (() => {
         const line = box.querySelector('.git-branches');
         if (!line) return null;
+        const names = [...line.querySelectorAll('.git-branch-name')];
+        const style = names.length ? getComputedStyle(names[0]) : null;
         return {
           label: line.querySelector('.git-branches-label')?.textContent,
-          chips: [...line.querySelectorAll('.git-branch-chip')].map((chip) => ({
+          chips: names.map((chip) => ({
             name: chip.textContent,
             current: chip.classList.contains('current'),
           })),
+          // Ветки — не овальные метки: ни фона, ни скругления, ни отступов.
+          plain: style
+            ? { background: style.backgroundColor, radius: style.borderTopLeftRadius, pad: style.paddingLeft }
+            : null,
+        };
+      })(),
+      tags: (() => {
+        const line = box.querySelector('.git-tags');
+        if (!line) return null;
+        return {
+          label: line.querySelector('.git-tags-label')?.textContent,
+          chips: [...line.querySelectorAll('.git-tag')].map((chip) => chip.textContent),
         };
       })(),
       head: (box.querySelector('.git-files-head')?.textContent || '').replace(/\\s+/g, ' ').trim(),
@@ -517,6 +536,15 @@ try {
         ]),
     detail.branches,
   );
+  check(
+    'ветки — простые имена, а не овальные метки',
+    detail.branches !== null &&
+      detail.branches.plain.background === 'rgba(0, 0, 0, 0)' &&
+      detail.branches.plain.radius === '0px' &&
+      detail.branches.plain.pad === '0px',
+    detail.branches,
+  );
+  check('у коммита без тегов блока тегов нет', detail.tags === null, detail.tags);
   check(
     'файлы коммита: статус, имя, статистика и двоичный файл',
     detail.files.length === 4 &&
@@ -632,10 +660,18 @@ try {
         const line = box.querySelector('.git-branches');
         if (!line) return null;
         return {
-          chips: [...line.querySelectorAll('.git-branch-chip')].map((chip) => ({
+          chips: [...line.querySelectorAll('.git-branch-name')].map((chip) => ({
             name: chip.textContent,
             current: chip.classList.contains('current'),
           })),
+        };
+      })(),
+      tags: (() => {
+        const line = box.querySelector('.git-tags');
+        if (!line) return null;
+        return {
+          label: line.querySelector('.git-tags-label')?.textContent,
+          chips: [...line.querySelectorAll('.git-tag')].map((chip) => chip.textContent),
         };
       })(),
     };
@@ -650,7 +686,10 @@ try {
         { status: 'D', name: 'main.rs' },
       ]) &&
       other.branches !== null &&
-      other.branches.chips.some((chip) => chip.name === 'topic/x' && chip.current),
+      other.branches.chips.some((chip) => chip.name === 'topic/x' && chip.current) &&
+      other.tags !== null &&
+      other.tags.label === 'Тег' &&
+      JSON.stringify(other.tags.chips) === JSON.stringify(['v19.28']),
     other,
   );
   check(
@@ -669,6 +708,10 @@ try {
   check(
     'у коммита без веток списка веток нет',
     await evaluate(`document.querySelector('#git-detail .git-branches') === null`),
+  );
+  check(
+    'у коммита без тегов блока тегов нет',
+    await evaluate(`document.querySelector('#git-detail .git-tags') === null`),
   );
 
   // Обновление истории: тот же список спрашивается заново.

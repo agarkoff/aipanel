@@ -100,7 +100,9 @@ pub fn show(cwd: &str, hash: &str) -> Result<CommitDetail, String> {
         .trim()
         .parse::<i64>()
         .unwrap_or(0);
-    let refs = split_refs(fields.next().unwrap_or_default());
+    // Для подробностей из пометок нужны только теги: ветки приходят отдельным
+    // списком `git branch --contains`, а `refs` у строки истории остаются её.
+    let tags = tags_of(fields.next().unwrap_or_default());
     let subject = fields.next().unwrap_or_default().trim().to_owned();
     let body = body_of(message);
 
@@ -172,7 +174,7 @@ pub fn show(cwd: &str, hash: &str) -> Result<CommitDetail, String> {
         author,
         email,
         ts: ts.saturating_mul(1000),
-        refs,
+        tags,
         files,
         additions,
         deletions,
@@ -248,7 +250,7 @@ fn parse(text: &str) -> Vec<CommitInfo> {
             let short = fields.next()?.trim().to_owned();
             let author = fields.next()?.trim().to_owned();
             let ts = fields.next()?.trim().parse::<i64>().unwrap_or(0);
-            let refs = fields.next()?;
+            let (refs, tags) = split_refs_and_tags(fields.next()?);
             let subject = fields.next().unwrap_or_default().trim().to_owned();
             if hash.is_empty() {
                 return None;
@@ -259,26 +261,37 @@ fn parse(text: &str) -> Vec<CommitInfo> {
                 subject,
                 author,
                 ts: ts.saturating_mul(1000),
-                refs: split_refs(refs),
+                refs,
+                tags,
             })
         })
         .collect()
 }
 
-/// Пометки коммита: `HEAD -> master, origin/master, tag: v1.2` → `master`,
-/// `origin/master`, `v1.2`. Стрелка HEAD человеку не нужна — ветка и так на
-/// своём коммите, а тег показывается без служебного префикса.
-fn split_refs(raw: &str) -> Vec<String> {
-    raw.split(',')
-        .filter_map(|part| {
-            let part = part.trim();
-            if part.is_empty() {
-                return None;
-            }
-            let part = part.strip_prefix("tag: ").unwrap_or(part);
-            Some(part.strip_prefix("HEAD -> ").unwrap_or(part).to_owned())
-        })
-        .collect()
+/// Пометки коммита: `HEAD -> master, origin/master, tag: v1.2` → ветки
+/// `master`, `origin/master` и теги `v1.2`. Стрелка HEAD человеку не нужна —
+/// ветка и так на своём коммите, а тег показывается без служебного префикса.
+fn split_refs_and_tags(raw: &str) -> (Vec<String>, Vec<String>) {
+    let mut refs = Vec::new();
+    let mut tags = Vec::new();
+    for part in raw.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if let Some(tag) = part.strip_prefix("tag: ") {
+            tags.push(tag.to_owned());
+        } else {
+            refs.push(part.strip_prefix("HEAD -> ").unwrap_or(part).to_owned());
+        }
+    }
+    (refs, tags)
+}
+
+/// Теги из пометок `%D`: `HEAD -> master, tag: v1.2` → `v1.2`. Служебный
+/// префикс отбрасывается, ветки сюда не попадают — они в `branches`.
+fn tags_of(raw: &str) -> Vec<String> {
+    split_refs_and_tags(raw).1
 }
 
 /// Тело сообщения без первой строки: в панели тема стоит отдельно, а ниже —
@@ -542,9 +555,11 @@ mod tests {
         assert_eq!(commits[0].short, "9f442cd");
         assert_eq!(commits[0].author, "Стас");
         assert_eq!(commits[0].ts, 1_700_000_000_000);
-        assert_eq!(commits[0].refs, ["master", "origin/master", "v1.2"]);
+        assert_eq!(commits[0].refs, ["master", "origin/master"]);
+        assert_eq!(commits[0].tags, ["v1.2"]);
         assert_eq!(commits[0].subject, "Панель: коммиты");
         assert!(commits[1].refs.is_empty());
+        assert!(commits[1].tags.is_empty());
         assert_eq!(commits[1].subject, "Вторая");
     }
 
@@ -721,6 +736,15 @@ mod tests {
         assert_eq!(parse_branches(""), Vec::new());
     }
 
+    /// Теги берутся только из `tag:`, ветки из `%D` сюда не попадают.
+    #[test]
+    fn tags_are_split_from_branches() {
+        assert_eq!(tags_of("HEAD -> master, tag: v1.2, origin/master"), ["v1.2"]);
+        assert_eq!(tags_of("tag: a, tag: b"), ["a", "b"]);
+        assert!(tags_of("HEAD -> master, origin/master").is_empty());
+        assert!(tags_of("").is_empty());
+    }
+
     /// Подпись: коды `%G?` превращаются в состояния, а `%GS`/`%GF`/`%GG` — в
     /// подписанта, ключ и подсказку.
     #[test]
@@ -825,6 +849,7 @@ mod tests {
             "Тело сообщения\nвторая строка",
         ]);
         let hash = git(cwd, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+        run(&["tag", "v1.0"]);
 
         let commit = show(cwd, &hash).unwrap();
         assert_eq!(commit.subject, "Второй: переименование");
@@ -832,7 +857,6 @@ mod tests {
         assert_eq!(commit.author, "Тест");
         assert_eq!(commit.email, "t@example.ru");
         assert!(commit.ts > 0);
-        assert_eq!(commit.refs, ["master"]);
         assert_eq!(commit.files.len(), 2);
         let renamed = commit.files.iter().find(|f| f.status == "R").unwrap();
         assert_eq!(
@@ -845,10 +869,11 @@ mod tests {
         assert!(!commit.files_truncated);
         // Коммит без подписи: метки в панели нет.
         assert!(commit.signature.is_none());
-        // В тестовом репозитории одна ветка — текущая master.
+        // В тестовом репозитории одна ветка — текущая master, и на коммите тег.
         assert_eq!(commit.branches.len(), 1);
         assert_eq!(commit.branches[0].name, "master");
         assert!(commit.branches[0].current);
+        assert_eq!(commit.tags, ["v1.0"]);
 
         assert_eq!(
             show(cwd, "abc1234").unwrap_err(),

@@ -755,7 +755,8 @@ enabled = false
              && box.innerText.includes('inner.txt')
              && !!box.querySelector('.git-dir-name')
              && !box.querySelector('.git-signature')
-             && box.querySelector('.git-branch-chip')?.textContent === 'master'
+             && !box.querySelector('.git-tags')
+             && box.querySelector('.git-branch-name')?.textContent === 'master'
              && box.querySelector('.git-branches-label')?.textContent === 'Ветка'
              && box.querySelector('.git-file-status')?.textContent === 'A';
          })()`,

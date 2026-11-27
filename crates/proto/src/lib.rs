@@ -255,10 +255,15 @@ pub struct CommitInfo {
     /// Время коммита в миллисекундах с Unix.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ts: i64,
-    /// Ветки и теги на коммите (`master`, `origin/master`, `v1.2`): панель
-    /// рисует их пометками, как IDEA. `HEAD -> master` приходит как `master`.
+    /// Ветки, указывающие ровно на коммит (`master`, `origin/master`); в панели
+    /// они стоят простыми именами, а не овальными метками. `HEAD -> master`
+    /// приходит как `master`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<String>,
+    /// Теги на коммите (`v1.2`): их панель рисует овальными метками, чтобы не
+    /// путать с ветками.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// Изменённый файл коммита — строка списка файлов в панели информации о коммите.
@@ -336,9 +341,11 @@ pub struct CommitDetail {
     /// Время коммита в миллисекундах с Unix.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ts: i64,
-    /// Ветки и теги на коммите: те же пометки, что у строки истории.
+    /// Теги, которые указывают ровно на этот коммит (`v1.2`). Ветки в
+    /// подробностях — отдельным списком `branches`: тег и ветка в панели
+    /// выглядят по-разному, чтобы их не путали.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub refs: Vec<String>,
+    pub tags: Vec<String>,
     /// Изменённые файлы в порядке git.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<CommitFile>,

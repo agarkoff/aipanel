@@ -689,6 +689,12 @@ pub(crate) fn on_agent_msg(
                         .take(16)
                         .map(|r| truncate(r, 200))
                         .collect(),
+                    tags: c
+                        .tags
+                        .into_iter()
+                        .take(16)
+                        .map(|t| truncate(t, 200))
+                        .collect(),
                 })
                 .collect();
             // История — только тому браузеру, который открыл панель Git.
@@ -727,11 +733,11 @@ pub(crate) fn on_agent_msg(
                 author: truncate(c.author, 200),
                 email: truncate(c.email, 200),
                 ts: c.ts,
-                refs: c
-                    .refs
+                tags: c
+                    .tags
                     .into_iter()
                     .take(16)
-                    .map(|r| truncate(r, 200))
+                    .map(|t| truncate(t, 200))
                     .collect(),
                 files: c
                     .files

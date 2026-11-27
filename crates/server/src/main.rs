@@ -850,6 +850,7 @@ mod tests {
                     author: "Стас".into(),
                     ts: 1_700_000_000_000,
                     refs: vec!["master".into()],
+                    tags: vec!["v1.0".into()],
                 }],
                 error: None,
             },
@@ -859,6 +860,7 @@ mod tests {
         assert!(out.contains("\"id\":\"commits:1\""));
         assert!(out.contains("9f442cd"));
         assert!(out.contains("\"branch\":\"master\""));
+        assert!(out.contains("\"tags\":[\"v1.0\"]"));
         assert!(app.lock().pending.is_empty());
     }
 
@@ -922,7 +924,7 @@ mod tests {
                     author: "Стас".into(),
                     email: "stas@example.ru".into(),
                     ts: 1_700_000_000_000,
-                    refs: vec!["master".into()],
+                    tags: vec!["v1.0".into()],
                     files: vec![aipanel_proto::CommitFile {
                         path: "src/main.rs".into(),
                         orig: String::new(),

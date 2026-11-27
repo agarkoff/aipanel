@@ -1456,7 +1456,6 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 .git-detail-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 14px 14px; }
 .git-detail-inner { display: flex; flex-direction: column; gap: 10px; }
 .git-detail-subject { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
-.git-detail-refs { flex-wrap: wrap; max-width: none; }
 /* Метка подписи: цветная плашка с подписантом и отпечатком ключа. */
 .git-signature { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 11.5px; }
 .git-signature-badge {
@@ -1479,11 +1478,22 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   font-size: 10.5px;
   color: var(--muted);
 }
-/* Ветки, в которых есть коммит: текущая выделена цветом. */
-.git-branches { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 11.5px; }
-.git-branches-label { color: var(--muted); }
-.git-branches-list { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.git-branch-chip {
+/* Ветки, в которых есть коммит, и теги: ветки — простыми именами, теги —
+   овальными метками, чтобы не путать одно с другим. */
+.git-branches, .git-tags { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 11.5px; }
+.git-branches-label, .git-tags-label { color: var(--muted); }
+.git-branches-list { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+.git-branch-name {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 11.5px;
+}
+.git-branch-name.current { color: var(--accent); font-weight: 600; }
+.git-tags-list { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.git-tag {
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1495,7 +1505,6 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   font-size: 10.5px;
   line-height: 1.55;
 }
-.git-branch-chip.current { color: var(--accent); font-weight: 600; }
 .git-detail-meta { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 11.5px; }
 .git-detail-row { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 8px; align-items: baseline; }
 .git-detail-label { color: var(--muted); }
@@ -1637,6 +1646,17 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   padding: 0 6px;
   border-radius: 8px;
   background: var(--tool);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+/* Ветка в строке истории — просто имя: овальная метка означала бы тег. */
+.git-branch-ref {
+  flex: none;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   font-size: 10.5px;
   line-height: 1.55;
