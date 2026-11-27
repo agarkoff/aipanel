@@ -8,6 +8,33 @@
 
 const GIT_TIMEOUT = 15000;
 
+const pad2 = (n) => String(n).padStart(2, '0');
+
+// Дата коммита в списке: сегодня и вчера — словами, дальше `дд.мм.гггг`; время
+// всегда `чч:мм`. Полная дата с секундами остаётся в подсказке строки.
+function gitWhen(ts) {
+  if (!ts) return { text: '', title: '' };
+  const d = new Date(ts);
+  const now = new Date();
+  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  // Разница полуночей, округлённая до дней: перевод часов не должен
+  // превращать «вчера» в два дня, а «сегодня» — в сутки.
+  const days = Math.round((today - day) / 86_400_000);
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const date = `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()}`;
+  const text = days === 0 ? `today ${time}` : days === 1 ? `yesterday ${time}` : `${date} ${time}`;
+  return { text, title: d.toLocaleString() };
+}
+
+// Дата в подробностях: всегда `дд.мм.гггг чч:мм`, без «сегодня» — по ней
+// сверяют, а не узнают, как давно это было.
+function gitStamp(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
 const gitPanel = {
   stateAgent: '', // агент, чьё состояние уже применили
   synced: false,
@@ -398,16 +425,15 @@ function renderGitList() {
 function renderGitCommit(commit, index) {
   const row = el('div', 'git-commit');
   const hash = String(commit.hash || '');
-  const short = String(commit.short || hash.slice(0, 7));
   const focus = hash === gitPanel.focus || (!gitPanel.focus && index === 0);
   row.dataset.hash = hash;
   row.tabIndex = focus ? 0 : -1;
   row.setAttribute('role', 'listitem');
-  const when = commit.ts ? new Date(commit.ts).toLocaleString() : '';
-  row.title = [hash, commit.subject, commit.author, when].filter(Boolean).join('\n');
+  const full = commit.ts ? new Date(commit.ts).toLocaleString() : '';
+  row.title = [hash, commit.subject, commit.author, full].filter(Boolean).join('\n');
 
   // Строка — как в списке коммитов IDEA: в одну строку несколько колонок.
-  // Тема с пометками веток занимает остаток ширины, автор, время и хеш стоят
+  // Тема с пометками веток занимает остаток ширины, автор и время стоят
   // колонками с постоянной шириной, поэтому строки выровнены друг под другом.
   const cell = el('span', 'git-subject-cell');
   cell.append(el('span', 'git-subject', commit.subject || '(без темы)'));
@@ -426,14 +452,14 @@ function renderGitCommit(commit, index) {
   const author = el('span', 'git-author', commit.author || '');
   row.append(author);
   if (commit.ts) {
-    const time = el('time', 'git-when', ago(commit.ts));
+    const when = gitWhen(commit.ts);
+    const time = el('time', 'git-when', when.text);
     time.dateTime = new Date(commit.ts).toISOString();
-    time.title = when;
+    time.title = when.title;
     row.append(time);
   } else {
     row.append(el('span', 'git-when'));
   }
-  row.append(el('code', 'git-hash', short));
 
   row.addEventListener('keydown', onGitKey);
   row.addEventListener('click', () => {
@@ -597,7 +623,7 @@ function renderCommitDetail(commit) {
     .filter(Boolean)
     .join(' ');
   if (author) meta.append(row('Автор', author));
-  if (commit.ts) meta.append(row('Дата', new Date(commit.ts).toLocaleString()));
+  if (commit.ts) meta.append(row('Дата', gitStamp(commit.ts)));
   meta.append(row('Хеш', commit.hash || '', true));
   box.append(meta);
 

@@ -1592,7 +1592,7 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 .git-cols {
   flex: none;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 132px 58px 76px;
+  grid-template-columns: minmax(0, 1fr) 132px 104px;
   gap: 0 14px;
   padding: 2px 16px;
   border-bottom: 1px solid var(--line);
@@ -1604,8 +1604,8 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 .git-col-when { text-align: right; }
 .git-commit {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 132px 58px 76px;
-  grid-template-areas: "subject author when hash";
+  grid-template-columns: minmax(0, 1fr) 132px 104px;
+  grid-template-areas: "subject author when";
   align-items: baseline;
   gap: 0 14px;
   padding: 3px 16px;
@@ -1661,12 +1661,6 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   font-size: 10.5px;
   line-height: 1.55;
 }
-.git-hash {
-  grid-area: hash;
-  color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 11px;
-}
 .git-author {
   grid-area: author;
   color: var(--muted);
@@ -1681,6 +1675,7 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   color: var(--muted);
   font-size: 11px;
   text-align: right;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1728,15 +1723,15 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   .git-split { display: none; }
   .git-dir-row { padding: 2px 0 2px calc(var(--depth, 0) * 12px); font-size: 12.5px; }
   .git-file { padding: 4px 0 4px calc(14px + var(--depth, 0) * 12px); font-size: 12.5px; }
-  /* На телефоне строка складывается в две: тема с пометками, под ней хеш,
-     автор и время. Колонки, как в IDEA, сюда не помещаются, поэтому и
-     заголовков колонок нет. */
+  /* На телефоне строка складывается в две: тема с пометками, под ней автор и
+     время. Колонки, как в IDEA, сюда не помещаются, поэтому и заголовков
+     колонок нет. */
   .git-cols { display: none; }
   .git-commit {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      "subject subject subject"
-      "hash author when";
+      "subject subject"
+      "author when";
     gap: 2px 10px;
     padding: 8px 12px;
   }

@@ -353,6 +353,10 @@ fn parse_branches(text: &str) -> Vec<CommitBranch> {
             if name.is_empty() || name.starts_with('(') {
                 return None;
             }
+            // `remotes/origin/HEAD -> origin/master` — символическая ссылка, не ветка.
+            if name.contains(" -> ") {
+                return None;
+            }
             let name = name.strip_prefix("remotes/").unwrap_or(name);
             Some(CommitBranch {
                 name: name.to_owned(),
@@ -725,7 +729,7 @@ mod tests {
     #[test]
     fn parse_branches_marks_current_and_strips_remotes() {
         let got = parse_branches(
-            "* master\n  remotes/origin/master\n+ worktree-branch\n  (HEAD detached at abc)\n\n",
+            "* master\n  remotes/origin/master\n+ worktree-branch\n  remotes/origin/HEAD -> origin/master\n  (HEAD detached at abc)\n\n",
         );
         assert_eq!(got.len(), 3);
         assert_eq!(got[0].name, "master");

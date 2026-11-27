@@ -44,6 +44,14 @@ if (!chromePath) {
 // ---------------------------------------------------------------- данные
 
 const now = Date.now();
+// Время строк задано от полуночей, а не «час назад»: иначе тест, запущенный
+// сразу после полуночи, увидел бы «yesterday» вместо «today».
+const todayAt = new Date();
+todayAt.setHours(10, 30, 0, 0);
+const yesterdayAt = new Date(todayAt);
+yesterdayAt.setDate(yesterdayAt.getDate() - 1);
+yesterdayAt.setHours(9, 15, 0, 0);
+const olderAt = new Date(2020, 0, 5, 14, 5, 0, 0);
 const WORK = 'C:\\work\\api';
 
 const sessions = () => [
@@ -77,7 +85,7 @@ const COMMITS = [
     short: '9f442cd',
     subject: 'Панель: панель Git снизу',
     author: 'Стас',
-    ts: now - 3_600_000,
+    ts: todayAt.getTime(),
     refs: ['master', 'origin/master'],
     tags: [],
   },
@@ -86,7 +94,7 @@ const COMMITS = [
     short: 'aaaaaaa',
     subject: 'Агент: история коммитов',
     author: 'Ann',
-    ts: now - 86_400_000,
+    ts: yesterdayAt.getTime(),
     refs: [],
     tags: ['v19.28'],
   },
@@ -95,7 +103,7 @@ const COMMITS = [
     short: 'bbbbbbb',
     subject: 'Первая версия',
     author: 'Стас',
-    ts: now - 86_400_000 * 3,
+    ts: olderAt.getTime(),
     refs: [],
     tags: [],
   },
@@ -358,8 +366,8 @@ const clickSession = (title) =>
 
 const commitView = `[...document.querySelectorAll('#git-body .git-commit')].map((row) => ({
   subject: row.querySelector('.git-subject')?.textContent,
-  hash: row.querySelector('.git-hash')?.textContent,
   author: row.querySelector('.git-author')?.textContent,
+  when: row.querySelector('.git-when')?.textContent,
   branches: [...row.querySelectorAll('.git-branch-ref')].map((r) => r.textContent),
   tags: [...row.querySelectorAll('.git-ref')].map((r) => r.textContent),
 }))`;
@@ -400,28 +408,41 @@ try {
   const rows = await evaluate(commitView);
   check('в списке все коммиты по порядку', rows.length === 3 && rows[0].subject === 'Панель: панель Git снизу', rows);
   check(
-    'у коммита хеш, автор и пометки веток',
-    rows[0].hash === '9f442cd' &&
-      rows[0].author === 'Стас' &&
+    'у коммита автор и пометки веток',
+    rows[0].author === 'Стас' &&
       JSON.stringify(rows[0].branches) === JSON.stringify(['master', 'origin/master']) &&
       JSON.stringify(rows[1].tags) === JSON.stringify(['v19.28']),
     rows[0],
   );
+  check(
+    'время коммита: today и yesterday со временем, дальше дата',
+    /^today \d{2}:\d{2}$/.test(rows[0].when) &&
+      /^yesterday \d{2}:\d{2}$/.test(rows[1].when) &&
+      /^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}$/.test(rows[2].when),
+    rows.map((r) => r.when),
+  );
+  check(
+    'колонки хеша в списке нет',
+    await evaluate(`document.querySelector('#git-body .git-hash') === null`),
+  );
   // Как в IDEA: коммит — одна строка, а тема, автор, время и хеш идут колонками.
   const line = await evaluate(`(() => {
     const row = document.querySelector('#git-body .git-commit');
-    const sels = ['.git-subject-cell', '.git-author', '.git-when', '.git-hash'];
+    const sels = ['.git-subject-cell', '.git-author', '.git-when'];
     const boxes = sels.map((sel) => row.querySelector(sel).getBoundingClientRect());
     return {
       spread: Math.round(Math.max(...boxes.map((b) => b.top)) - Math.min(...boxes.map((b) => b.top))),
       height: Math.round(row.getBoundingClientRect().height),
       lefts: sels.map((sel) => Math.round(row.querySelector(sel).getBoundingClientRect().left)),
+      cols: [...document.querySelectorAll('.git-cols span')].map((n) => n.textContent),
     };
   })()`);
   check('строка коммита занимает одну строку', line.height <= 32 && line.spread <= 4, line);
   check(
-    'колонки идут как в IDEA: тема, автор, время, хеш',
-    line.lefts[0] < line.lefts[1] && line.lefts[1] < line.lefts[2] && line.lefts[2] < line.lefts[3],
+    'колонки идут как в IDEA: тема, автор, время',
+    line.lefts[0] < line.lefts[1] &&
+      line.lefts[1] < line.lefts[2] &&
+      JSON.stringify(line.cols) === JSON.stringify(['Тема', 'Автор', 'Время']),
     line,
   );
   const head = await evaluate(`(() => ({
@@ -505,7 +526,7 @@ try {
     'в подробностях тема, автор с почтой, дата и полный хеш',
     detail.subject === 'Панель: панель Git снизу' &&
       detail.rows.some((r) => r.label === 'Автор' && r.value.includes('stas@example.ru')) &&
-      detail.rows.some((r) => r.label === 'Дата' && r.value.length > 5) &&
+      detail.rows.some((r) => r.label === 'Дата' && /^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}$/.test(r.value)) &&
       detail.rows.some((r) => r.label === 'Хеш' && r.value === COMMITS[0].hash),
     detail.rows,
   );
