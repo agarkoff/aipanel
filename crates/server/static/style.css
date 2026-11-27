@@ -1551,6 +1551,7 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 .git-dir.collapsed > .git-dir-row .git-dir-twist svg { transform: rotate(0deg); }
 .git-dir.collapsed > .git-dir-kids { display: none; }
 .git-dir-name { color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-dir-row .tree-icon-slot { margin-right: 2px; }
 .git-file {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1559,7 +1560,7 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   padding: 2px 0 2px calc(18px + var(--depth, 0) * 14px);
   font-size: 12px;
 }
-.git-file-path { display: flex; align-items: baseline; gap: 4px; min-width: 0; overflow: hidden; }
+.git-file-path { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
 .git-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Цвет имени вместо буквы статуса: новый — зелёный, изменённый — синий,
    удалённый — серый, конфликт — красный. */

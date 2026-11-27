@@ -630,6 +630,16 @@ function gitFileTone(status) {
   return 'modified';
 }
 
+// Ключ системного значка по имени файла: `dir`, `file` или `ext:<расширение>`.
+// Необычное расширение не отправляем: агент такой значок всё равно не найдёт.
+function gitIconKey(name, dir) {
+  if (dir) return 'dir';
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot === name.length - 1) return 'file';
+  const ext = name.slice(dot + 1).toLowerCase();
+  return /^[a-z0-9_+-]{1,32}$/.test(ext) ? `ext:${ext}` : 'file';
+}
+
 // Метка проверки подписи коммита — те же состояния, что у GitHub и Gitea.
 const GIT_SIGNATURE_WORDS = {
   verified: 'Подпись проверена',
@@ -828,7 +838,7 @@ function gitTreeNodes(node, depth) {
     });
     const name = el('span', 'git-dir-name', compact.name);
     name.title = compact.node.path;
-    row.append(twist, name);
+    row.append(twist, fileIconSlot(gitPanel.agent, 'dir', 'folder'), name);
     dir.append(row);
     const kidsBox = el('div', 'git-dir-kids');
     for (const item of gitTreeNodes(compact.node, depth + 1)) kidsBox.append(item);
@@ -860,12 +870,11 @@ function renderCommitFile(file, depth) {
   row.style.setProperty('--depth', String(depth || 0));
 
   const where = el('span', 'git-file-path');
-  const name = el(
-    'span',
-    `git-file-name tone-${gitFileTone(status)}`,
-    baseName(file.path) || String(file.path || ''),
-  );
-  where.append(name);
+  const name = baseName(file.path) || String(file.path || '');
+  // Значок типа — системный, как в панели файлов: картинку даёт оболочка.
+  where.append(fileIconSlot(gitPanel.agent, gitIconKey(name, false), 'file'));
+  const label = el('span', `git-file-name tone-${gitFileTone(status)}`, name);
+  where.append(label);
   let title = file.path || '';
   if (file.orig && file.orig !== file.path) {
     // Переименование: новое имя в дереве, прежнее — рядом зачёркнутым.

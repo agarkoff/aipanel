@@ -760,6 +760,7 @@ enabled = false
              && box.querySelector('.git-branch-name')?.textContent === 'master'
              && box.querySelector('.git-branches-label')?.textContent === 'Ветка'
              && box.querySelector('.git-file-name.tone-new')
+             && box.querySelector('.git-file-path .tree-icon-slot')
              && box.querySelector('.git-file-status') === null;
          })()`,
         15000,

@@ -202,6 +202,8 @@ const stub = `
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
   const details = ${JSON.stringify(DETAILS)};
+  // 1×1 PNG: заглушка отдаёт его на любой ключ значка.
+  const ICON = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
   class FakeSocket {
     static OPEN = 1;
     constructor() {
@@ -219,6 +221,12 @@ const stub = `
         this.emit({ t: 'commits', id: msg.id, branch: 'master', commits, error: null });
       } else if (msg.t === 'commit') {
         this.emit({ t: 'commit', id: msg.id, commit: details[msg.hash] || null, error: null });
+      } else if (msg.t === 'file_icons') {
+        this.emit({
+          t: 'file_icons',
+          id: msg.id,
+          icons: msg.keys.map((key) => ({ key, data: ICON })),
+        });
       } else if (msg.t === 'git_state_set') {
         state.open = msg.open;
         if (typeof msg.width === 'number') state.width = msg.width;
@@ -708,6 +716,20 @@ try {
       byName['app.git.js'].color === detail.colors.modified &&
       byName['name.rs'].tone === 'tone-modified',
     { files: detail.files, colors: detail.colors, marks: detail.statusMarks },
+  );
+  // Значки типов — системные, как в панели файлов: их отдаёт оболочка машины.
+  check(
+    'у файлов коммита системные значки',
+    await waitFor(`!!document.querySelector('#git-detail .tree-icon-slot img.tree-icon.system')`),
+    await evaluate(`document.querySelector('#git-detail .git-file-path')?.innerHTML || ''`),
+  );
+  const iconKeys = await evaluate(
+    `window.__sent.filter((m) => m.t === 'file_icons').flatMap((m) => m.keys)`,
+  );
+  check(
+    'значки спрашиваются по типу файла и папки',
+    iconKeys.includes('dir') && iconKeys.includes('ext:js') && iconKeys.includes('ext:md'),
+    iconKeys,
   );
   check(
     'в шапке файлов число и общий итог изменений',

@@ -299,17 +299,32 @@ function filesNote(text, depth, isError) {
 // ------------------------------------------------------------ значки файлов
 
 function iconId(key) {
-  return `${filesPanel.agent}\n${key}`;
+  return fileIconId(filesPanel.agent, key);
+}
+// Ключ значка общий для всех деревьев: одна и та же картинка на тип файла у
+// разных агентов хранится отдельно.
+function fileIconId(agent, key) {
+  return `${agent}\n${key}`;
 }
 
-// Значок строки: системный, если картинка уже пришла, иначе нарисованный.
-function filesIcon(entry) {
+// Значок строки дерева: системный, если картинка уже пришла, иначе нарисованный.
+// Панель Git переиспользует его для файлов коммита.
+function fileIconSlot(agent, key, kind) {
   const slot = el('span', 'tree-icon-slot');
-  slot.dataset.icon = iconId(entry.icon || (entry.dir ? 'dir' : 'file'));
+  slot.dataset.icon = fileIconId(agent, key);
   const url = fileIcons.get(slot.dataset.icon);
   if (url) slot.append(systemIcon(url));
-  else slot.append(treeGlyph(entry.dir ? 'folder' : 'file'));
+  else slot.append(treeGlyph(kind));
+  wantIcon(agent, key);
   return slot;
+}
+
+function filesIcon(entry) {
+  return fileIconSlot(
+    filesPanel.agent,
+    entry.icon || (entry.dir ? 'dir' : 'file'),
+    entry.dir ? 'folder' : 'file',
+  );
 }
 
 function systemIcon(url) {
@@ -325,46 +340,56 @@ function systemIcon(url) {
 
 // Спрашиваем только те ключи, которых в кеше нет. Ключи не повторяются ни
 // между раскрытиями папок, ни при обновлении дерева: картинка одна на тип.
-function wantIcons(entries) {
+function wantIcons(entries, agent = filesPanel.agent) {
   if (!entries || !entries.length) return;
   for (const entry of entries) {
     // Старый агент присылает записи без ключа: рисованный значок остаётся.
     if (!entry.icon) continue;
-    const id = iconId(entry.icon);
-    if (fileIcons.has(id) || iconPending.has(id) || iconMissing.has(id)) continue;
-    iconPending.add(id);
+    wantIcon(agent, entry.icon);
   }
+}
+
+function wantIcon(agent, key) {
+  if (!agent || !key) return;
+  const id = fileIconId(agent, key);
+  if (fileIcons.has(id) || iconPending.has(id) || iconMissing.has(id)) return;
+  iconPending.add(id);
   askIcons();
 }
 
 // Ответы приходят пачками по MAX_FILE_ICONS ключей; ключи в пачке — одного
-// агента, поэтому и имя машины у них общее.
+// агента, поэтому и имя машины у них общее. Панель Git просит значки для своей
+// машины, панель файлов — для своей: группируем очередь по агенту.
 function askIcons() {
   if (iconAskTimer) return;
   iconAskTimer = setTimeout(() => {
     iconAskTimer = null;
-    const agent = filesPanel.agent;
-    if (!agent || !selected) return;
-    const prefix = `${agent}\n`;
-    const keys = [...iconPending]
-      .filter((id) => id.startsWith(prefix))
-      .map((id) => id.slice(prefix.length));
-    if (!keys.length) return;
-    for (let i = 0; i < keys.length; i += 100) {
-      const chunk = keys.slice(i, i + 100);
-      const id = String(++cmdSeq);
-      const ids = chunk.map((key) => iconId(key));
-      const timer = setTimeout(() => {
-        // Ответа нет — не держим ключи вечно: следующий показ дерева спросит снова.
-        if (!iconRequests.has(id)) return;
-        iconRequests.delete(id);
-        for (const key of ids) iconPending.delete(key);
-      }, FILES_TIMEOUT);
-      iconRequests.set(id, { agent, keys: ids, timer });
-      if (!send({ t: 'file_icons', id, agent, keys: chunk })) {
-        clearTimeout(timer);
-        iconRequests.delete(id);
-        for (const key of ids) iconPending.delete(key);
+    const groups = new Map();
+    for (const id of iconPending) {
+      const sep = id.indexOf('\n');
+      if (sep <= 0) continue;
+      const agent = id.slice(0, sep);
+      const key = id.slice(sep + 1);
+      if (!groups.has(agent)) groups.set(agent, []);
+      groups.get(agent).push(key);
+    }
+    for (const [agent, keys] of groups) {
+      for (let i = 0; i < keys.length; i += 100) {
+        const chunk = keys.slice(i, i + 100);
+        const id = String(++cmdSeq);
+        const ids = chunk.map((key) => fileIconId(agent, key));
+        const timer = setTimeout(() => {
+          // Ответа нет — не держим ключи вечно: следующий показ дерева спросит снова.
+          if (!iconRequests.has(id)) return;
+          iconRequests.delete(id);
+          for (const key of ids) iconPending.delete(key);
+        }, FILES_TIMEOUT);
+        iconRequests.set(id, { agent, keys: ids, timer });
+        if (!send({ t: 'file_icons', id, agent, keys: chunk })) {
+          clearTimeout(timer);
+          iconRequests.delete(id);
+          for (const key of ids) iconPending.delete(key);
+        }
       }
     }
   }, 30);
@@ -378,7 +403,7 @@ function onFileIcons(msg) {
   const got = new Set();
   for (const icon of msg.icons || []) {
     if (!icon || !icon.key || !icon.data) continue;
-    const id = `${req.agent}\n${icon.key}`;
+    const id = fileIconId(req.agent, icon.key);
     got.add(id);
     fileIcons.set(id, `data:image/png;base64,${icon.data}`);
   }
@@ -405,7 +430,8 @@ function onFileIconsError(id) {
 // Картинки пришли после отрисовки: меняем нарисованный значок на системный
 // на месте, не пересобирая дерево и не трогая фокус.
 function applyFileIcons() {
-  for (const slot of document.querySelectorAll('#files-tree .tree-icon-slot')) {
+  // Деревьев два: панель файлов и файлы коммита в панели Git — значки общие.
+  for (const slot of document.querySelectorAll('.tree-icon-slot')) {
     const url = fileIcons.get(slot.dataset.icon);
     if (!url || slot.querySelector('img')) continue;
     slot.replaceChildren(systemIcon(url));
