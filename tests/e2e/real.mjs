@@ -736,6 +736,24 @@ enabled = false
       await evaluate(`document.querySelector('#git-body')?.innerText || ''`),
     );
     const gitFile = path.join(stateHome, 'git.json');
+    // Подробности справа от истории: тот же коммит, но сообщение, автор и файлы
+    // читает `git show` — это второй, отдельный запрос к агенту.
+    await evaluate(`(() => { document.querySelector('#git-body .git-commit')?.click(); return true; })()`);
+    check(
+      'Git: справа подробности коммита — автор и файлы',
+      await waitFor(
+        `(() => {
+           const box = document.getElementById('git-detail');
+           if (!box || box.hidden) return false;
+           return box.innerText.includes(${JSON.stringify(GIT_SUBJECT)})
+             && box.innerText.includes('E2E')
+             && box.innerText.includes('e2e-note.txt')
+             && box.querySelector('.git-file-status')?.textContent === 'A';
+         })()`,
+        15000,
+      ),
+      await evaluate(`document.getElementById('git-detail')?.innerText || ''`),
+    );
     let gitText = '';
     for (let i = 0; i < 100; i++) {
       gitText = fs.existsSync(gitFile) ? fs.readFileSync(gitFile, 'utf8') : '';

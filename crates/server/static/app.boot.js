@@ -359,6 +359,8 @@ function onMessage(msg) {
     onFileIcons(msg);
   } else if (msg.t === 'commits') {
     onCommits(msg);
+  } else if (msg.t === 'commit') {
+    onCommit(msg);
   } else if (msg.t === 'result') {
     if (onPushResult(msg)) return;
     if (launchId && msg.id === launchId) onLaunchResult(msg);
@@ -386,7 +388,9 @@ function onMessage(msg) {
     // оно всплывало внизу списка сессий при старте.
     else if (!onFileTextError(msg.id, msg.error) && !onFilesError(msg.id, msg.error)) {
       if (!onFileIconsError(msg.id)) {
-        if (!onCommitsError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+        if (!onCommitsError(msg.id, msg.error)) {
+          if (!onCommitError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+        }
       }
     }
   } else if (msg.t === 'attach_ready') {

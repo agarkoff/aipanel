@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use aipanel_proto::{CommitInfo, GitState, MAX_COMMITS};
+use aipanel_proto::{
+    valid_commit_hash, CommitDetail, CommitFile, CommitInfo, GitState, MAX_COMMIT_FILES, MAX_COMMITS,
+};
 use serde::{Deserialize, Serialize};
 
 /// Поля записи разделены `\x1f`, коммиты — `\x1e`: тема и имя автора могут
@@ -50,6 +52,126 @@ pub fn log(cwd: &str, limit: u32) -> Result<Log, String> {
         }),
         Err(e) => Err(friendly(&e, cwd)),
     }
+}
+
+/// Подробности коммита `hash` каталога `cwd` — как окно коммита в IDEA:
+/// сообщение целиком, автор, дата, пометки и изменённые файлы со статистикой.
+/// Читается тремя запусками git по нажатию на строку истории, не при опросе.
+pub fn show(cwd: &str, hash: &str) -> Result<CommitDetail, String> {
+    if cwd.trim().is_empty() {
+        return Err("у сессии нет каталога".into());
+    }
+    // Хеш пришёл из браузера и идёт в командную строку git: только цифры a–f.
+    if !valid_commit_hash(hash) {
+        return Err("некорректный хеш коммита".into());
+    }
+    let hash = hash.to_ascii_lowercase();
+    // Поля разделены `\x1f`, сообщение начинается после `\x1e`: в теле коммита
+    // может быть почти любой текст, поэтому оно идёт последним.
+    let meta = git(
+        cwd,
+        &[
+            "show",
+            "-s",
+            "--no-color",
+            "--date=unix",
+            &format!(
+                "--pretty=format:%H{FIELD}%h{FIELD}%an{FIELD}%ae{FIELD}%ct{FIELD}%D{FIELD}%s{RECORD}%B"
+            ),
+            &hash,
+        ],
+    )
+    .map_err(|e| detail_error(&e, cwd))?;
+    let (fields, message) = meta.split_once(RECORD).unwrap_or((meta.as_str(), ""));
+    let mut fields = fields.split(FIELD);
+    let full = fields.next().unwrap_or_default().trim().to_owned();
+    let short = fields.next().unwrap_or_default().trim().to_owned();
+    let author = fields.next().unwrap_or_default().trim().to_owned();
+    let email = fields.next().unwrap_or_default().trim().to_owned();
+    let ts = fields
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(0);
+    let refs = split_refs(fields.next().unwrap_or_default());
+    let subject = fields.next().unwrap_or_default().trim().to_owned();
+    let body = body_of(message);
+
+    // Список файлов и статистика — два вывода одного diff: git перечисляет
+    // файлы в одном порядке, поэтому строки сопоставляются по номеру.
+    let names = git(
+        cwd,
+        &[
+            "show",
+            "--no-color",
+            "--name-status",
+            "-z",
+            "--format=",
+            "-M",
+            "-C",
+            &hash,
+        ],
+    )
+    .map_err(|e| detail_error(&e, cwd))?;
+    let numstat = git(
+        cwd,
+        &[
+            "show",
+            "--no-color",
+            "--numstat",
+            "-z",
+            "--format=",
+            "-M",
+            "-C",
+            &hash,
+        ],
+    )
+    .map_err(|e| detail_error(&e, cwd))?;
+    let statuses = parse_name_status(&names);
+    let mut found = parse_numstat(&numstat);
+    let additions = found.iter().map(|s| s.additions).sum();
+    let deletions = found.iter().map(|s| s.deletions).sum();
+    let files_truncated = found.len() > MAX_COMMIT_FILES;
+    found.truncate(MAX_COMMIT_FILES);
+    let files = found
+        .into_iter()
+        .enumerate()
+        .map(|(i, stat)| {
+            let (status, path, orig) = match statuses.get(i) {
+                // Путь берём из name-status: у переименования там новый путь.
+                Some((path, orig, status)) => (
+                    status.clone(),
+                    if path.is_empty() { stat.path.clone() } else { path.clone() },
+                    if orig.is_empty() { stat.orig.clone() } else { orig.clone() },
+                ),
+                None => ("M".to_owned(), stat.path.clone(), stat.orig.clone()),
+            };
+            CommitFile {
+                path,
+                orig,
+                status,
+                additions: stat.additions,
+                deletions: stat.deletions,
+                binary: stat.binary,
+            }
+        })
+        .collect();
+
+    Ok(CommitDetail {
+        hash: full,
+        short,
+        subject,
+        body,
+        author,
+        email,
+        ts: ts.saturating_mul(1000),
+        refs,
+        files,
+        additions,
+        deletions,
+        files_truncated,
+    })
 }
 
 /// Запуск git в каталоге `cwd`; на ошибку — то, что написал git.
@@ -149,6 +271,97 @@ fn split_refs(raw: &str) -> Vec<String> {
             Some(part.strip_prefix("HEAD -> ").unwrap_or(part).to_owned())
         })
         .collect()
+}
+
+/// Тело сообщения без первой строки: в панели тема стоит отдельно, а ниже —
+/// остальное. Пустые строки между ними не нужны, отступы текста сохраняются.
+fn body_of(message: &str) -> String {
+    let text = message.trim_end_matches(['\n', '\r']);
+    match text.split_once('\n') {
+        Some((_, rest)) => rest.trim_start_matches(['\n', '\r']).to_owned(),
+        None => String::new(),
+    }
+}
+
+/// Статистика изменений одного файла из `--numstat`.
+struct Stat {
+    additions: u64,
+    deletions: u64,
+    binary: bool,
+    path: String,
+    /// Прежний путь у переименования.
+    orig: String,
+}
+
+/// `--name-status -z`: `M\0path\0`, у переименования `R100\0old\0new\0`.
+/// Возвращает (путь, прежний путь, букву статуса) в порядке git.
+fn parse_name_status(text: &str) -> Vec<(String, String, String)> {
+    let tokens: Vec<&str> = text.split('\0').collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let code = tokens[i].trim().chars().next();
+        i += 1;
+        let Some(code) = code else { continue };
+        let status = code.to_string();
+        if matches!(code, 'R' | 'C') {
+            let Some(orig) = tokens.get(i) else { break };
+            let Some(path) = tokens.get(i + 1) else { break };
+            i += 2;
+            out.push(((*path).to_owned(), (*orig).to_owned(), status));
+        } else {
+            let Some(path) = tokens.get(i) else { break };
+            i += 1;
+            out.push(((*path).to_owned(), String::new(), status));
+        }
+    }
+    out
+}
+
+/// `--numstat -z`: `добавлено\tудалено\tpath\0`; у переименования путь пуст, а
+/// в следующих двух токенах — прежний и новый. У двоичного файла вместо чисел
+/// стоят прочерки.
+fn parse_numstat(text: &str) -> Vec<Stat> {
+    let tokens: Vec<&str> = text.split('\0').collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let token = tokens[i];
+        i += 1;
+        if token.is_empty() {
+            continue;
+        }
+        let mut parts = token.splitn(3, '\t');
+        let add = parts.next().unwrap_or_default();
+        let del = parts.next().unwrap_or_default();
+        let path = parts.next().unwrap_or_default();
+        let mut stat = Stat {
+            additions: add.parse().unwrap_or(0),
+            deletions: del.parse().unwrap_or(0),
+            binary: add == "-" || del == "-",
+            path: path.to_owned(),
+            orig: String::new(),
+        };
+        if path.is_empty() && i + 1 < tokens.len() {
+            tokens[i].clone_into(&mut stat.orig);
+            tokens[i + 1].clone_into(&mut stat.path);
+            i += 2;
+        }
+        out.push(stat);
+    }
+    out
+}
+
+/// Ошибка чтения коммита: несуществующий хеш git называет по-своему, а всё
+/// остальное — как в истории.
+fn detail_error(stderr: &str, cwd: &str) -> String {
+    if stderr.contains("bad object")
+        || stderr.contains("unknown revision")
+        || stderr.contains("not a valid object name")
+    {
+        return "коммит не найден в репозитории".to_owned();
+    }
+    friendly(stderr, cwd)
 }
 
 /// Состояние нижней панели Git. Хранится у агента (`git.json` в каталоге
@@ -351,5 +564,122 @@ mod tests {
         store.set(GitState { open: false }).unwrap();
         assert_eq!(state::Store::at(path.clone()).state(), GitState::default());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn body_skips_the_subject_line() {
+        assert_eq!(body_of("Тема"), "");
+        assert_eq!(body_of("Тема\n\nТело\nещё\n"), "Тело\nещё");
+        // Отступы самого тела — часть текста, их не трогаем.
+        assert_eq!(body_of("Тема\n\n  код\n"), "  код");
+    }
+
+    #[test]
+    fn parse_name_status_reads_rename_and_status() {
+        let got = parse_name_status("M\0a.rs\0R100\0old.rs\0new.rs\0D\0gone.rs\0");
+        assert_eq!(
+            got,
+            [
+                ("a.rs".to_owned(), String::new(), "M".to_owned()),
+                ("new.rs".to_owned(), "old.rs".to_owned(), "R".to_owned()),
+                ("gone.rs".to_owned(), String::new(), "D".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_numstat_reads_paths_rename_and_binary() {
+        let got = parse_numstat("1\t2\ta.rs\0-\t-\timg.png\0");
+        assert_eq!(got.len(), 2);
+        assert_eq!(
+            (got[0].path.as_str(), got[0].additions, got[0].deletions),
+            ("a.rs", 1, 2)
+        );
+        assert!(got[1].binary);
+        // Переименование: путь пуст, дальше два токена.
+        let got = parse_numstat("0\t0\t\0old.rs\0new.rs\0");
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].orig.as_str(), got[0].path.as_str()), ("old.rs", "new.rs"));
+    }
+
+    /// Настоящий репозиторий: сообщение, автор, файлы и переименование.
+    #[test]
+    fn show_reads_message_files_and_rename() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // без git проверять нечего
+        }
+        let base = project("show");
+        let cwd = base.to_str().unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(cwd)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", cwd)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(&["init", "-q", "-b", "master"]);
+        std::fs::write(base.join("old.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(base.join("gone.txt"), "bye\n").unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=Тест",
+            "-c",
+            "user.email=t@example.ru",
+            "commit",
+            "-q",
+            "-m",
+            "Первый",
+        ]);
+        std::fs::rename(base.join("old.txt"), base.join("new.txt")).unwrap();
+        std::fs::remove_file(base.join("gone.txt")).unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=Тест",
+            "-c",
+            "user.email=t@example.ru",
+            "commit",
+            "-q",
+            "-m",
+            "Второй: переименование",
+            "-m",
+            "Тело сообщения\nвторая строка",
+        ]);
+        let hash = git(cwd, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+
+        let commit = show(cwd, &hash).unwrap();
+        assert_eq!(commit.subject, "Второй: переименование");
+        assert_eq!(commit.body, "Тело сообщения\nвторая строка");
+        assert_eq!(commit.author, "Тест");
+        assert_eq!(commit.email, "t@example.ru");
+        assert!(commit.ts > 0);
+        assert_eq!(commit.refs, ["master"]);
+        assert_eq!(commit.files.len(), 2);
+        let renamed = commit.files.iter().find(|f| f.status == "R").unwrap();
+        assert_eq!(
+            (renamed.orig.as_str(), renamed.path.as_str()),
+            ("old.txt", "new.txt")
+        );
+        let gone = commit.files.iter().find(|f| f.path == "gone.txt").unwrap();
+        assert_eq!(gone.status, "D");
+        assert_eq!(gone.deletions, 1);
+        assert!(!commit.files_truncated);
+
+        assert_eq!(
+            show(cwd, "abc1234").unwrap_err(),
+            "коммит не найден в репозитории"
+        );
+        // Не хеш, а ревизия: в git она не уходит.
+        assert_eq!(show(cwd, "HEAD").unwrap_err(), "некорректный хеш коммита");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -22,6 +22,14 @@ const gitPanel = {
   req: '', // id текущего запроса истории
   timer: null,
   focus: '',
+  // Подробности выбранного коммита: панель справа от истории, как в IDEA.
+  detail: null,
+  detailHash: '',
+  detailReq: '',
+  detailTimer: null,
+  detailLoading: false,
+  detailError: '',
+  detailOpen: false, // на телефоне панель накрывает список — открыта ли она
 };
 
 function gitStateOf(agentName) {
@@ -77,6 +85,7 @@ function syncGitSession() {
   gitPanel.loading = false;
   gitPanel.loaded = false;
   gitPanel.focus = '';
+  clearGitDetail();
   $('git-body').replaceChildren();
   renderGitTitle();
   return true;
@@ -99,6 +108,10 @@ function showGitPanel(sync) {
 function hideGitPanel(sync) {
   if (!gitPanel.shown) return;
   gitPanel.shown = false;
+  // На телефоне панель при следующем открытии снова показывает список, а не
+  // подробности прошлого коммита.
+  gitPanel.detailOpen = false;
+  renderGitDetail();
   $('git-view').hidden = true;
   syncGitButton();
   if (sync) saveGitState();
@@ -143,7 +156,18 @@ function onCommits(msg) {
   gitPanel.loaded = !msg.error;
   gitPanel.commits = Array.isArray(msg.commits) ? msg.commits : [];
   if (msg.branch) gitPanel.branch = msg.branch;
-  gitPanel.focus = '';
+  if (gitPanel.error) {
+    // Историю не прочитали: и подробностям прежнего коммита места нет.
+    gitPanel.focus = '';
+    clearGitDetail();
+  } else {
+    // Выбор переживает обновление, если коммит на месте; иначе — HEAD, как в
+    // IDEA: справа сразу видно подробности верхнего коммита.
+    const known = gitPanel.focus && gitPanel.commits.some((c) => String(c.hash) === gitPanel.focus);
+    gitPanel.focus = known ? gitPanel.focus : String((gitPanel.commits[0] || {}).hash || '');
+    if (gitPanel.focus) loadGitDetail(gitPanel.focus);
+    else clearGitDetail();
+  }
   renderGitList();
   return true;
 }
@@ -156,8 +180,80 @@ function onCommitsError(id, error) {
   gitPanel.req = '';
   gitPanel.loading = false;
   gitPanel.error = error || 'Не удалось прочитать историю.';
+  gitPanel.focus = '';
+  clearGitDetail();
   renderGitList();
   return true;
+}
+
+// ------------------------------------------------------------ подробности
+
+// Подробности выбранного коммита просим у агента: он читает их тем же git в
+// каталоге сессии. Выбор строки — это и есть «показать коммит».
+function loadGitDetail(hash) {
+  if (!hash || !gitPanel.agent || !gitPanel.session) return;
+  const id = String(++cmdSeq);
+  clearTimeout(gitPanel.detailTimer);
+  gitPanel.detailReq = id;
+  gitPanel.detailHash = hash;
+  gitPanel.detail = null;
+  gitPanel.detailError = '';
+  gitPanel.detailLoading = true;
+  gitPanel.detailTimer = setTimeout(() => {
+    if (gitPanel.detailReq !== id) return;
+    gitPanel.detailReq = '';
+    gitPanel.detailLoading = false;
+    gitPanel.detailError = 'Агент не ответил.';
+    renderGitDetail();
+  }, GIT_TIMEOUT);
+  if (!send({ t: 'commit', id, agent: gitPanel.agent, session: gitPanel.session, hash })) {
+    clearTimeout(gitPanel.detailTimer);
+    gitPanel.detailTimer = null;
+    gitPanel.detailReq = '';
+    gitPanel.detailLoading = false;
+    gitPanel.detailError = 'Нет соединения с панелью.';
+  }
+  renderGitDetail();
+}
+
+function onCommit(msg) {
+  if (!gitPanel.detailReq || msg.id !== gitPanel.detailReq) return false;
+  clearTimeout(gitPanel.detailTimer);
+  gitPanel.detailTimer = null;
+  gitPanel.detailReq = '';
+  gitPanel.detailLoading = false;
+  gitPanel.detailError = msg.error || '';
+  gitPanel.detail = msg.commit || null;
+  // Ответ мог прийти на коммит, который уже сменили стрелками.
+  if (gitPanel.detail && String(gitPanel.detail.hash) !== gitPanel.detailHash) {
+    gitPanel.detail = null;
+    if (!gitPanel.detailError) gitPanel.detailError = 'Ответ пришёл на другой коммит.';
+  }
+  renderGitDetail();
+  return true;
+}
+
+function onCommitError(id, error) {
+  if (!gitPanel.detailReq || id !== gitPanel.detailReq) return false;
+  clearTimeout(gitPanel.detailTimer);
+  gitPanel.detailTimer = null;
+  gitPanel.detailReq = '';
+  gitPanel.detailLoading = false;
+  gitPanel.detailError = error || 'Не удалось прочитать коммит.';
+  renderGitDetail();
+  return true;
+}
+
+function clearGitDetail() {
+  clearTimeout(gitPanel.detailTimer);
+  gitPanel.detailTimer = null;
+  gitPanel.detailReq = '';
+  gitPanel.detailHash = '';
+  gitPanel.detail = null;
+  gitPanel.detailError = '';
+  gitPanel.detailLoading = false;
+  gitPanel.detailOpen = false;
+  renderGitDetail();
 }
 
 // ------------------------------------------------------------ отрисовка
@@ -214,6 +310,7 @@ function renderGitList() {
     if (first) first.tabIndex = 0;
   }
   if (hadFocus) gitRow(focusHash)?.focus();
+  markGitFocus();
 }
 
 function renderGitCommit(commit, index) {
@@ -254,13 +351,147 @@ function renderGitCommit(commit, index) {
   row.addEventListener('keydown', onGitKey);
   row.addEventListener('click', () => {
     gitPanel.focus = hash;
+    // На телефоне нажатие раскрывает подробности поверх списка.
+    gitPanel.detailOpen = true;
     markGitFocus();
     row.focus();
+    loadGitDetail(hash);
   });
   row.addEventListener('focus', () => {
+    // Фокус без нажатия (Tab, стрелки) тоже показывает коммит. Уже загруженный
+    // не перезапрашиваем: фокус ставится и программно, после нажатия.
+    if (gitPanel.focus === hash && gitPanel.detailHash === hash) return;
     gitPanel.focus = hash;
     markGitFocus();
+    loadGitDetail(hash);
   });
+  return row;
+}
+
+// ------------------------------------------------------------ панель коммита
+
+function fileWord(n) {
+  const tail = n % 100;
+  if (tail >= 11 && tail <= 14) return 'файлов';
+  if (n % 10 === 1) return 'файл';
+  if (n % 10 >= 2 && n % 10 <= 4) return 'файла';
+  return 'файлов';
+}
+
+const GIT_STATUS_WORDS = {
+  A: 'добавлен',
+  M: 'изменён',
+  D: 'удалён',
+  R: 'переименован',
+  C: 'скопирован',
+  T: 'сменился тип',
+  U: 'конфликт',
+};
+
+// Панель справа от истории. На компьютере она занимает своё место, пока выбран
+// коммит; на телефоне накрывает список и открывается нажатием на строку.
+function renderGitDetail() {
+  const box = $('git-detail');
+  const on = Boolean(gitPanel.detailHash) && gitPanel.focus === gitPanel.detailHash;
+  const shown = on && (wideScreen() || gitPanel.detailOpen);
+  box.hidden = !shown;
+  if (!shown) return;
+  const commit = gitPanel.detail;
+  $('git-detail-title').textContent = (commit && commit.short) || gitPanel.detailHash.slice(0, 7);
+  const body = $('git-detail-body');
+  if (gitPanel.detailLoading) {
+    body.replaceChildren(el('div', 'git-note', 'Загрузка коммита…'));
+    return;
+  }
+  if (gitPanel.detailError) {
+    body.replaceChildren(el('div', 'git-note error', gitPanel.detailError));
+    return;
+  }
+  if (!commit) {
+    body.replaceChildren(el('div', 'git-note', 'Выберите коммит.'));
+    return;
+  }
+  body.replaceChildren(renderCommitDetail(commit));
+}
+
+function renderCommitDetail(commit) {
+  const box = el('div', 'git-detail-inner');
+  box.append(el('h3', 'git-detail-subject', commit.subject || '(без темы)'));
+  if (Array.isArray(commit.refs) && commit.refs.length) {
+    const refs = el('div', 'git-refs git-detail-refs');
+    for (const ref of commit.refs) refs.append(el('span', 'git-ref', String(ref)));
+    box.append(refs);
+  }
+
+  const meta = el('dl', 'git-detail-meta');
+  const row = (label, value, code) => {
+    const line = el('div', 'git-detail-row');
+    line.append(el('dt', 'git-detail-label', label));
+    const dd = el('dd', 'git-detail-value');
+    if (code) dd.append(el('code', 'git-detail-hash', value));
+    else dd.textContent = value;
+    line.append(dd);
+    return line;
+  };
+  const author = [commit.author, commit.email ? `<${commit.email}>` : '']
+    .filter(Boolean)
+    .join(' ');
+  if (author) meta.append(row('Автор', author));
+  if (commit.ts) meta.append(row('Дата', new Date(commit.ts).toLocaleString()));
+  meta.append(row('Хеш', commit.hash || '', true));
+  box.append(meta);
+
+  // Сообщение целиком: тема уже стоит заголовком, ниже — остальное.
+  if (commit.body) box.append(el('pre', 'git-detail-message', commit.body));
+
+  const files = Array.isArray(commit.files) ? commit.files : [];
+  const head = el('div', 'git-files-head');
+  head.append(el('span', 'git-files-title', `${files.length} ${fileWord(files.length)}`));
+  if (commit.additions) head.append(el('span', 'git-file-stat add', `+${commit.additions}`));
+  if (commit.deletions) head.append(el('span', 'git-file-stat del', `−${commit.deletions}`));
+  box.append(head);
+
+  if (!files.length) {
+    box.append(el('div', 'git-note', 'В коммите нет изменённых файлов.'));
+  } else {
+    const list = el('div', 'git-files');
+    list.setAttribute('role', 'list');
+    for (const file of files) list.append(renderCommitFile(file));
+    box.append(list);
+  }
+  if (commit.files_truncated) box.append(el('div', 'git-note', 'Показаны не все файлы.'));
+  return box;
+}
+
+function renderCommitFile(file) {
+  const status = String(file.status || '?');
+  const row = el('div', 'git-file');
+  row.setAttribute('role', 'listitem');
+  const mark = el('span', `git-file-status st-${status.toLowerCase()}`, status);
+  mark.title = GIT_STATUS_WORDS[status] || status;
+  row.append(mark);
+
+  const where = el('span', 'git-file-path');
+  if (file.orig && file.orig !== file.path) {
+    where.append(el('span', 'git-file-orig', String(file.orig)));
+    where.append(el('span', 'git-file-arrow', '→'));
+    where.append(el('span', 'git-file-new', String(file.path)));
+    row.title = `${file.orig} → ${file.path}`;
+  } else {
+    where.textContent = file.path || '';
+    row.title = file.path || '';
+  }
+  row.append(where);
+
+  const stat = el('span', 'git-file-stat');
+  if (file.binary) {
+    stat.append(el('span', 'git-file-bin', 'двоичный'));
+  } else {
+    if (file.additions) stat.append(el('span', 'add', `+${file.additions}`));
+    if (file.deletions) stat.append(el('span', 'del', `−${file.deletions}`));
+    if (!file.additions && !file.deletions) stat.append(el('span', 'git-file-bin', '0'));
+  }
+  row.append(stat);
   return row;
 }
 
@@ -308,6 +539,16 @@ function onGitKey(e) {
 $('git-btn').addEventListener('click', toggleGitPanel);
 $('git-refresh').addEventListener('click', loadCommits);
 $('git-close').addEventListener('click', () => hideGitPanel(true));
+// На телефоне подробности накрывают список: сначала возврат к истории.
+$('git-detail-back').addEventListener('click', () => {
+  gitPanel.detailOpen = false;
+  renderGitDetail();
+});
+// Ширина окна решает, стоит панель подробностей рядом со списком или накрывает
+// его: при повороте телефона её видимость пересчитывается.
+window.addEventListener('resize', () => {
+  if (gitPanel.shown) renderGitDetail();
+});
 
 // Esc закрывает панель, если её не закрывает что-то другое: диалог, меню,
 // лента подагента или панель файлов.
@@ -316,6 +557,12 @@ document.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
   if (!$('favorites-menu').hidden || !$('session-menu').hidden) return;
   if (fileTab || filesPanel.shown) return;
+  // На телефоне открытые подробности закрываются раньше самой панели Git.
+  if (gitPanel.shown && gitPanel.detailOpen && !wideScreen()) {
+    gitPanel.detailOpen = false;
+    renderGitDetail();
+    return;
+  }
   if (gitPanel.shown) hideGitPanel(true);
 });
 
@@ -334,6 +581,7 @@ function resetGitView() {
   gitPanel.loading = false;
   gitPanel.loaded = false;
   gitPanel.focus = '';
+  clearGitDetail();
   $('git-body').replaceChildren();
   $('git-branch').textContent = '';
   $('git-meta').textContent = '';

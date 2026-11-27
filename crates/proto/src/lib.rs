@@ -257,6 +257,65 @@ pub struct CommitInfo {
     pub refs: Vec<String>,
 }
 
+/// Изменённый файл коммита — строка списка файлов в панели информации о коммите.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommitFile {
+    /// Путь файла после переименования (у остальных — сам путь).
+    pub path: String,
+    /// Прежний путь у переименования или копии; у остальных пусто.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub orig: String,
+    /// Статус git одной буквой: `A` — добавлен, `M` — изменён, `D` — удалён,
+    /// `R` — переименован, `C` — скопирован, `T` — сменился тип, `U` — конфликт.
+    pub status: String,
+    /// Добавленные строки; у двоичного файла — 0.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub additions: u64,
+    /// Удалённые строки; у двоичного файла — 0.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub deletions: u64,
+    /// Двоичный файл: строки git не считает, вместо чисел в списке прочерк.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub binary: bool,
+}
+
+/// Подробности коммита для панели справа от истории — как окно коммита в IDEA:
+/// полное сообщение, автор, дата, хеш и изменённые файлы со статистикой.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommitDetail {
+    /// Полный хеш: по нему панель понимает, что ответ относится к выбранной строке.
+    pub hash: String,
+    pub short: String,
+    /// Первая строка сообщения.
+    pub subject: String,
+    /// Остальное сообщение (без первой строки); пусто — сообщение в одну строку.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub author: String,
+    /// Почта автора — в IDEA она рядом с именем.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub email: String,
+    /// Время коммита в миллисекундах с Unix.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ts: i64,
+    /// Ветки и теги на коммите: те же пометки, что у строки истории.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
+    /// Изменённые файлы в порядке git.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<CommitFile>,
+    /// Всего добавленных строк по коммиту.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub additions: u64,
+    /// Всего удалённых строк по коммиту.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub deletions: u64,
+    /// Файлов в коммите больше, чем поместилось в ответ: панель так и пишет.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub files_truncated: bool,
+}
+
 /// Состояние нижней панели Git: открыта ли она. Хранится у агента (`git.json`),
 /// поэтому панель стоит одинаково во всех браузерах и переживает перезапуск.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -625,6 +684,15 @@ pub enum AgentMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Подробности коммита `hash` репозитория сессии — для панели справа от
+    /// истории. `error` пуста, если коммит прочитан.
+    Commit {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<CommitDetail>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// Состояние нижней панели Git, сохранённое у агента. Приходит после
     /// `Hello` и после каждого изменения, как и состояние панели файлов.
     GitState {
@@ -945,6 +1013,14 @@ pub const MAX_ICON_KEYS: usize = 400;
 /// а архив: панель показывает до этой границы от HEAD.
 pub const MAX_COMMITS: usize = 500;
 
+/// Сколько изменённых файлов отдаёт подробность одного коммита. Коммит на
+/// тысячи файлов — это слияние или генерация; в панель они всё равно не влезут.
+pub const MAX_COMMIT_FILES: usize = 500;
+
+/// Наибольшая длина сообщения коммита в подробности: длиннее — уже не текст,
+/// а дамп, и канал браузера он занимать не должен.
+pub const MAX_COMMIT_BODY: usize = 20_000;
+
 /// Наибольшая длина одного значка в base64. PNG 32×32 занимает пару
 /// килобайт; больше — уже не значок.
 pub const MAX_ICON_DATA: usize = 64 << 10;
@@ -962,6 +1038,14 @@ pub fn valid_file_icon_key(key: &str) -> bool {
                 .chars()
                 .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '+'))
     })
+}
+
+/// Хеш коммита, который можно передать git: только шестнадцатеричные цифры и
+/// разумная длина. Строка приходит из браузера, поэтому ни `--`, ни ревизию
+/// вида `HEAD~3` дальше не пропускаем.
+pub fn valid_commit_hash(hash: &str) -> bool {
+    (4..=64).contains(&hash.len())
+        && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Подписка устройства на push-уведомления (Web Push): адрес у push-службы
@@ -1681,6 +1765,13 @@ pub enum ServerMsg {
     /// Ответа нет: состояние приходит при подключении и после каждого изменения.
     GitStateSet {
         state: GitState,
+    },
+    /// Прислать подробности коммита `hash` репозитория сессии `session` — для
+    /// панели справа от истории. Ответ — `AgentMsg::Commit`.
+    Commit {
+        id: String,
+        session: String,
+        hash: String,
     },
     /// Переключить сессию `session` на модель `provider`/`model`.
     SetModel {

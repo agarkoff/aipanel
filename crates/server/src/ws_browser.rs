@@ -335,6 +335,13 @@ pub(crate) enum BrowserMsg {
         agent: String,
         session: String,
     },
+    /// Подробности коммита `hash` для панели справа от истории. Ответ — `commit`.
+    Commit {
+        id: String,
+        agent: String,
+        session: String,
+        hash: String,
+    },
     /// Открыть (`open`) или закрыть нижнюю панель Git. Состояние хранится у
     /// агента, поэтому панель стоит одинаково во всех браузерах.
     GitStateSet {
@@ -896,6 +903,35 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     id: cmd,
                     session,
                     limit: u32::try_from(aipanel_proto::MAX_COMMITS).unwrap_or(u32::MAX),
+                },
+            );
+        }
+        BrowserMsg::Commit {
+            id,
+            agent,
+            session,
+            hash,
+        } => {
+            if !valid_session(&session) {
+                reply(&inner, browser, &id, "некорректная сессия");
+                return;
+            }
+            // Хеш пойдёт в командную строку git на машине агента: проверяем здесь.
+            if !aipanel_proto::valid_commit_hash(&hash) {
+                reply(&inner, browser, &id, "некорректный хеш коммита");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Commit {
+                    id: cmd,
+                    session,
+                    hash,
                 },
             );
         }

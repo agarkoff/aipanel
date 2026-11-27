@@ -275,13 +275,30 @@
           </svg>
         </button>
       </header>
-      <div class="git-cols" aria-hidden="true">
-        <span>Тема</span>
-        <span>Автор</span>
-        <span class="git-col-when">Время</span>
-        <span>Хеш</span>
+      <div class="git-main">
+        <div class="git-list">
+          <div class="git-cols" aria-hidden="true">
+            <span>Тема</span>
+            <span>Автор</span>
+            <span class="git-col-when">Время</span>
+            <span>Хеш</span>
+          </div>
+          <div id="git-body" class="git-body" role="list" aria-label="Коммиты"></div>
+        </div>
+        <!-- Подробности выбранного коммита: справа от истории, как окно коммита
+             в IDEA. На телефоне панель накрывает список, и у неё есть возврат. -->
+        <aside id="git-detail" class="git-detail" role="region" aria-label="Информация о коммите" hidden>
+          <header class="git-detail-head">
+            <button id="git-detail-back" class="git-detail-back" type="button" aria-label="К списку коммитов" title="К списку коммитов">
+              <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10 3 5 8l5 5"></path>
+              </svg>
+            </button>
+            <span id="git-detail-title" class="git-detail-title"></span>
+          </header>
+          <div id="git-detail-body" class="git-detail-body"></div>
+        </aside>
       </div>
-      <div id="git-body" class="git-body" role="list" aria-label="Коммиты"></div>
     </section>
     <p id="turn" class="turn" hidden></p>
     <details id="tasks" class="bg-tasks" hidden>

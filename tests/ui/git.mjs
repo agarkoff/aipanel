@@ -98,6 +98,34 @@ const COMMITS = [
   },
 ];
 
+// Подробности, какие их прислал бы агент по нажатию на коммит.
+const DETAILS = Object.fromEntries(
+  COMMITS.map((c) => [
+    c.hash,
+    {
+      hash: c.hash,
+      short: c.short,
+      subject: c.subject,
+      body: c.hash === COMMITS[0].hash ? 'Почему так сделано.\nВторая строка сообщения.' : '',
+      author: c.author,
+      email: c.author === 'Стас' ? 'stas@example.ru' : 'ann@example.ru',
+      ts: c.ts,
+      refs: c.refs,
+      files:
+        c.hash === COMMITS[0].hash
+          ? [
+              { path: 'crates/server/static/app.git.js', status: 'M', additions: 120, deletions: 3 },
+              { path: 'docs/git.md', status: 'A', additions: 40, deletions: 0 },
+              { path: 'name.rs', orig: 'old-name.rs', status: 'R', additions: 1, deletions: 1 },
+              { path: 'logo.png', status: 'M', additions: 0, deletions: 0, binary: true },
+            ]
+          : [{ path: 'src/main.rs', status: 'D', additions: 0, deletions: 12 }],
+      additions: c.hash === COMMITS[0].hash ? 161 : 0,
+      deletions: c.hash === COMMITS[0].hash ? 4 : 12,
+    },
+  ]),
+);
+
 // ---------------------------------------------------------------- заглушка
 
 const stub = `
@@ -106,6 +134,7 @@ const stub = `
   const state = { open: false };
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
+  const details = ${JSON.stringify(DETAILS)};
   class FakeSocket {
     static OPEN = 1;
     constructor() {
@@ -121,6 +150,8 @@ const stub = `
       sent.push(msg);
       if (msg.t === 'commits') {
         this.emit({ t: 'commits', id: msg.id, branch: 'master', commits, error: null });
+      } else if (msg.t === 'commit') {
+        this.emit({ t: 'commit', id: msg.id, commit: details[msg.hash] || null, error: null });
       } else if (msg.t === 'git_state_set') {
         state.open = msg.open;
         this.emitAgents();
@@ -368,6 +399,87 @@ try {
   check('в шапке панели ветка и число коммитов', head.branch === 'master' && head.meta === '3 коммита', head);
   check('кнопка в шапке отмечена нажатой', head.expanded === 'true', head);
 
+  // Подробности выбранного коммита — справа от истории, как в IDEA. При
+  // открытии панели выбран HEAD, поэтому его данные уже пришли.
+  const detail = await evaluate(`(() => {
+    const box = document.getElementById('git-detail');
+    const rect = box.getBoundingClientRect();
+    return {
+      hidden: box.hidden,
+      title: document.getElementById('git-detail-title').textContent,
+      subject: box.querySelector('.git-detail-subject')?.textContent,
+      rows: [...box.querySelectorAll('.git-detail-row')].map((r) => ({
+        label: r.querySelector('dt')?.textContent,
+        value: r.querySelector('dd')?.textContent,
+      })),
+      body: box.querySelector('.git-detail-message')?.textContent,
+      head: (box.querySelector('.git-files-head')?.textContent || '').replace(/\\s+/g, ' ').trim(),
+      files: [...box.querySelectorAll('.git-file')].map((r) => ({
+        status: r.querySelector('.git-file-status')?.textContent,
+        path: r.querySelector('.git-file-path')?.textContent,
+        stat: r.querySelector('.git-file-stat')?.textContent,
+        bin: r.querySelector('.git-file-bin')?.textContent,
+      })),
+      left: Math.round(rect.left),
+      listRight: Math.round(document.querySelector('.git-list').getBoundingClientRect().right),
+    };
+  })()`);
+  check(
+    'подробности коммита показаны справа от истории',
+    !detail.hidden && detail.left >= detail.listRight - 1,
+    detail,
+  );
+  check(
+    'в подробностях тема, автор с почтой, дата и полный хеш',
+    detail.subject === 'Панель: панель Git снизу' &&
+      detail.rows.some((r) => r.label === 'Автор' && r.value.includes('stas@example.ru')) &&
+      detail.rows.some((r) => r.label === 'Дата' && r.value.length > 5) &&
+      detail.rows.some((r) => r.label === 'Хеш' && r.value === COMMITS[0].hash),
+    detail.rows,
+  );
+  check(
+    'в подробностях сообщение целиком',
+    (detail.body || '').includes('Вторая строка сообщения.'),
+    detail.body,
+  );
+  check(
+    'файлы коммита: статус, путь, статистика и двоичный файл',
+    detail.files.length === 4 &&
+      detail.files[0].status === 'M' &&
+      detail.files[0].path === 'crates/server/static/app.git.js' &&
+      detail.files[0].stat === '+120−3' &&
+      detail.files[1].status === 'A' &&
+      detail.files[2].path === 'old-name.rs→name.rs' &&
+      detail.files[3].bin === 'двоичный',
+    detail.files,
+  );
+  check(
+    'в шапке файлов число и общий итог изменений',
+    detail.head.includes('4 файла') && detail.head.includes('+161') && detail.head.includes('−4'),
+    detail.head,
+  );
+
+  // Нажатие на другой коммит меняет подробности.
+  await evaluate(`document.querySelectorAll('#git-body .git-commit')[1].click()`);
+  await sleep(150);
+  const other = await evaluate(`(() => {
+    const box = document.getElementById('git-detail');
+    return {
+      subject: box.querySelector('.git-detail-subject')?.textContent,
+      author: [...box.querySelectorAll('.git-detail-row')].map((r) => r.querySelector('dd')?.textContent).join(' '),
+      files: [...box.querySelectorAll('.git-file')].map(
+        (r) => (r.querySelector('.git-file-status')?.textContent || '') + ' ' + (r.querySelector('.git-file-path')?.textContent || ''),
+      ),
+    };
+  })()`);
+  check(
+    'нажатие на коммит показывает его подробности',
+    other.subject === 'Агент: история коммитов' &&
+      other.author.includes('ann@example.ru') &&
+      JSON.stringify(other.files) === JSON.stringify(['D src/main.rs']),
+    other,
+  );
+
   // Обновление истории: тот же список спрашивается заново.
   await evaluate(`document.getElementById('git-refresh').click()`);
   await sleep(150);
@@ -432,6 +544,41 @@ try {
   check('на телефоне панель занимает меньше половины экрана', phone.height < phone.viewport * 0.5, phone);
   check('строка коммита на телефоне попадает под палец', phone.row >= 40, phone);
   check('кнопка Git на телефоне размером с палец', phone.btn >= 40, phone);
+
+  // На телефоне панель открывается списком, а подробности накрывают его целиком;
+  // возврат в их шапке возвращает список.
+  check(
+    'на телефоне панель открылась списком, а не подробностями',
+    await evaluate(`document.getElementById('git-detail').hidden`),
+  );
+  await evaluate(`document.querySelectorAll('#git-body .git-commit')[0].click()`);
+  await sleep(150);
+  const overlay = await evaluate(`(() => {
+    const box = document.getElementById('git-detail');
+    const main = document.querySelector('.git-main').getBoundingClientRect();
+    const rect = box.getBoundingClientRect();
+    return {
+      hidden: box.hidden,
+      width: Math.round(rect.width),
+      mainWidth: Math.round(main.width),
+      back: getComputedStyle(document.getElementById('git-detail-back')).display !== 'none',
+      subject: box.querySelector('.git-detail-subject')?.textContent,
+    };
+  })()`);
+  check(
+    'на телефоне подробности накрывают список во всю ширину',
+    !overlay.hidden &&
+      overlay.width === overlay.mainWidth &&
+      overlay.back &&
+      overlay.subject === 'Панель: панель Git снизу',
+    overlay,
+  );
+  await evaluate(`document.getElementById('git-detail-back').click()`);
+  await sleep(150);
+  check(
+    'возврат закрывает подробности и оставляет список',
+    await evaluate(`document.getElementById('git-detail').hidden`),
+  );
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
 } catch (error) {

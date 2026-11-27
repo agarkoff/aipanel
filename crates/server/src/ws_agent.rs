@@ -711,6 +711,63 @@ pub(crate) fn on_agent_msg(
                 }
             }
         }
+        AgentMsg::Commit {
+            id,
+            commit,
+            error,
+        } => {
+            // Подробности — только тому браузеру, который открыл панель Git, и
+            // в тех же пределах, что история: текст из репозитория не должен
+            // занимать канал целиком.
+            let commit = commit.map(|c| aipanel_proto::CommitDetail {
+                hash: truncate(c.hash, 64),
+                short: truncate(c.short, 40),
+                subject: truncate(c.subject, 500),
+                body: truncate(c.body, aipanel_proto::MAX_COMMIT_BODY),
+                author: truncate(c.author, 200),
+                email: truncate(c.email, 200),
+                ts: c.ts,
+                refs: c
+                    .refs
+                    .into_iter()
+                    .take(16)
+                    .map(|r| truncate(r, 200))
+                    .collect(),
+                files: c
+                    .files
+                    .into_iter()
+                    .take(aipanel_proto::MAX_COMMIT_FILES)
+                    .map(|f| aipanel_proto::CommitFile {
+                        path: truncate(f.path, 500),
+                        orig: truncate(f.orig, 500),
+                        status: truncate(f.status, 4),
+                        additions: f.additions,
+                        deletions: f.deletions,
+                        binary: f.binary,
+                    })
+                    .collect(),
+                additions: c.additions,
+                deletions: c.deletions,
+                files_truncated: c.files_truncated,
+            });
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if allowed {
+                if let Some(p) = inner.pending.remove(&id) {
+                    if let Some(b) = inner.browsers.get(&p.browser) {
+                        let _ = b.tx.try_send(
+                            json!({
+                                "t": "commit", "id": p.id,
+                                "commit": commit, "error": error,
+                            })
+                            .to_string(),
+                        );
+                    }
+                }
+            }
+        }
         AgentMsg::Result {
             id,
             ok,

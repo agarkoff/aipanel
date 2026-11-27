@@ -852,6 +852,105 @@ mod tests {
     }
 
     #[test]
+    fn commit_details_go_to_the_browser_that_asked() {
+        let (btx, mut brx) = mpsc::channel::<String>(4);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Commit {
+                id: "commit:1".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                hash: "9f442cd".into(),
+            },
+        );
+        let cmd = match arx.try_recv().unwrap() {
+            ServerMsg::Commit { id, session, hash } => {
+                assert_eq!(session, "claude:s1");
+                assert_eq!(hash, "9f442cd");
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Commit {
+                id: cmd,
+                commit: Some(aipanel_proto::CommitDetail {
+                    hash: "9f442cd0123456789".into(),
+                    short: "9f442cd".into(),
+                    subject: "Панель: коммиты".into(),
+                    body: "Тело сообщения".into(),
+                    author: "Стас".into(),
+                    email: "stas@example.ru".into(),
+                    ts: 1_700_000_000_000,
+                    refs: vec!["master".into()],
+                    files: vec![aipanel_proto::CommitFile {
+                        path: "src/main.rs".into(),
+                        orig: String::new(),
+                        status: "M".into(),
+                        additions: 2,
+                        deletions: 1,
+                        binary: false,
+                    }],
+                    additions: 2,
+                    deletions: 1,
+                    files_truncated: false,
+                }),
+                error: None,
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("\"t\":\"commit\""));
+        assert!(out.contains("\"id\":\"commit:1\""));
+        assert!(out.contains("Тело сообщения"));
+        assert!(out.contains("src/main.rs"));
+        assert!(app.lock().pending.is_empty());
+
+        // Не хеш, а ревизия: до агента такая строка не доходит.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Commit {
+                id: "commit:2".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                hash: "HEAD~1".into(),
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("некорректный хеш"));
+        assert!(arx.try_recv().is_err());
+    }
+
+    #[test]
     fn files_tree_goes_to_the_browser_that_asked() {
         let (btx, mut brx) = mpsc::channel::<String>(4);
         let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
