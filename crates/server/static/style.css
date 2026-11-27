@@ -1588,23 +1588,11 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 .git-file-bin { color: var(--muted); }
 .git-note { padding: 10px 16px; color: var(--muted); font-size: 12.5px; }
 .git-note.error { color: var(--wait); }
-/* Заголовки колонок, как в окне Git в IDEA: та же сетка, что у строк. */
-.git-cols {
-  flex: none;
-  display: grid;
-  grid-template-columns: var(--git-graph, 0px) minmax(0, 1fr) 132px 104px;
-  gap: 0 14px;
-  padding: 2px 16px;
-  border-bottom: 1px solid var(--line);
-  border-left: 2px solid transparent;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-.git-col-when { text-align: right; }
 .git-commit {
   display: grid;
-  grid-template-columns: var(--git-graph, 0px) minmax(0, 1fr) 132px 104px;
+  /* Автор — по своему содержимому (не шире 132 точек), поэтому стоит вплотную
+     ко времени, а тема забирает всё оставшееся место. */
+  grid-template-columns: var(--git-graph, 0px) minmax(0, 1fr) max-content 104px;
   grid-template-areas: "graph subject author when";
   align-items: baseline;
   gap: 0 14px;
@@ -1667,6 +1655,7 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 }
 .git-author {
   grid-area: author;
+  max-width: 132px;
   color: var(--muted);
   font-size: 11px;
   min-width: 0;
@@ -1682,12 +1671,10 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-/* Узкий список (широко открыли подробности): автор уходит, чтобы тема и время
-   не сжимались в ноль. Это ширина самого списка, а не окна. */
+/* Совсем узкий список (широко открыли подробности на небольшом экране): автор
+   уходит, чтобы тема и время не сжимались в ноль. Это ширина списка, не окна. */
 .git-list { container-type: inline-size; }
-@container (max-width: 480px) {
-  .git-cols { grid-template-columns: var(--git-graph, 0px) minmax(0, 1fr) 104px; }
-  .git-cols .git-col-author { display: none; }
+@container (max-width: 360px) {
   .git-commit {
     grid-template-columns: var(--git-graph, 0px) minmax(0, 1fr) 104px;
     grid-template-areas: "graph subject when";
@@ -1742,7 +1729,6 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   /* На телефоне строка складывается в две: тема с пометками, под ней автор и
      время. Колонки, как в IDEA, сюда не помещаются, поэтому и заголовков
      колонок нет. */
-  .git-cols { display: none; }
   .git-graph { display: none; }
   .git-commit {
     grid-template-columns: minmax(0, 1fr) auto;

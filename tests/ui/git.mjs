@@ -454,7 +454,7 @@ try {
     'колонки хеша в списке нет',
     await evaluate(`document.querySelector('#git-body .git-hash') === null`),
   );
-  // Как в IDEA: коммит — одна строка, а тема, автор, время и хеш идут колонками.
+  // Как в IDEA: коммит — одна строка, а тема, автор и время идут колонками.
   const line = await evaluate(`(() => {
     const row = document.querySelector('#git-body .git-commit');
     const sels = ['.git-subject-cell', '.git-author', '.git-when'];
@@ -463,18 +463,17 @@ try {
       spread: Math.round(Math.max(...boxes.map((b) => b.top)) - Math.min(...boxes.map((b) => b.top))),
       height: Math.round(row.getBoundingClientRect().height),
       lefts: sels.map((sel) => Math.round(row.querySelector(sel).getBoundingClientRect().left)),
-      cols: [...document.querySelectorAll('.git-cols span')]
-        .map((n) => n.textContent)
-        .filter((text) => text.length > 0),
     };
   })()`);
   check('строка коммита занимает одну строку', line.height <= 32 && line.spread <= 4, line);
   check(
     'колонки идут как в IDEA: тема, автор, время',
-    line.lefts[0] < line.lefts[1] &&
-      line.lefts[1] < line.lefts[2] &&
-      JSON.stringify(line.cols) === JSON.stringify(['Тема', 'Автор', 'Время']),
+    line.lefts[0] < line.lefts[1] && line.lefts[1] < line.lefts[2],
     line,
+  );
+  check(
+    'заголовков колонок в списке нет',
+    await evaluate(`document.querySelector('.git-cols') === null`),
   );
 
   // Граф слева от списка: у каждой строки своя дорожка, у merge — ответвление.
@@ -490,48 +489,64 @@ try {
       subjectLeft: Math.round(rows[0].querySelector('.git-subject-cell').getBoundingClientRect().left),
       graphWidth: first ? Math.round(first.getBoundingClientRect().width) : 0,
       graphHeight: first ? Math.round(first.getBoundingClientRect().height) : 0,
-      headerGraph: Math.round(document.querySelector('.git-col-graph').getBoundingClientRect().width),
       widthVar: getComputedStyle(document.querySelector('.git-list')).getPropertyValue('--git-graph').trim(),
     };
   })()`);
   check('граф есть у каждой строки', graph.rowsWithSvg === 5 && graph.dots === 1, graph);
   check(
-    'граф стоит слева от темы, совпадает с шапкой и тянется по высоте',
+    'граф стоит слева от темы и тянется по высоте',
     graph.graphLeft < graph.subjectLeft &&
       graph.graphWidth > 0 &&
-      graph.graphWidth === graph.headerGraph &&
       graph.graphHeight > 0 &&
       graph.widthVar !== '0px',
     graph,
   );
   check('у merge-коммита в графе есть ответвление', graph.curves >= 1, graph);
 
-  // Широко открытые подробности не должны оставлять список без темы: на узком
-  // списке автор скрывается, а тема остаётся читаемой.
-  const narrow = await evaluate(`(() => {
+  // При широко открытых подробностях автор остаётся — и по-прежнему вплотную
+  // ко времени, а тема просто становится уже.
+  const wide = await evaluate(`(() => {
     window.__state.width = 560;
     window.__socket.emitAgents();
-    const list = Math.round(document.querySelector('.git-list').getBoundingClientRect().width);
-    const cell = document.querySelector('.git-subject-cell').getBoundingClientRect();
+    const row = document.querySelector('#git-body .git-commit');
+    const subj = row.querySelector('.git-subject-cell').getBoundingClientRect();
+    const author = row.querySelector('.git-author').getBoundingClientRect();
+    const when = row.querySelector('.git-when').getBoundingClientRect();
     return {
-      list,
-      authorHidden: getComputedStyle(document.querySelector('.git-author')).display === 'none',
-      subjectWidth: Math.round(cell.width),
-      cols: [...document.querySelectorAll('.git-cols span')]
-        .filter((n) => getComputedStyle(n).display !== 'none')
-        .map((n) => n.textContent)
-        .filter((text) => text.length > 0),
+      list: Math.round(document.querySelector('.git-list').getBoundingClientRect().width),
+      authorHidden: getComputedStyle(row.querySelector('.git-author')).display === 'none',
+      subjectWidth: Math.round(subj.width),
+      authorGap: Math.round(when.left - author.right),
     };
   })()`);
   check(
-    'на узком списке автор скрыт, тема остаётся',
-    narrow.authorHidden &&
-      narrow.subjectWidth > 60 &&
-      JSON.stringify(narrow.cols) === JSON.stringify(['Тема', 'Время']),
-    narrow,
+    'при широких подробностях автор остаётся рядом со временем',
+    !wide.authorHidden && wide.subjectWidth > 100 && wide.authorGap <= 15,
+    wide,
   );
   // Возвращаем ширину по умолчанию: следующие проверки тянут разделитель от неё.
   await evaluate(`(() => { window.__state.width = 0; window.__socket.emitAgents(); return true; })()`);
+
+  // Автор — по содержимому, вплотную ко времени; тема забирает остальное.
+  const columns = await evaluate(`(() => {
+    const row = document.querySelector('#git-body .git-commit');
+    const subj = row.querySelector('.git-subject-cell').getBoundingClientRect();
+    const author = row.querySelector('.git-author').getBoundingClientRect();
+    const when = row.querySelector('.git-when').getBoundingClientRect();
+    return {
+      subjectGap: Math.round(author.left - subj.right),
+      authorGap: Math.round(when.left - author.right),
+      authorWidth: Math.round(author.width),
+    };
+  })()`);
+  check(
+    'автор вплотную ко времени, тема занимает остальное',
+    columns.subjectGap <= 15 &&
+      columns.authorGap <= 15 &&
+      columns.authorWidth > 0 &&
+      columns.authorWidth < 132,
+    columns,
+  );
   const head = await evaluate(`(() => ({
     branch: document.getElementById('git-branch').textContent,
     meta: document.getElementById('git-meta').textContent,
