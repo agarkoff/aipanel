@@ -696,13 +696,6 @@ function renderCommitDetail(commit) {
     badge.append(el('span', 'git-signature-text', GIT_SIGNATURE_WORDS[state] || state));
     line.append(badge);
     if (sig.signer) line.append(el('span', 'git-signature-signer', String(sig.signer)));
-    if (sig.key) {
-      const key = String(sig.key);
-      const short = key.length > 22 ? `${key.slice(0, 14)}…` : key;
-      const code = el('code', 'git-signature-key', short);
-      code.title = key;
-      line.append(code);
-    }
     box.append(line);
   }
 

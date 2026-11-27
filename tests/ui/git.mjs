@@ -588,7 +588,7 @@ try {
           text: line.innerText,
           title: line.title,
           signer: line.querySelector('.git-signature-signer')?.textContent,
-          key: line.querySelector('.git-signature-key')?.textContent,
+          hasKey: Boolean(line.querySelector('.git-signature-key')),
         };
       })(),
       branches: (() => {
@@ -659,12 +659,12 @@ try {
     detail.body,
   );
   check(
-    'подпись коммита: проверена, подписант и отпечаток ключа',
+    'подпись коммита: проверена и подписант, без отпечатка в строке',
     detail.signature !== null &&
       detail.signature.cls.includes('ok') &&
       detail.signature.text.includes('Подпись проверена') &&
       detail.signature.signer === 'agarkov.s2@rwb.ru' &&
-      (detail.signature.key || '').startsWith('SHA256:') &&
+      detail.signature.hasKey === false &&
       detail.signature.title.includes('Good'),
     detail.signature,
   );
