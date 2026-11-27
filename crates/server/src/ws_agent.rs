@@ -695,6 +695,12 @@ pub(crate) fn on_agent_msg(
                         .take(16)
                         .map(|t| truncate(t, 200))
                         .collect(),
+                    parents: c
+                        .parents
+                        .into_iter()
+                        .take(8)
+                        .map(|p| truncate(p, 64))
+                        .collect(),
                 })
                 .collect();
             // История — только тому браузеру, который открыл панель Git.

@@ -30,12 +30,14 @@ pub fn log(cwd: &str, limit: u32) -> Result<Log, String> {
         return Err("у сессии нет каталога".into());
     }
     let limit = usize::try_from(limit).unwrap_or(MAX_COMMITS).clamp(1, MAX_COMMITS);
-    let pretty = format!("%H{FIELD}%h{FIELD}%an{FIELD}%ct{FIELD}%D{FIELD}%s{RECORD}");
+    let pretty = format!("%H{FIELD}%h{FIELD}%an{FIELD}%ct{FIELD}%D{FIELD}%P{FIELD}%s{RECORD}");
     let max = format!("--max-count={limit}");
     let format = format!("--pretty=format:{pretty}");
+    // `--all` — история всех веток (и тегов), как «All branches» в IDEA: в
+    // списке видно и то, что ещё не влито в текущую ветку.
     let out = git(
         cwd,
-        &["log", "--no-color", "--date=unix", &max, &format],
+        &["log", "--no-color", "--all", "--date=unix", &max, &format],
     );
     let branch = git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"])
         .map(|s| s.trim().to_owned())
@@ -251,6 +253,12 @@ fn parse(text: &str) -> Vec<CommitInfo> {
             let author = fields.next()?.trim().to_owned();
             let ts = fields.next()?.trim().parse::<i64>().unwrap_or(0);
             let (refs, tags) = split_refs_and_tags(fields.next()?);
+            let parents = fields
+                .next()
+                .unwrap_or_default()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
             let subject = fields.next().unwrap_or_default().trim().to_owned();
             if hash.is_empty() {
                 return None;
@@ -263,6 +271,7 @@ fn parse(text: &str) -> Vec<CommitInfo> {
                 ts: ts.saturating_mul(1000),
                 refs,
                 tags,
+                parents,
             })
         })
         .collect()
@@ -550,9 +559,10 @@ mod tests {
                 "Стас",
                 "1700000000",
                 "HEAD -> master, origin/master, tag: v1.2",
+                "1111111aaaa 2222222bbbb",
                 "Панель: коммиты"
             ]),
-            record(&["aaaaaaa0123456789", "aaaaaaa", "Ann", "1690000000", "", "Вторая"])
+            record(&["aaaaaaa0123456789", "aaaaaaa", "Ann", "1690000000", "", "", "Вторая"])
         );
         let commits = parse(&text);
         assert_eq!(commits.len(), 2);
@@ -561,9 +571,11 @@ mod tests {
         assert_eq!(commits[0].ts, 1_700_000_000_000);
         assert_eq!(commits[0].refs, ["master", "origin/master"]);
         assert_eq!(commits[0].tags, ["v1.2"]);
+        assert_eq!(commits[0].parents, ["1111111aaaa", "2222222bbbb"]);
         assert_eq!(commits[0].subject, "Панель: коммиты");
         assert!(commits[1].refs.is_empty());
         assert!(commits[1].tags.is_empty());
+        assert!(commits[1].parents.is_empty());
         assert_eq!(commits[1].subject, "Вторая");
     }
 
@@ -636,13 +648,38 @@ mod tests {
             "Первый коммит",
         ]);
 
-        let log = log(cwd, 10).unwrap();
-        assert_eq!(log.branch, "master");
-        assert_eq!(log.commits.len(), 1);
-        assert_eq!(log.commits[0].subject, "Первый коммит");
-        assert_eq!(log.commits[0].author, "Тест");
-        assert_eq!(log.commits[0].refs, ["master"]);
-        assert!(log.commits[0].ts > 0);
+        let mut history = log(cwd, 10).unwrap();
+        assert_eq!(history.branch, "master");
+        assert_eq!(history.commits.len(), 1);
+        assert_eq!(history.commits[0].subject, "Первый коммит");
+        assert_eq!(history.commits[0].author, "Тест");
+        assert_eq!(history.commits[0].refs, ["master"]);
+        assert!(history.commits[0].parents.is_empty());
+        assert!(history.commits[0].ts > 0);
+
+        // Коммит на другой ветке тоже виден: история читается по всем веткам,
+        // как «All branches» в IDEA.
+        run(&["checkout", "-q", "-b", "side"]);
+        std::fs::write(base.join("b.txt"), "y").unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=Тест",
+            "-c",
+            "user.email=t@example.ru",
+            "commit",
+            "-q",
+            "-m",
+            "Боковой",
+        ]);
+        history = log(cwd, 10).unwrap();
+        assert_eq!(history.branch, "side");
+        assert_eq!(history.commits.len(), 2);
+        let side = history.commits.iter().find(|c| c.subject == "Боковой").unwrap();
+        assert_eq!(side.parents.len(), 1);
+        // Родитель — коммит master, он тоже в истории (порядок при равных
+        // секундах не гарантирован, поэтому ищем по хешу).
+        assert!(history.commits.iter().any(|c| c.hash == side.parents[0]));
         let _ = std::fs::remove_dir_all(&base);
     }
 

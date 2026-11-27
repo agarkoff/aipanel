@@ -851,6 +851,7 @@ mod tests {
                     ts: 1_700_000_000_000,
                     refs: vec!["master".into()],
                     tags: vec!["v1.0".into()],
+                    parents: Vec::new(),
                 }],
                 error: None,
             },

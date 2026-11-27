@@ -1592,7 +1592,7 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 .git-cols {
   flex: none;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 132px 104px;
+  grid-template-columns: var(--git-graph, 0px) minmax(0, 1fr) 132px 104px;
   gap: 0 14px;
   padding: 2px 16px;
   border-bottom: 1px solid var(--line);
@@ -1604,14 +1604,18 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 .git-col-when { text-align: right; }
 .git-commit {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 132px 104px;
-  grid-template-areas: "subject author when";
+  grid-template-columns: var(--git-graph, 0px) minmax(0, 1fr) 132px 104px;
+  grid-template-areas: "graph subject author when";
   align-items: baseline;
   gap: 0 14px;
   padding: 3px 16px;
   border-left: 2px solid transparent;
   cursor: default;
 }
+/* Граф занимает колонку слева и растягивается на всю высоту строки. Отрицательные
+   отступы съедают padding строки, чтобы линии соседних строк сходились без щелей. */
+.git-graph { grid-area: graph; align-self: stretch; display: flex; min-width: 0; margin: -3px 0; }
+.git-graph svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .git-commit:hover { background: var(--bg); }
 .git-commit.current { border-left-color: var(--accent); background: var(--bg); }
 .git-commit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -1678,6 +1682,18 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+/* Узкий список (широко открыли подробности): автор уходит, чтобы тема и время
+   не сжимались в ноль. Это ширина самого списка, а не окна. */
+.git-list { container-type: inline-size; }
+@container (max-width: 480px) {
+  .git-cols { grid-template-columns: var(--git-graph, 0px) minmax(0, 1fr) 104px; }
+  .git-cols .git-col-author { display: none; }
+  .git-commit {
+    grid-template-columns: var(--git-graph, 0px) minmax(0, 1fr) 104px;
+    grid-template-areas: "graph subject when";
+  }
+  .git-author { display: none; }
+}
 
 
 /* Телефон: панель файлов и вкладки занимают весь блок ленты, панель
@@ -1727,6 +1743,7 @@ body.git-resizing { cursor: col-resize; user-select: none; }
      время. Колонки, как в IDEA, сюда не помещаются, поэтому и заголовков
      колонок нет. */
   .git-cols { display: none; }
+  .git-graph { display: none; }
   .git-commit {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:

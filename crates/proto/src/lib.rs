@@ -264,6 +264,10 @@ pub struct CommitInfo {
     /// путать с ветками.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Родители коммита (полные хеши): по ним панель рисует граф. У корневого
+    /// коммита пусто, у merge-коммита — два и больше.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parents: Vec<String>,
 }
 
 /// Изменённый файл коммита — строка списка файлов в панели информации о коммите.

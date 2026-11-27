@@ -107,7 +107,13 @@ function saveGitState() {
 // Ширина панели подробностей: 0 — по умолчанию из стилей. Предел тот же, что
 // у сервера, чтобы чужое число не растянуло панель.
 function applyGitWidth(width) {
-  const value = Number(width) > 0 ? Math.min(Math.round(Number(width)), 2000) : 0;
+  let value = Number(width) > 0 ? Math.min(Math.round(Number(width)), 2000) : 0;
+  // Сохранённая на широком экране ширина не должна оставить список без места.
+  const view = $('git-view');
+  if (value && view && !view.hidden) {
+    const { min, max } = gitWidthBounds();
+    value = Math.min(max, Math.max(min, value));
+  }
   gitPanel.detailWidth = value;
   const box = $('git-detail');
   if (value) box.style.width = `${value}px`;
@@ -129,10 +135,11 @@ function syncGitSplit() {
   }
 }
 
-// Границы ширины: список должен остаться рабочим, а панель — читаемой.
+// Границы ширины: список должен остаться рабочим (не уже ~420 точек), а
+// панель — читаемой.
 function gitWidthBounds() {
   const main = document.querySelector('.git-main');
-  const room = Math.max(0, main.clientWidth - 240);
+  const room = Math.max(0, main.clientWidth - 420);
   return { min: 200, max: Math.max(200, Math.min(720, room)) };
 }
 
@@ -207,6 +214,9 @@ function showGitPanel(sync) {
   syncGitSession();
   gitPanel.shown = true;
   $('git-view').hidden = false;
+  // Ширину могли сохранить на широком экране: здесь она не должна оставить
+  // списку ноль места.
+  if (gitPanel.detailWidth) setGitWidth(gitPanel.detailWidth, false);
   syncGitButton();
   // Открытие панели — повод прочитать историю заново: пока её не показывали,
   // в репозитории могли появиться коммиты.
@@ -384,6 +394,8 @@ function renderGitTitle() {
   const parts = [];
   if (!gitPanel.loading && !gitPanel.error && gitPanel.commits.length) {
     parts.push(`${gitPanel.commits.length} ${commitWord(gitPanel.commits.length)}`);
+    // Список — всегда все ветки: так видно и то, что ещё не влито в текущую.
+    parts.push('все ветки');
   }
   $('git-meta').textContent = parts.join(' · ');
 }
@@ -396,13 +408,110 @@ function gitRow(hash) {
   return gitRows().find((row) => row.dataset.hash === hash) || null;
 }
 
+// ------------------------------------------------------------ граф
+
+const GIT_LANE = 12; // ширина одной дорожки
+const GIT_GRAPH_H = 24; // высота строки в координатах графа
+const GIT_LANE_COLORS = ['#2f6fde', '#2e9d5b', '#c7402d', '#b58900', '#7b61ff', '#0e8a9b', '#c2185b', '#6d4c41'];
+
+function gitLaneColor(i) {
+  return GIT_LANE_COLORS[i % GIT_LANE_COLORS.length];
+}
+
+// Дорожки графа, как в IDEA: каждая дорожка ждёт свой коммит, merge сводит
+// дорожки в точку и разводит родителей обратно. Идём сверху вниз — в том
+// порядке, в каком коммиты пришли от git.
+function layoutGitGraph(commits) {
+  const laneHashes = []; // ожидаемый коммит дорожки; null — свободна
+  const rows = [];
+  let lanes = 0;
+  for (const commit of commits) {
+    const hash = String(commit.hash || '');
+    const parents = (Array.isArray(commit.parents) ? commit.parents : [])
+      .map(String)
+      .filter(Boolean);
+    const incoming = [];
+    for (let i = 0; i < laneHashes.length; i++) if (laneHashes[i] === hash) incoming.push(i);
+    let lane = incoming.length ? incoming[0] : laneHashes.indexOf(null);
+    if (lane < 0) lane = laneHashes.length;
+    const before = laneHashes.slice();
+    const fromAbove = before[lane] === hash;
+    // Дорожки, которые ждали этот коммит помимо его собственной, впадают в
+    // точку и дальше не идут: их ветка здесь закончилась.
+    const mergesIn = incoming.filter((i) => i !== lane);
+    laneHashes[lane] = null;
+    // Первый родитель остаётся в дорожке, остальные получают свободные.
+    const parentLanes = [];
+    parents.forEach((parent, idx) => {
+      let target;
+      if (idx === 0) {
+        target = lane;
+      } else {
+        const free = laneHashes.indexOf(null);
+        target = free >= 0 ? free : laneHashes.length;
+      }
+      laneHashes[target] = parent;
+      parentLanes.push(target);
+    });
+    for (const i of mergesIn) laneHashes[i] = null;
+    const through = [];
+    for (let i = 0; i < Math.max(before.length, laneHashes.length); i++) {
+      if (i !== lane && before[i] && before[i] === laneHashes[i]) through.push(i);
+    }
+    lanes = Math.max(lanes, before.length, laneHashes.length, lane + 1);
+    rows.push({ lane, fromAbove, mergesIn, parentLanes, through });
+  }
+  return { rows, lanes };
+}
+
+// Рисунок одной строки: вертикали проходящих дорожек, кривые слияний и точка
+// коммита. Высота — 100% строки, поэтому она тянется под текст.
+function renderGitGraph(row, width) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${width} ${GIT_GRAPH_H}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  const x = (i) => i * GIT_LANE + GIT_LANE / 2;
+  const mid = GIT_GRAPH_H / 2;
+  const line = (d, i) => {
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', gitLaneColor(i));
+    path.setAttribute('stroke-width', '1.6');
+    path.setAttribute('vector-effect', 'non-scaling-stroke');
+    svg.append(path);
+  };
+  for (const i of row.through) line(`M ${x(i)} 0 L ${x(i)} ${GIT_GRAPH_H}`, i);
+  if (row.fromAbove) line(`M ${x(row.lane)} 0 L ${x(row.lane)} ${mid}`, row.lane);
+  for (const i of row.mergesIn) {
+    line(`M ${x(i)} 0 C ${x(i)} 9, ${x(row.lane)} 5, ${x(row.lane)} ${mid}`, i);
+  }
+  if (row.parentLanes.length) {
+    line(`M ${x(row.lane)} ${mid} L ${x(row.parentLanes[0])} ${GIT_GRAPH_H}`, row.lane);
+    for (const k of row.parentLanes.slice(1)) {
+      line(`M ${x(row.lane)} ${mid} C ${x(row.lane)} 20, ${x(k)} 16, ${x(k)} ${GIT_GRAPH_H}`, k);
+    }
+  }
+  const dot = document.createElementNS(SVG_NS, 'circle');
+  dot.setAttribute('cx', x(row.lane));
+  dot.setAttribute('cy', mid);
+  dot.setAttribute('r', '3.2');
+  dot.setAttribute('fill', gitLaneColor(row.lane));
+  svg.append(dot);
+  return svg;
+}
+
 function renderGitList() {
   if (!gitPanel.shown) return;
   renderGitTitle();
   const box = $('git-body');
+  const list = box.parentElement;
   const hadFocus = box.contains(document.activeElement);
   const focusHash = gitPanel.focus;
   box.replaceChildren();
+  // Ширину колонки графа задаёт самая длинная цепочка дорожек в истории.
+  if (list) list.style.setProperty('--git-graph', '0px');
 
   if (gitPanel.loading && !gitPanel.commits.length) {
     box.append(el('div', 'git-note', 'Загрузка истории…'));
@@ -411,7 +520,12 @@ function renderGitList() {
   } else if (!gitPanel.commits.length) {
     box.append(el('div', 'git-note', gitPanel.loaded ? 'В репозитории нет коммитов.' : 'Загрузка истории…'));
   } else {
-    gitPanel.commits.forEach((commit, i) => box.append(renderGitCommit(commit, i)));
+    const graph = layoutGitGraph(gitPanel.commits);
+    const width = Math.max(GIT_LANE, graph.lanes * GIT_LANE);
+    if (list) list.style.setProperty('--git-graph', `${width}px`);
+    gitPanel.commits.forEach((commit, i) =>
+      box.append(renderGitCommit(commit, i, graph.rows[i], width)),
+    );
   }
 
   if (!box.querySelector('.git-commit[tabindex="0"]')) {
@@ -422,7 +536,7 @@ function renderGitList() {
   markGitFocus();
 }
 
-function renderGitCommit(commit, index) {
+function renderGitCommit(commit, index, laneRow, graphWidth) {
   const row = el('div', 'git-commit');
   const hash = String(commit.hash || '');
   const focus = hash === gitPanel.focus || (!gitPanel.focus && index === 0);
@@ -431,6 +545,12 @@ function renderGitCommit(commit, index) {
   row.setAttribute('role', 'listitem');
   const full = commit.ts ? new Date(commit.ts).toLocaleString() : '';
   row.title = [hash, commit.subject, commit.author, full].filter(Boolean).join('\n');
+
+  // Граф — колонкой слева, как в логе IDEA. Строка истории растягивает его по
+  // своей высоте.
+  const graph = el('span', 'git-graph');
+  if (laneRow && graphWidth) graph.append(renderGitGraph(laneRow, graphWidth));
+  row.append(graph);
 
   // Строка — как в списке коммитов IDEA: в одну строку несколько колонок.
   // Тема с пометками веток занимает остаток ширины, автор и время стоят
@@ -826,7 +946,9 @@ $('git-detail-back').addEventListener('click', () => {
 // Ширина окна решает, стоит панель подробностей рядом со списком или накрывает
 // его: при повороте телефона её видимость пересчитывается.
 window.addEventListener('resize', () => {
-  if (gitPanel.shown) renderGitDetail();
+  if (!gitPanel.shown) return;
+  if (gitPanel.detailWidth) setGitWidth(gitPanel.detailWidth, false);
+  renderGitDetail();
 });
 
 // Esc закрывает панель, если её не закрывает что-то другое: диалог, меню,

@@ -78,34 +78,63 @@ const sessions = () => [
   },
 ];
 
-// История, какой её прислал бы агент: от HEAD к старым.
+// История, какой её прислал бы агент: все ветки, от новых к старым. Первая
+// строка — merge: у неё два родителя, поэтому в графе будет ответвление.
+const H0 = '9f442cd0123456789abcdef0123456789abcdef0';
+const H1 = 'aaaaaaa0123456789abcdef0123456789abcdef0';
+const H2 = 'bbbbbbb0123456789abcdef0123456789abcdef0';
+const H3 = 'ddddddd0123456789abcdef0123456789abcdef0';
+const H4 = 'ccccccc0123456789abcdef0123456789abcdef0';
 const COMMITS = [
   {
-    hash: '9f442cd0123456789abcdef0123456789abcdef0',
+    hash: H0,
     short: '9f442cd',
     subject: 'Панель: панель Git снизу',
     author: 'Стас',
     ts: todayAt.getTime(),
     refs: ['master', 'origin/master'],
     tags: [],
+    parents: [H1, H3],
   },
   {
-    hash: 'aaaaaaa0123456789abcdef0123456789abcdef0',
+    hash: H1,
     short: 'aaaaaaa',
     subject: 'Агент: история коммитов',
     author: 'Ann',
     ts: yesterdayAt.getTime(),
     refs: [],
     tags: ['v19.28'],
+    parents: [H2],
   },
   {
-    hash: 'bbbbbbb0123456789abcdef0123456789abcdef0',
+    hash: H2,
     short: 'bbbbbbb',
     subject: 'Первая версия',
     author: 'Стас',
     ts: olderAt.getTime(),
     refs: [],
     tags: [],
+    parents: [H4],
+  },
+  {
+    hash: H3,
+    short: 'ddddddd',
+    subject: 'Ветка: sealed outbox',
+    author: 'Ann',
+    ts: olderAt.getTime() - 3_600_000,
+    refs: [],
+    tags: [],
+    parents: [H4],
+  },
+  {
+    hash: H4,
+    short: 'ccccccc',
+    subject: 'Корень истории',
+    author: 'Стас',
+    ts: olderAt.getTime() - 86_400_000,
+    refs: [],
+    tags: [],
+    parents: [],
   },
 ];
 
@@ -406,7 +435,7 @@ try {
   check('панель открылась', shown);
   check('история спрошена у агента', asked === 1, asked);
   const rows = await evaluate(commitView);
-  check('в списке все коммиты по порядку', rows.length === 3 && rows[0].subject === 'Панель: панель Git снизу', rows);
+  check('в списке все коммиты по порядку', rows.length === 5 && rows[0].subject === 'Панель: панель Git снизу', rows);
   check(
     'у коммита автор и пометки веток',
     rows[0].author === 'Стас' &&
@@ -434,7 +463,9 @@ try {
       spread: Math.round(Math.max(...boxes.map((b) => b.top)) - Math.min(...boxes.map((b) => b.top))),
       height: Math.round(row.getBoundingClientRect().height),
       lefts: sels.map((sel) => Math.round(row.querySelector(sel).getBoundingClientRect().left)),
-      cols: [...document.querySelectorAll('.git-cols span')].map((n) => n.textContent),
+      cols: [...document.querySelectorAll('.git-cols span')]
+        .map((n) => n.textContent)
+        .filter((text) => text.length > 0),
     };
   })()`);
   check('строка коммита занимает одну строку', line.height <= 32 && line.spread <= 4, line);
@@ -445,12 +476,68 @@ try {
       JSON.stringify(line.cols) === JSON.stringify(['Тема', 'Автор', 'Время']),
     line,
   );
+
+  // Граф слева от списка: у каждой строки своя дорожка, у merge — ответвление.
+  const graph = await evaluate(`(() => {
+    const rows = [...document.querySelectorAll('#git-body .git-commit')];
+    const first = rows[0].querySelector('.git-graph svg');
+    const paths = first ? [...first.querySelectorAll('path')] : [];
+    return {
+      rowsWithSvg: rows.filter((r) => r.querySelector('.git-graph svg')).length,
+      dots: first ? first.querySelectorAll('circle').length : 0,
+      curves: paths.filter((p) => (p.getAttribute('d') || '').includes('C')).length,
+      graphLeft: Math.round(rows[0].querySelector('.git-graph').getBoundingClientRect().left),
+      subjectLeft: Math.round(rows[0].querySelector('.git-subject-cell').getBoundingClientRect().left),
+      graphWidth: first ? Math.round(first.getBoundingClientRect().width) : 0,
+      graphHeight: first ? Math.round(first.getBoundingClientRect().height) : 0,
+      headerGraph: Math.round(document.querySelector('.git-col-graph').getBoundingClientRect().width),
+      widthVar: getComputedStyle(document.querySelector('.git-list')).getPropertyValue('--git-graph').trim(),
+    };
+  })()`);
+  check('граф есть у каждой строки', graph.rowsWithSvg === 5 && graph.dots === 1, graph);
+  check(
+    'граф стоит слева от темы, совпадает с шапкой и тянется по высоте',
+    graph.graphLeft < graph.subjectLeft &&
+      graph.graphWidth > 0 &&
+      graph.graphWidth === graph.headerGraph &&
+      graph.graphHeight > 0 &&
+      graph.widthVar !== '0px',
+    graph,
+  );
+  check('у merge-коммита в графе есть ответвление', graph.curves >= 1, graph);
+
+  // Широко открытые подробности не должны оставлять список без темы: на узком
+  // списке автор скрывается, а тема остаётся читаемой.
+  const narrow = await evaluate(`(() => {
+    window.__state.width = 560;
+    window.__socket.emitAgents();
+    const list = Math.round(document.querySelector('.git-list').getBoundingClientRect().width);
+    const cell = document.querySelector('.git-subject-cell').getBoundingClientRect();
+    return {
+      list,
+      authorHidden: getComputedStyle(document.querySelector('.git-author')).display === 'none',
+      subjectWidth: Math.round(cell.width),
+      cols: [...document.querySelectorAll('.git-cols span')]
+        .filter((n) => getComputedStyle(n).display !== 'none')
+        .map((n) => n.textContent)
+        .filter((text) => text.length > 0),
+    };
+  })()`);
+  check(
+    'на узком списке автор скрыт, тема остаётся',
+    narrow.authorHidden &&
+      narrow.subjectWidth > 60 &&
+      JSON.stringify(narrow.cols) === JSON.stringify(['Тема', 'Время']),
+    narrow,
+  );
+  // Возвращаем ширину по умолчанию: следующие проверки тянут разделитель от неё.
+  await evaluate(`(() => { window.__state.width = 0; window.__socket.emitAgents(); return true; })()`);
   const head = await evaluate(`(() => ({
     branch: document.getElementById('git-branch').textContent,
     meta: document.getElementById('git-meta').textContent,
     expanded: document.getElementById('git-btn').getAttribute('aria-expanded'),
   }))()`);
-  check('в шапке панели ветка и число коммитов', head.branch === 'master' && head.meta === '3 коммита', head);
+  check('в шапке панели ветка и число коммитов', head.branch === 'master' && head.meta === '5 коммитов · все ветки', head);
   check('кнопка в шапке отмечена нажатой', head.expanded === 'true', head);
 
   // Подробности выбранного коммита — справа от истории, как в IDEA. При
@@ -810,6 +897,10 @@ try {
   check(
     'на телефоне разделителя ширины нет',
     await evaluate(`document.getElementById('git-split').hidden`),
+  );
+  check(
+    'на телефоне графа нет',
+    await evaluate(`getComputedStyle(document.querySelector('.git-graph')).display === 'none'`),
   );
   await evaluate(`document.querySelectorAll('#git-body .git-commit')[0].click()`);
   await sleep(150);
