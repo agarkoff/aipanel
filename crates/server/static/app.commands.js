@@ -118,7 +118,7 @@ function askModels(agent, session) {
 
 function openModels() {
   const cur = current();
-  if (!cur || cur.session.tool !== 'opencode') return;
+  if (!cur || cur.session.tool !== 'opencode' || !cur.agent.online) return;
   modelsSession = { agent: cur.agent.name, session: cur.session.key, current: cur.session.model || '' };
   $('models-filter').value = '';
   setModelsHint('');
@@ -176,7 +176,13 @@ function setSessionModel(m) {
     setModelsHint('Нет соединения с сервером.', true);
     return;
   }
-  modelSet = { id, label };
+  modelSet = {
+    id,
+    label,
+    value: `${m.provider}/${m.id}`,
+    agent: modelsSession.agent,
+    session: modelsSession.session,
+  };
   setModelsHint(`Переключаем на ${label}…`);
   for (const b of $('models-list').querySelectorAll('.model')) b.disabled = true;
 }
@@ -192,8 +198,42 @@ function onModelResult(msg) {
   // Модель использована — агент запомнил её в недавних (`launch.json`), так что
   // в окне запуска она поднимется сама при следующем запросе подсказки.
   $('models').close();
+  // Шапка и панель показывают новую модель сразу, не дожидаясь списка сессий.
+  // Если человек успел уйти в другую сессию, её шапку не трогаем.
+  const cur = current();
+  if (done && done.value && cur && cur.agent.name === done.agent && cur.session.key === done.session) {
+    cur.session.model = done.value;
+    $('model-btn-name').textContent = shortModel(done.value) || 'модель';
+    $('sm-model').textContent = done.value;
+  }
   setHint(done && done.label ? `Модель: ${done.label}` : 'Модель переключена.');
 }
+
+// Кнопка с моделью в шапке и строка «Модель» в панели под стрелкой открывают
+// тот же список, что и `/models`: смена модели больше не спрятана в команде.
+function openModelsFromHeader() {
+  const cur = current();
+  if (!cur || cur.session.tool !== 'opencode' || !cur.agent.online) return;
+  setSessionMenu(false);
+  openModels();
+}
+
+$('model-btn').addEventListener('click', openModelsFromHeader);
+$('sm-model-btn').addEventListener('click', openModelsFromHeader);
+
+// Enter на набранном `/models` открывает окно, а не отправляет текст: команда
+// живёт в панели, и выбирать пункт списка стрелками не нужно. Список подсказок
+// на этом Enter ничего не выбрал, иначе он уже занялся бы клавишей.
+$('text').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing || e.shiftKey) return;
+  if ($('text').value.trim().toLowerCase() !== '/models') return;
+  e.preventDefault();
+  $('text').value = '';
+  resetHistoryNav();
+  autoGrow();
+  updateSendButton();
+  openModelsFromHeader();
+});
 
 $('models-filter').addEventListener('input', () => {
   if (modelsSession) renderModels(modelsSession);
@@ -206,6 +246,9 @@ $('models-form').addEventListener('submit', (e) => {
 });
 $('models-cancel').addEventListener('click', () => $('models').close());
 $('models').addEventListener('close', () => {
+  // Событие `close` браузер шлёт отложенно: если окно успели открыть снова,
+  // оно относится к прошлому разу, и обнулять сессию нового списка нельзя.
+  if ($('models').open) return;
   modelsSession = null;
   setModelsHint('');
 });

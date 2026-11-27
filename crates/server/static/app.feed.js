@@ -83,6 +83,14 @@ setInterval(() => {
   refreshSubViews();
 }, 1000);
 
+// Короткое имя модели для кнопки в шапке: провайдер в ней лишний, он и так
+// виден в списке и в панели. Неизвестный формат показываем как есть.
+function shortModel(model) {
+  const full = String(model || '');
+  const slash = full.indexOf('/');
+  return slash >= 0 ? full.slice(slash + 1) : full;
+}
+
 function renderHeader() {
   renderTurn();
   refreshCallTimers();
@@ -108,6 +116,7 @@ function renderHeader() {
     $('interrupt').hidden = true;
     $('composer').hidden = true;
     $('more').hidden = true;
+    $('model-btn').hidden = true;
     $('favorites').hidden = true;
     setFavoritesMenu(false);
     setSessionMenu(false);
@@ -159,7 +168,21 @@ function renderHeader() {
   if (menuKey !== session.key) setSessionMenu(false);
   menuKey = session.key;
   $('more').hidden = false;
-  $('sm-model').textContent = session.model || 'неизвестна';
+  // Модель показывают и шапка, и панель под стрелкой; обе кнопки открывают
+  // один список. У Claude Code менять модель сессии нельзя, поэтому там их нет.
+  const canModel = agent.online && session.tool === 'opencode';
+  const modelName = session.model || '';
+  $('model-btn').hidden = !canModel;
+  $('model-btn').disabled = !canModel;
+  $('model-btn-name').textContent = shortModel(modelName) || 'модель';
+  $('model-btn').title = canModel
+    ? `Модель: ${modelName || 'неизвестна'}. Нажмите, чтобы сменить`
+    : 'Смена модели есть только у сессий opencode';
+  $('sm-model').textContent = modelName || 'неизвестна';
+  $('sm-model-btn').disabled = !canModel;
+  $('sm-model-btn').title = canModel
+    ? 'Сменить модель сессии'
+    : 'Смена модели есть только у сессий opencode';
   renderLimits(agent, session);
   $('sm-id-text').textContent = sessionId(session.key);
   $('sm-handoff').hidden = $('handoff').hidden;

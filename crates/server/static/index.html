@@ -105,6 +105,14 @@
         <div id="favorites-list" class="fav-list"></div>
       </div>
       <span id="status" class="badge" hidden></span>
+      <!-- Модель сессии opencode: нажатие открывает список моделей. На телефоне
+           кнопка скрыта (шапка узкая) — там то же делает строка в панели под стрелкой. -->
+      <button id="model-btn" class="model-btn" type="button" aria-haspopup="dialog" aria-label="Сменить модель сессии" title="Сменить модель сессии" hidden>
+        <span id="model-btn-name" class="model-btn-name"></span>
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3.5 6 8 10.5 12.5 6"></path>
+        </svg>
+      </button>
       <button id="handoff" type="button" aria-label="Продолжить в другом инструменте" hidden><span class="icon">⇄</span><span class="label">В другой агент</span></button>
       <button id="interrupt" class="danger" type="button" aria-label="Прервать" hidden><span class="icon">■</span><span class="label">Прервать</span></button>
       <button id="more" class="more" type="button" aria-label="Модель, лимиты и действия с сессией" aria-expanded="false" aria-controls="session-menu" hidden>
@@ -115,7 +123,12 @@
       <div id="session-menu" class="session-menu" hidden>
         <div class="sm-row">
           <span class="sm-key">Модель</span>
-          <span id="sm-model" class="sm-model"></span>
+          <button id="sm-model-btn" class="sm-model" type="button" aria-haspopup="dialog" title="Сменить модель сессии">
+            <span id="sm-model"></span>
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.5 6 8 10.5 12.5 6"></path>
+            </svg>
+          </button>
         </div>
         <div id="sm-limits-row" class="sm-row">
           <span class="sm-key">Осталось лимита</span>

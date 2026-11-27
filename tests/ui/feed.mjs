@@ -1374,6 +1374,51 @@ try {
     };
   })()`);
 
+  // Смена модели доступна и из шапки: кнопка с текущей моделью и строка
+  // «Модель» в панели под стрелкой открывают тот же список, что и `/models`.
+  const headerModel = await evaluate(`(() => {
+    const b = document.getElementById('model-btn');
+    return {
+      hidden: b.hidden,
+      disabled: b.disabled,
+      name: document.getElementById('model-btn-name').textContent,
+      title: b.title,
+    };
+  })()`);
+  check(
+    'в шапке видна модель сессии',
+    !headerModel.hidden && !headerModel.disabled && headerModel.name === 'deepseek-v4.1-flash' &&
+      headerModel.title.includes('opencode-go/deepseek-v4.1-flash'),
+    headerModel,
+  );
+
+  await evaluate(`document.getElementById('model-btn').click()`);
+  await sleep(150);
+  const byHeader = await modelsState();
+  check('кнопка в шапке открывает выбор модели', byHeader.open && byHeader.rows.length === 3, byHeader);
+  await evaluate(`document.getElementById('models').close()`);
+
+  await evaluate(`document.getElementById('more').click()`);
+  await evaluate(`document.getElementById('sm-model-btn').click()`);
+  await sleep(150);
+  const byMenu = await modelsState();
+  const menuClosed = await evaluate(`document.getElementById('session-menu').hidden`);
+  check(
+    'строка «Модель» в панели открывает выбор модели',
+    byMenu.open && byMenu.rows.length === 3 && menuClosed,
+    { byMenu, menuClosed },
+  );
+  await evaluate(`document.getElementById('models').close()`);
+
+  // Enter на набранном `/models` открывает окно, а не отправляет текст.
+  await typeSlash('/models');
+  await waitFor(`(() => { const l = document.querySelector('#composer .sg-list'); return l && !l.hidden && l.querySelectorAll('.sg-item').length === 1; })()`);
+  await press('Enter');
+  await sleep(150);
+  const byEnter = await modelsState();
+  check('Enter на /models открывает окно выбора', byEnter.open && byEnter.rows.length === 3 && byEnter.text === '', byEnter);
+  await evaluate(`document.getElementById('models').close()`);
+
   await typeSlash('/mod');
   await waitFor(`(() => { const l = document.querySelector('#composer .sg-list'); return l && !l.hidden && l.querySelectorAll('.sg-item').length === 1; })()`);
   await press('ArrowDown');
@@ -1683,6 +1728,9 @@ try {
     return { width: innerWidth, boxes, overflow: boxes.some((b) => b.right > innerWidth + 1 || b.left < -1) };
   })()`);
   check('на телефоне шапка со звездой избранного помещается в экран', !narrowHeader.overflow && narrowHeader.boxes.length >= 4, narrowHeader);
+  // На узком экране кнопка модели из шапки убрана: её заменяет строка в панели.
+  const narrowModelBtn = await evaluate(`getComputedStyle(document.getElementById('model-btn')).display`);
+  check('на телефоне кнопка модели в шапке скрыта', narrowModelBtn === 'none', narrowModelBtn);
   const narrowAttach = await evaluate(`(() => {
     const field = document.getElementById('text').getBoundingClientRect();
     const clip = document.getElementById('attach').getBoundingClientRect();
