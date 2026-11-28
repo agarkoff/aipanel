@@ -214,6 +214,11 @@ const launchPrefsAsks = new Map(); // id команды -> компьютер: �
 // Продолжение сессии в другом инструменте: id команды и её параметры.
 let handoffId = null;
 let handoffRequest = null;
+// Копия сессии из выделенного текста: id команды, её параметры и копия,
+// которой ещё нет в списке сессий.
+let spawnId = null;
+let spawnRequest = null;
+let pendingSpawn = null;
 // Сессия, для которой открыта панель под стрелкой: при переходе к другой панель закрывается.
 let menuKey = null;
 let copyIdTimer = null;

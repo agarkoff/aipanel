@@ -749,7 +749,7 @@ input, textarea, select {
 .fav-remove:hover { background: var(--tool); color: var(--text); }
 ::highlight(fav-part) { background-color: color-mix(in srgb, var(--fav) 40%, transparent); }
 
-/* Плашка под выделенным текстом в ленте: копировать и в избранное. */
+/* Плашка под выделенным текстом в ленте: копировать, обсудить и в избранное. */
 .sel-bar {
   position: fixed;
   z-index: 40;

@@ -1708,6 +1708,14 @@ pub enum ServerMsg {
         session: String,
         tool: String,
     },
+    /// Создать копию сессии `session` со всей перепиской и положить `text` в поле
+    /// ввода копии. Ответ — `AgentMsg::Result` с ключом новой сессии: панель
+    /// открывает её и показывает выделенный текст черновиком.
+    Spawn {
+        id: String,
+        session: String,
+        text: String,
+    },
     /// Убрать сообщение `queue` из очереди opencode-сессии `session`.
     CancelQueued {
         id: String,

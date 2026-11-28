@@ -859,6 +859,13 @@ impl Agent {
                     me.finish(id, result);
                 });
             }
+            ServerMsg::Spawn { id, session, text } => {
+                let me = Arc::clone(self);
+                tokio::spawn(async move {
+                    let result = me.spawn_session(&session, &text).await;
+                    me.finish(id, result);
+                });
+            }
             ServerMsg::CancelQueued { id, session, queue } => {
                 let me = Arc::clone(self);
                 tokio::spawn(async move {
@@ -1187,6 +1194,30 @@ impl Agent {
         target
             .start_with_prompt(&cwd, Some(&text), model.as_str())
             .await
+    }
+
+    /// Копия сессии с выделенным текстом: инструмент копирует переписку сам, а
+    /// текст ложится черновиком копии — его увидят все устройства, как обычный
+    /// неотправленный черновик.
+    async fn spawn_session(&self, session: &str, text: &str) -> Result<Option<String>, String> {
+        let (backend, id) = self.session(session)?;
+        let key = backend.spawn(id).await?;
+        if let Some(key) = &key {
+            let text: String = text.chars().take(MAX_DRAFT_TEXT).collect();
+            if let Err(e) = self
+                .drafts
+                .lock()
+                .unwrap()
+                .set(key, text.clone(), util::now_ms())
+            {
+                util::log(&format!("spawn: черновик копии не сохранён: {e}"));
+            }
+            let _ = self.out.send(AgentMsg::Draft {
+                session: key.clone(),
+                text,
+            });
+        }
+        Ok(key)
     }
 
     fn finish(&self, id: String, result: Result<Option<String>, String>) {

@@ -29,6 +29,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::{mpsc::UnboundedSender, oneshot, Notify},
 };
+use uuid::Uuid;
 
 use crate::{
     backend::{Backend, Fut},
@@ -1141,6 +1142,51 @@ impl Claude {
         Ok((cwd.clone(), handoff::build("Claude Code", &cwd, &messages)))
     }
 
+    /// Копия сессии: транскрипт под новым id, а рядом — каталог подагентов и
+    /// результатов инструментов. Claude Code продолжает копию через `--resume`,
+    /// поэтому для панели это обычная сессия. Хвост недописанной строки
+    /// отбрасывается: в момент копирования сессия могла ещё отвечать.
+    pub fn spawn(&self, sid: &str) -> Result<Option<String>, String> {
+        let known = self.lock().known.get(sid).cloned();
+        let path = known
+            .as_ref()
+            .and_then(|k| k.path.clone())
+            .or_else(|| self.find_path(sid))
+            .ok_or("транскрипт сессии не найден")?;
+        let raw = fs::read_to_string(&path)
+            .map_err(|e| format!("не удалось прочитать транскрипт: {e}"))?;
+        let new = Uuid::new_v4().to_string();
+        let end = raw.rfind('\n').map_or(0, |i| i + 1);
+        let mut body = raw[..end].replace(sid, &new);
+        // Название — как у оригинала, с пометкой: так же его меняет `/rename`.
+        let mtime = fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let title = {
+            let mut st = self.lock();
+            tail_meta(&mut st, &path, mtime).title
+        };
+        if let Some(title) = title {
+            let line = serde_json::json!({
+                "type": "custom-title",
+                "customTitle": truncate(&format!("{title} (копия)"), MAX_TITLE),
+                "sessionId": new,
+            })
+            .to_string();
+            body.push_str(&line);
+            body.push('\n');
+        }
+        let dst = path.with_file_name(format!("{new}.jsonl"));
+        fs::write(&dst, body).map_err(|e| format!("не удалось записать копию: {e}"))?;
+        if let Some(parent) = path.parent() {
+            copy_session_dir(&parent.join(sid), &parent.join(&new), sid, &new);
+        }
+        // Новый транскрипт должен попасть в список сразу, а не через десять секунд.
+        self.lock().listed_at = None;
+        self.rescan.notify_one();
+        Ok(Some(format!("claude:{new}")))
+    }
+
     /// Файл настроек Claude Code (`~/.claude.json`) лежит рядом с каталогом данных.
     fn config_path(&self) -> PathBuf {
         self.home.with_file_name(".claude.json")
@@ -1446,6 +1492,49 @@ impl Claude {
         });
         Ok(())
     }
+}
+
+/// Копирует каталог подагентов и результатов инструментов рядом с транскриптом.
+/// В текстовых файлах прежний id сессии заменяется новым: пути внутри
+/// `<persisted-output>` указывают на каталог этой же сессии.
+fn copy_session_dir(src: &Path, dst: &Path, old: &str, new: &str) {
+    if !src.is_dir() {
+        return;
+    }
+    if let Err(e) = copy_tree(src, dst, old, new) {
+        crate::util::log(&format!("spawn: {}: {e}", src.display()));
+    }
+}
+
+fn copy_tree(src: &Path, dst: &Path, old: &str, new: &str) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&from, &to, old, new)?;
+            continue;
+        }
+        if !kind.is_file() {
+            continue;
+        }
+        // Только текстовые файлы: в двоичном замена испортила бы содержимое.
+        let textual = from
+            .extension()
+            .is_some_and(|e| e == "jsonl" || e == "json" || e == "txt");
+        if textual {
+            if let Ok(bytes) = fs::read(&from) {
+                if let Ok(text) = String::from_utf8(bytes) {
+                    fs::write(&to, text.replace(old, new))?;
+                    continue;
+                }
+            }
+        }
+        fs::copy(&from, &to)?;
+    }
+    Ok(())
 }
 
 /// Модели для нового окна Claude Code. CLI принимает алиасы (`/model` и
@@ -1917,6 +2006,10 @@ impl Backend for Arc<Claude> {
 
     fn handoff_source<'a>(&'a self, id: &'a str) -> Fut<'a, Result<(String, String), String>> {
         Box::pin(async move { Claude::handoff_source(self, id) })
+    }
+
+    fn spawn<'a>(&'a self, id: &'a str) -> Fut<'a, Result<Option<String>, String>> {
+        Box::pin(async move { Claude::spawn(self, id) })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2653,6 +2746,55 @@ mod tests {
         assert_eq!(claude.scan()[0].title, "Второе имя");
         assert!(claude.rename(sid, "   ").is_err());
         assert!(claude.rename(sid, "имя\nс переводом").is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Копия сессии: новый транскрипт с новым id, рядом — каталог подагентов,
+    /// а в названии пометка. Список показывает копию как обычную сессию.
+    #[test]
+    fn spawn_copies_transcript_and_sidecars() {
+        let dir =
+            std::env::temp_dir().join(format!("aipanel-claude-spawn-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let project = dir.join("projects").join("p");
+        fs::create_dir_all(&project).unwrap();
+        let sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        let path = project.join(format!("{sid}.jsonl"));
+        fs::write(
+            &path,
+            format!(
+                "{{\"type\":\"ai-title\",\"aiTitle\":\"Задача\",\"sessionId\":\"{sid}\"}}\n\
+                 {{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":\"hi\"}},\"sessionId\":\"{sid}\"}}\n"
+            ),
+        )
+        .unwrap();
+        let subs = project.join(sid).join("subagents");
+        fs::create_dir_all(&subs).unwrap();
+        fs::write(
+            subs.join("agent-a.jsonl"),
+            format!("{{\"type\":\"user\",\"sessionId\":\"{sid}\"}}\n"),
+        )
+        .unwrap();
+
+        let cfg = ClaudeCfg {
+            home: Some(dir.clone()),
+            ..ClaudeCfg::default()
+        };
+        let claude = Claude::new(cfg, Arc::new(Notify::new()));
+        let key = claude.spawn(sid).unwrap().unwrap();
+        let new = key.strip_prefix("claude:").unwrap();
+        assert_ne!(new, sid);
+        let text = fs::read_to_string(project.join(format!("{new}.jsonl"))).unwrap();
+        assert!(text.contains(&format!("\"sessionId\":\"{new}\"")));
+        assert!(!text.contains(sid), "в копии остался прежний id: {text}");
+        let sub = fs::read_to_string(project.join(new).join("subagents").join("agent-a.jsonl"))
+            .unwrap();
+        assert!(sub.contains(new) && !sub.contains(sid));
+
+        let sessions = claude.scan();
+        assert_eq!(sessions.len(), 2);
+        let copied = sessions.iter().find(|s| s.key == key).unwrap();
+        assert_eq!(copied.title, "Задача (копия)");
         let _ = fs::remove_dir_all(&dir);
     }
 

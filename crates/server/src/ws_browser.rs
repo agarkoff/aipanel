@@ -98,6 +98,13 @@ pub(crate) enum BrowserMsg {
         session: String,
         tool: String,
     },
+    /// Копия сессии с выделенным текстом в поле ввода.
+    Spawn {
+        id: String,
+        agent: String,
+        session: String,
+        text: String,
+    },
     CancelQueued {
         id: String,
         agent: String,
@@ -1123,6 +1130,30 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     id: cmd,
                     session,
                     tool,
+                },
+            );
+        }
+        BrowserMsg::Spawn {
+            id,
+            agent,
+            session,
+            text,
+        } => {
+            if text.trim().is_empty() || text.chars().count() > MAX_DRAFT_TEXT {
+                reply(&inner, browser, &id, "пустой или слишком длинный текст");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Spawn {
+                    id: cmd,
+                    session,
+                    text,
                 },
             );
         }

@@ -16,6 +16,8 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "que
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"
+# Новый id копии сессии Claude Code: транскрипт называется `<uuid>.jsonl`.
+uuid = { version = "1", features = ["v4"] }
 # Голосовой ввод: GigaAM v3 на ONNX Runtime, считает на CPU.
 # `quantize` выключен — он нужен только сборщику моделей и требует `protoc`,
 # которого на машинах с агентом нет; `async-pool` не нужен: движок работает

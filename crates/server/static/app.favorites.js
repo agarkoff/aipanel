@@ -233,10 +233,18 @@ const selCopyIcon = icon([
   'M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5',
 ]);
 selCopy.append(selCopyIcon, el('span', '', 'Копировать'));
+const selSpawn = el('button', 'sel-spawn');
+selSpawn.type = 'button';
+selSpawn.title = 'Создать копию сессии и обсудить выделенное';
+selSpawn.setAttribute('aria-label', selSpawn.title);
+selSpawn.append(
+  icon(['M4.5 3v10', 'M4.5 7.5h4a3 3 0 0 1 3 3v2.5']),
+  el('span', '', 'Обсудить'),
+);
 const selFav = el('button', 'sel-fav');
 selFav.type = 'button';
 selFav.append(icon([STAR]), el('span', '', 'В избранное'));
-selBar.append(selCopy, selFav);
+selBar.append(selCopy, selSpawn, selFav);
 document.body.append(selBar);
 
 let selState = null; // { text, msg: узел сообщения или null }
@@ -290,6 +298,7 @@ function updateSelBar() {
     selCopy.replaceChildren(selCopyIcon, el('span', '', 'Копировать'));
   }
   selFav.hidden = !info.msg;
+  selSpawn.hidden = spawnId !== null;
   if (info.msg) {
     const on = !!savedFragment(info.msg.dataset.id, info.text);
     selFav.classList.toggle('on', on);
@@ -367,6 +376,33 @@ selCopy.addEventListener('click', async () => {
   selBar.classList.add('done');
   clearTimeout(selDoneTimer);
   selDoneTimer = setTimeout(hideSelBar, 1200);
+});
+
+selSpawn.addEventListener('click', () => {
+  if (!selState || spawnId !== null) return;
+  const cur = current();
+  if (!cur) return;
+  const version = agentByName(cur.agent.name)?.version;
+  const [major, minor] = String(version || '').split('.').map(Number);
+  if (!(major > 20 || (major === 20 && minor >= 17))) {
+    setHint(
+      `Агент${version ? ` ${version}` : ''} не умеет копировать сессии — обновите агент.`,
+      true,
+    );
+    return;
+  }
+  const text = `${selState.text}\n\n`;
+  const id = String(++cmdSeq);
+  if (!send({ t: 'spawn', id, agent: cur.agent.name, session: cur.session.key, text })) {
+    setHint('Нет соединения с сервером.', true);
+    return;
+  }
+  spawnId = id;
+  spawnRequest = { agent: cur.agent.name, text };
+  setHint('Создаём копию сессии…');
+  // Выделение больше не нужно: копия откроется сразу, как только появится в списке.
+  window.getSelection().removeAllRanges();
+  hideSelBar();
 });
 
 selFav.addEventListener('click', () => {

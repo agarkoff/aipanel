@@ -1331,6 +1331,25 @@ impl OpenCode {
         Ok((cwd.clone(), handoff::build("opencode", &cwd, &messages)))
     }
 
+    /// Копия сессии: opencode создаёт её своим API (`session.fork`), поэтому
+    /// история, модель и вложения остаются согласованными. Это не ответ
+    /// подагента, а обычная сессия в списке — со своей веткой ленты.
+    pub async fn spawn(&self, id: &str) -> Result<Option<String>, String> {
+        self.ensure_service().await?;
+        let v = self
+            .call(
+                reqwest::Method::POST,
+                &format!("/api/session/{id}/fork"),
+                Some(json!({ "before": null })),
+            )
+            .await?;
+        let new = v["data"]["id"]
+            .as_str()
+            .or_else(|| v["id"].as_str())
+            .ok_or("opencode не вернул идентификатор копии")?;
+        Ok(Some(format!("opencode:{new}")))
+    }
+
     /// Создаёт новую сессию opencode в каталоге `cwd`; окно открывается, только если
     /// это включено в `[opencode] windows`. Сессию создаёт API, поэтому она сразу
     /// известна панели даже без окна.
@@ -2058,6 +2077,10 @@ impl Backend for Arc<OpenCode> {
 
     fn handoff_source<'a>(&'a self, id: &'a str) -> Fut<'a, Result<(String, String), String>> {
         Box::pin(async move { OpenCode::handoff_source(self, id).await })
+    }
+
+    fn spawn<'a>(&'a self, id: &'a str) -> Fut<'a, Result<Option<String>, String>> {
+        Box::pin(async move { OpenCode::spawn(self, id).await })
     }
 
     #[allow(clippy::too_many_arguments)]

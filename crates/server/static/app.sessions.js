@@ -1694,3 +1694,55 @@ function onHandoffResult(msg) {
   setHint(req.tool === 'claude' ? 'Открываем окно Claude Code…' : 'Открываем окно opencode…');
   checkPendingLaunch();
 }
+
+// ------------------------------------------------------------ копия сессии
+
+function onSpawnResult(msg) {
+  const req = spawnRequest;
+  spawnId = null;
+  spawnRequest = null;
+  if (!req) return;
+  if (!msg.ok) {
+    setHint(`Не удалось создать копию: ${msg.error || 'неизвестная ошибка'}`, true);
+    return;
+  }
+  if (!msg.session) {
+    setHint('Копия создана, но её ключ не пришёл.', true);
+    return;
+  }
+  pendingSpawn = {
+    agent: req.agent,
+    key: msg.session,
+    text: req.text,
+    until: Date.now() + 20000,
+  };
+  checkPendingSpawn();
+}
+
+// Копия появляется в списке после сканирования агента; когда она нашлась,
+// открываем её: в поле ввода уже лежит выделенный текст, можно дописывать вопрос.
+function checkPendingSpawn() {
+  if (!pendingSpawn) return;
+  const agent = agents.find((a) => a.name === pendingSpawn.agent);
+  const hit = agent && agent.sessions.find((s) => s.key === pendingSpawn.key);
+  if (hit) {
+    const { text } = pendingSpawn;
+    pendingSpawn = null;
+    // Черновик копии уже сохранён агентом; здесь — чтобы он был в поле сразу,
+    // не дожидаясь эха.
+    drafts.set(draftKeyOf(agent.name, hit.key), text);
+    setHint('');
+    select(agent.name, hit.key);
+    const area = $('text');
+    area.focus({ preventScroll: true });
+    area.setSelectionRange(area.value.length, area.value.length);
+    autoGrow();
+    updateSendButton();
+    setHint('Копия сессии создана. Допишите вопрос и отправьте.');
+    return;
+  }
+  if (Date.now() > pendingSpawn.until) {
+    pendingSpawn = null;
+    setHint('Копия создана, но не появилась в списке. Обновите страницу.', true);
+  }
+}

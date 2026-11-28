@@ -79,7 +79,10 @@ function start() {
   $('app').hidden = false;
   connect();
   setInterval(renderSessions, 30000); // обновляет «N мин назад»
-  setInterval(checkPendingLaunch, 3000); // на случай, если список сессий не изменился
+  setInterval(() => {
+    checkPendingLaunch();
+    checkPendingSpawn();
+  }, 3000); // на случай, если список сессий не изменился
 }
 
 // Версия панели, которую сервер отдал после обрыва: если она отличается от
@@ -283,6 +286,7 @@ function onMessage(msg) {
     const open = selected && agents.find((a) => a.name === selected.agent);
     if (open && !open.sessions.some((s) => s.key === selected.session)) closeView();
     checkPendingLaunch();
+    checkPendingSpawn();
     tryPendingOpen();
   } else if (msg.t === 'history') {
     if (!selected || msg.agent !== selected.agent || msg.session !== selected.session) return;
@@ -371,6 +375,7 @@ function onMessage(msg) {
     if (onPushResult(msg)) return;
     if (launchId && msg.id === launchId) onLaunchResult(msg);
     else if (handoffId && msg.id === handoffId) onHandoffResult(msg);
+    else if (spawnId && msg.id === spawnId) onSpawnResult(msg);
     else if (cancelQueuedId && msg.id === cancelQueuedId) onCancelQueuedResult(msg);
     else if (deleteId && msg.id === deleteId) onDeleteResult(msg);
     else if (closeIds.has(msg.id)) onCloseResult(msg);

@@ -79,6 +79,9 @@ pub trait Backend: Send + Sync {
     ) -> Fut<'a, Result<Option<String>, String>>;
     /// Каталог и выжимка из переписки: с ними сессия продолжается в другом инструменте.
     fn handoff_source<'a>(&'a self, id: &'a str) -> Fut<'a, Result<(String, String), String>>;
+    /// Копия сессии со всей перепиской: ключ новой сессии (`tool:id`). `Err` —
+    /// инструмент не умеет копировать или копия не удалась.
+    fn spawn<'a>(&'a self, id: &'a str) -> Fut<'a, Result<Option<String>, String>>;
     /// Ответ на запрос инструмента: разрешение, форма или её отмена.
     #[allow(clippy::too_many_arguments)]
     fn reply_prompt<'a>(

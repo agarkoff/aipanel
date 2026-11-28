@@ -2494,6 +2494,73 @@ mod tests {
     }
 
     #[test]
+    fn spawn_is_forwarded_and_checks_text() {
+        let (tx, mut rx) = mpsc::channel::<ServerMsg>(4);
+        let (browser, mut browser_rx) = mpsc::channel::<String>(4);
+        let mut inner = Inner::default();
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(tx),
+                ..entry()
+            },
+        );
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: browser,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        // Пустой текст до агента не доходит: панель сразу получает ошибку.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Spawn {
+                id: "c1".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                text: "   ".into(),
+            },
+        );
+        assert!(rx.try_recv().is_err(), "пустой текст ушёл агенту");
+        let answer = browser_rx.try_recv().unwrap();
+        assert!(
+            answer.contains("\"ok\":false") && answer.contains("пустой"),
+            "{answer}"
+        );
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Spawn {
+                id: "c2".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                text: "выделенное".into(),
+            },
+        );
+        match rx.try_recv().unwrap() {
+            ServerMsg::Spawn { session, text, .. } => {
+                assert_eq!(
+                    (session.as_str(), text.as_str()),
+                    ("claude:s1", "выделенное")
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn agent_cannot_answer_foreign_command() {
         let (tx, mut rx) = mpsc::channel::<String>(4);
         let mut inner = Inner::default();
