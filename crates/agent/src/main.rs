@@ -553,13 +553,18 @@ impl Agent {
                     Err(e) => util::log(&format!("git: {e}")),
                 }
             }
-            ServerMsg::Commits { id, session, limit } => {
+            ServerMsg::Commits {
+                id,
+                session,
+                limit,
+                skip,
+            } => {
                 // Каталог сессии знает только агент: панель его не присылает.
                 let cwd = self.cwds.lock().unwrap().get(&session).cloned();
                 let out = self.out.clone();
                 tokio::task::spawn_blocking(move || {
                     let msg = match cwd.as_deref() {
-                        Some(cwd) => match git::log(cwd, limit) {
+                        Some(cwd) => match git::log(cwd, limit, skip) {
                             Ok(log) => AgentMsg::Commits {
                                 id,
                                 branch: log.branch,

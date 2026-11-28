@@ -329,11 +329,16 @@ pub(crate) enum BrowserMsg {
         keys: Vec<String>,
     },
     /// История коммитов репозитория сессии `session` для нижней панели Git.
-    /// Ответ — `commits`.
+    /// `limit` — сколько за раз, `skip` — сколько новых пропустить: так панель
+    /// докручивает историю порциями. Ответ — `commits`.
     Commits {
         id: String,
         agent: String,
         session: String,
+        #[serde(default)]
+        limit: u32,
+        #[serde(default)]
+        skip: u32,
     },
     /// Подробности коммита `hash` для панели справа от истории. Ответ — `commit`.
     Commit {
@@ -891,11 +896,16 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             id,
             agent,
             session,
+            limit,
+            skip,
         } => {
             if !valid_session(&session) {
                 reply(&inner, browser, &id, "некорректная сессия");
                 return;
             }
+            // Панель просит порцию; больше MAX_COMMITS за раз всё равно не надо.
+            let max = u32::try_from(aipanel_proto::MAX_COMMITS).unwrap_or(u32::MAX);
+            let limit = if limit == 0 { max } else { limit.min(max) };
             let cmd = format!("{browser}:{}", inner.id());
             command(
                 &mut inner,
@@ -906,7 +916,8 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 ServerMsg::Commits {
                     id: cmd,
                     session,
-                    limit: u32::try_from(aipanel_proto::MAX_COMMITS).unwrap_or(u32::MAX),
+                    limit,
+                    skip,
                 },
             );
         }

@@ -78,6 +78,17 @@ const sessions = () => [
     repo: { name: 'api', url: 'host/o/api', branch: 'master', worktree: false, root: WORK },
   },
   {
+    key: 'claude:d',
+    tool: 'claude',
+    title: 'Длинная история',
+    cwd: WORK,
+    status: 'idle',
+    live: true,
+    updated_at: now - 45_000,
+    delivery: 'headless',
+    repo: { name: 'api', url: 'host/o/api', branch: 'master', worktree: false, root: WORK },
+  },
+  {
     key: 'opencode:b',
     tool: 'opencode',
     title: 'Без репозитория',
@@ -213,6 +224,18 @@ const stub = `
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
   const details = ${JSON.stringify(DETAILS)};
+  // Длинная история для проверки порций: 250 коммитов, порядок — от новых.
+  const longHash = (i) => 'e' + String(i).padStart(39, '0');
+  const long = Array.from({ length: 250 }, (_, i) => ({
+    hash: longHash(i),
+    short: longHash(i).slice(0, 7),
+    subject: 'Длинная история ' + (250 - i),
+    author: 'Ann',
+    ts: Date.now() - i * 60_000,
+    refs: i === 0 ? ['master'] : [],
+    tags: [],
+    parents: i + 1 < 250 ? [longHash(i + 1)] : [],
+  }));
   class FakeSocket {
     static OPEN = 1;
     constructor() {
@@ -227,9 +250,32 @@ const stub = `
       const msg = JSON.parse(text);
       sent.push(msg);
       if (msg.t === 'commits') {
-        this.emit({ t: 'commits', id: msg.id, branch: 'master', commits, error: null });
+        const source = msg.session === 'claude:d' ? long : commits;
+        const limit = msg.limit || source.length;
+        const skip = msg.skip || 0;
+        this.emit({
+          t: 'commits',
+          id: msg.id,
+          branch: 'master',
+          commits: source.slice(skip, skip + limit),
+          error: null,
+        });
       } else if (msg.t === 'commit') {
-        this.emit({ t: 'commit', id: msg.id, commit: details[msg.hash] || null, error: null });
+        const commit = details[msg.hash] || {
+          hash: msg.hash,
+          short: String(msg.hash).slice(0, 7),
+          subject: 'Длинная история',
+          body: '',
+          author: 'Ann',
+          email: 'ann@example.ru',
+          ts: Date.now(),
+          refs: [],
+          files: [],
+          additions: 0,
+          deletions: 0,
+          files_truncated: false,
+        };
+        this.emit({ t: 'commit', id: msg.id, commit, error: null });
       } else if (msg.t === 'git_state_set') {
         state.sessions = state.sessions.filter((key) => key !== msg.session);
         if (msg.open) state.sessions.push(msg.session);
@@ -427,7 +473,7 @@ try {
   const booted = await waitFor(`!!window.__socket && !!document.getElementById('sessions')`);
   check('панель загрузилась', booted);
   await evaluate(`window.__send(${JSON.stringify(sessions())})`);
-  const ready = await waitFor(`document.querySelectorAll('#sessions .session').length === 3`);
+  const ready = await waitFor(`document.querySelectorAll('#sessions .session').length === 4`);
   check('список сессий отрисован', ready);
 
   // У обычного каталога репозитория нет: кнопки Git в шапке тоже нет.
@@ -1137,6 +1183,60 @@ try {
   check(
     'возврат закрывает подробности и оставляет список',
     await evaluate(`document.getElementById('git-detail').hidden`),
+  );
+
+  // История грузится порциями: первая — 200, при прокрутке к низу панель
+  // просит следующую заранее и дописывает её, не прыгая к началу.
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 1280,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await sleep(150);
+  await clickSession('Длинная история');
+  await sleep(250);
+  await evaluate(`(() => {
+    const view = document.getElementById('git-view');
+    if (view.hidden) document.getElementById('git-btn').click();
+    return true;
+  })()`);
+  check(
+    'длинная история: первая порция',
+    await waitFor(`document.querySelectorAll('#git-body .git-commit').length === 200`, 5000),
+    await evaluate(`document.querySelectorAll('#git-body .git-commit').length`),
+  );
+  const firstPage = await evaluate(`window.__sent.filter((m) => m.t === 'commits').slice(-1)[0]`);
+  check('первая порция — 200 коммитов с начала', firstPage.limit === 200 && firstPage.skip === 0, firstPage);
+
+  await evaluate(`(() => {
+    const box = document.getElementById('git-body');
+    box.scrollTop = box.scrollHeight;
+    box.dispatchEvent(new Event('scroll'));
+    return true;
+  })()`);
+  check(
+    'докрутка грузит следующую порцию',
+    await waitFor(`document.querySelectorAll('#git-body .git-commit').length === 250`, 5000),
+    await evaluate(`document.querySelectorAll('#git-body .git-commit').length`),
+  );
+  const nextPage = await evaluate(`window.__sent.filter((m) => m.t === 'commits').slice(-1)[0]`);
+  check('следующая порция — 200 после 200', nextPage.limit === 200 && nextPage.skip === 200, nextPage);
+  check(
+    'при догрузке список не прыгает к началу',
+    (await evaluate(`document.getElementById('git-body').scrollTop`)) > 0,
+  );
+  const before = await evaluate(`window.__sent.filter((m) => m.t === 'commits').length`);
+  await evaluate(`(() => {
+    const box = document.getElementById('git-body');
+    box.scrollTop = box.scrollHeight;
+    box.dispatchEvent(new Event('scroll'));
+    return true;
+  })()`);
+  await sleep(300);
+  check(
+    'после конца истории новых запросов нет',
+    (await evaluate(`window.__sent.filter((m) => m.t === 'commits').length`)) === before,
   );
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);

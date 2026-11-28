@@ -862,11 +862,20 @@ mod tests {
                 id: "commits:1".into(),
                 agent: "pc".into(),
                 session: "claude:s1".into(),
+                limit: 200,
+                skip: 0,
             },
         );
         let cmd = match arx.try_recv().unwrap() {
-            ServerMsg::Commits { id, session, .. } => {
+            ServerMsg::Commits {
+                id,
+                session,
+                limit,
+                skip,
+            } => {
                 assert_eq!(session, "claude:s1");
+                assert_eq!(limit, 200);
+                assert_eq!(skip, 0);
                 id
             }
             other => panic!("{other:?}"),

@@ -45,8 +45,16 @@ const gitPanel = {
   commits: [],
   error: '',
   req: '', // id текущего запроса истории
+  reqMode: '', // 'replace' — история заново, 'more' — догрузка порции
   timer: null,
   focus: '',
+  // История грузится порциями: сколько уже загружено, какая порция и есть ли
+  // ещё. При прокрутке к низу панель просит следующую заранее.
+  page: 200,
+  skip: 0,
+  hasMore: true,
+  more: false,
+  moreError: '',
   // Открытость только что переключили: пока сервер не подтвердил, старое
   // состояние из списка агентов не должно закрыть панель обратно.
   pending: null,
@@ -216,6 +224,11 @@ function syncGitSession() {
   gitPanel.loaded = false;
   gitPanel.focus = '';
   gitPanel.collapsed.clear();
+  gitPanel.reqMode = '';
+  gitPanel.skip = 0;
+  gitPanel.hasMore = true;
+  gitPanel.more = false;
+  gitPanel.moreError = '';
   clearGitDetail();
   $('git-body').replaceChildren();
   renderGitTitle();
@@ -261,34 +274,117 @@ function loadCommits() {
   const id = String(++cmdSeq);
   clearTimeout(gitPanel.timer);
   gitPanel.req = id;
+  gitPanel.reqMode = 'replace';
   gitPanel.loading = true;
   gitPanel.error = '';
+  gitPanel.more = false;
+  gitPanel.moreError = '';
+  gitPanel.skip = 0;
+  gitPanel.hasMore = true;
   gitPanel.timer = setTimeout(() => {
     if (gitPanel.req !== id) return;
     gitPanel.req = '';
+    gitPanel.reqMode = '';
     gitPanel.loading = false;
     gitPanel.error = 'Агент не ответил.';
     renderGitList();
   }, GIT_TIMEOUT);
-  if (!send({ t: 'commits', id, agent: gitPanel.agent, session: gitPanel.session })) {
+  if (
+    !send({
+      t: 'commits',
+      id,
+      agent: gitPanel.agent,
+      session: gitPanel.session,
+      limit: gitPanel.page,
+      skip: 0,
+    })
+  ) {
     clearTimeout(gitPanel.timer);
     gitPanel.timer = null;
     gitPanel.req = '';
+    gitPanel.reqMode = '';
     gitPanel.loading = false;
     gitPanel.error = 'Нет соединения с панелью.';
   }
   renderGitList();
 }
 
+// Следующая порция истории: панель просит её при прокрутке к низу, заранее, а
+// не когда список уже кончился на экране.
+function loadMoreCommits() {
+  if (!gitPanel.agent || !gitPanel.session) return;
+  if (gitPanel.loading || gitPanel.more || !gitPanel.hasMore) return;
+  const id = String(++cmdSeq);
+  clearTimeout(gitPanel.timer);
+  gitPanel.req = id;
+  gitPanel.reqMode = 'more';
+  gitPanel.more = true;
+  gitPanel.moreError = '';
+  gitPanel.timer = setTimeout(() => {
+    if (gitPanel.req !== id) return;
+    gitPanel.req = '';
+    gitPanel.reqMode = '';
+    gitPanel.more = false;
+    gitPanel.hasMore = false;
+    gitPanel.moreError = 'Агент не ответил.';
+    renderGitList();
+  }, GIT_TIMEOUT);
+  if (
+    !send({
+      t: 'commits',
+      id,
+      agent: gitPanel.agent,
+      session: gitPanel.session,
+      limit: gitPanel.page,
+      skip: gitPanel.commits.length,
+    })
+  ) {
+    clearTimeout(gitPanel.timer);
+    gitPanel.timer = null;
+    gitPanel.req = '';
+    gitPanel.reqMode = '';
+    gitPanel.more = false;
+    gitPanel.hasMore = false;
+    gitPanel.moreError = 'Нет соединения с панелью.';
+  }
+  renderGitList();
+}
+
 function onCommits(msg) {
   if (!gitPanel.req || msg.id !== gitPanel.req) return false;
+  const mode = gitPanel.reqMode;
   clearTimeout(gitPanel.timer);
   gitPanel.timer = null;
   gitPanel.req = '';
+  gitPanel.reqMode = '';
   gitPanel.loading = false;
+  gitPanel.more = false;
+  const list = Array.isArray(msg.commits) ? msg.commits : [];
+  // Догрузка: старое не трогаем, новое дописываем без повторов (за время
+  // чтения в репозитории могли появиться коммиты, и страницы сдвинулись).
+  if (mode === 'more') {
+    if (msg.error) {
+      gitPanel.hasMore = false;
+      gitPanel.moreError = msg.error;
+    } else {
+      const seen = new Set(gitPanel.commits.map((c) => String(c.hash || '')));
+      for (const commit of list) {
+        const hash = String(commit.hash || '');
+        if (!hash || seen.has(hash)) continue;
+        seen.add(hash);
+        gitPanel.commits.push(commit);
+      }
+      gitPanel.hasMore = list.length >= gitPanel.page;
+      gitPanel.skip = gitPanel.commits.length;
+    }
+    renderGitList();
+    return true;
+  }
   gitPanel.error = msg.error || '';
   gitPanel.loaded = !msg.error;
-  gitPanel.commits = Array.isArray(msg.commits) ? msg.commits : [];
+  gitPanel.commits = list;
+  gitPanel.skip = gitPanel.commits.length;
+  gitPanel.hasMore = !msg.error && list.length >= gitPanel.page;
   if (msg.branch) gitPanel.branch = msg.branch;
   if (gitPanel.error) {
     // Историю не прочитали: и подробностям прежнего коммита места нет.
@@ -309,10 +405,19 @@ function onCommits(msg) {
 // Команда не дошла до агента (нет в сети): ответ приходит как ошибка сервера.
 function onCommitsError(id, error) {
   if (!gitPanel.req || id !== gitPanel.req) return false;
+  const mode = gitPanel.reqMode;
   clearTimeout(gitPanel.timer);
   gitPanel.timer = null;
   gitPanel.req = '';
+  gitPanel.reqMode = '';
   gitPanel.loading = false;
+  gitPanel.more = false;
+  if (mode === 'more') {
+    gitPanel.hasMore = false;
+    gitPanel.moreError = error || 'Не удалось догрузить историю.';
+    renderGitList();
+    return true;
+  }
   gitPanel.error = error || 'Не удалось прочитать историю.';
   gitPanel.focus = '';
   clearGitDetail();
@@ -527,6 +632,9 @@ function renderGitList() {
   const list = box.parentElement;
   const hadFocus = box.contains(document.activeElement);
   const focusHash = gitPanel.focus;
+  // Пересборка не должна возвращать список к началу: при догрузке порции
+  // человек остаётся там, где читал.
+  const scrollTop = box.scrollTop;
   box.replaceChildren();
   // Ширину колонки графа задаёт самая длинная цепочка дорожек в истории.
   if (list) list.style.setProperty('--git-graph', '0px');
@@ -544,6 +652,8 @@ function renderGitList() {
     gitPanel.commits.forEach((commit, i) =>
       box.append(renderGitCommit(commit, i, graph.rows[i], width)),
     );
+    if (gitPanel.more) box.append(el('div', 'git-note', 'Загрузка…'));
+    else if (gitPanel.moreError) box.append(el('div', 'git-note error', gitPanel.moreError));
   }
 
   if (!box.querySelector('.git-commit[tabindex="0"]')) {
@@ -552,6 +662,7 @@ function renderGitList() {
   }
   if (hadFocus) gitRow(focusHash)?.focus();
   markGitFocus();
+  box.scrollTop = scrollTop;
 }
 
 function renderGitCommit(commit, index, laneRow, graphWidth) {
@@ -1103,6 +1214,13 @@ function onGitKey(e) {
 $('git-btn').addEventListener('click', toggleGitPanel);
 $('git-refresh').addEventListener('click', loadCommits);
 $('git-close').addEventListener('click', () => hideGitPanel(true));
+// Догрузка истории: у нижнего края просим следующую порцию заранее, чтобы к
+// моменту прокрутки коммиты уже были на месте.
+$('git-body').addEventListener('scroll', () => {
+  if (!gitPanel.shown || gitPanel.loading || gitPanel.more || !gitPanel.hasMore) return;
+  const box = $('git-body');
+  if (box.scrollTop + box.clientHeight >= box.scrollHeight - 160) loadMoreCommits();
+});
 // Ширину панели подробностей тянут мышью или меняют стрелками с клавиатуры;
 // двойной щелчок возвращает ширину по умолчанию.
 $('git-split').addEventListener('pointerdown', startGitResize);
@@ -1155,6 +1273,11 @@ function resetGitView() {
   gitPanel.loaded = false;
   gitPanel.focus = '';
   gitPanel.collapsed.clear();
+  gitPanel.reqMode = '';
+  gitPanel.skip = 0;
+  gitPanel.hasMore = true;
+  gitPanel.more = false;
+  gitPanel.moreError = '';
   clearGitDetail();
   $('git-body').replaceChildren();
   $('git-branch').textContent = '';

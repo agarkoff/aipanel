@@ -1828,12 +1828,14 @@ pub enum ServerMsg {
         state: FilesState,
     },
     /// Прислать историю коммитов репозитория сессии `session` — `limit`
-    /// последних, считая от HEAD. Ответ — `AgentMsg::Commits`.
+    /// последних, считая от HEAD, пропустив `skip` новых. Ответ — `AgentMsg::Commits`.
     Commits {
         id: String,
         session: String,
         #[serde(default)]
         limit: u32,
+        #[serde(default)]
+        skip: u32,
     },
     /// Открыть (`open`) или закрыть панель Git у сессии `session` и задать
     /// ширину подробностей (`width`, 0 — по умолчанию). Ответа нет: состояние

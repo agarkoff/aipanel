@@ -24,20 +24,24 @@ pub struct Log {
     pub commits: Vec<CommitInfo>,
 }
 
-/// История коммитов каталога `cwd` — не больше `limit` (и `MAX_COMMITS`).
-pub fn log(cwd: &str, limit: u32) -> Result<Log, String> {
+/// История коммитов каталога `cwd` — не больше `limit` (и `MAX_COMMITS`),
+/// пропустив `skip` новых: панель докручивает историю порциями.
+pub fn log(cwd: &str, limit: u32, skip: u32) -> Result<Log, String> {
     if cwd.trim().is_empty() {
         return Err("у сессии нет каталога".into());
     }
     let limit = usize::try_from(limit).unwrap_or(MAX_COMMITS).clamp(1, MAX_COMMITS);
     let pretty = format!("%H{FIELD}%h{FIELD}%an{FIELD}%ct{FIELD}%D{FIELD}%P{FIELD}%s{RECORD}");
     let max = format!("--max-count={limit}");
+    let from = format!("--skip={skip}");
     let format = format!("--pretty=format:{pretty}");
     // `--all` — история всех веток (и тегов), как «All branches» в IDEA: в
     // списке видно и то, что ещё не влито в текущую ветку.
     let out = git(
         cwd,
-        &["log", "--no-color", "--all", "--date=unix", &max, &format],
+        &[
+            "log", "--no-color", "--all", "--date=unix", &max, &from, &format,
+        ],
     );
     let branch = git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"])
         .map(|s| s.trim().to_owned())
@@ -671,7 +675,7 @@ mod tests {
             "Первый коммит",
         ]);
 
-        let mut history = log(cwd, 10).unwrap();
+        let mut history = log(cwd, 10, 0).unwrap();
         assert_eq!(history.branch, "master");
         assert_eq!(history.commits.len(), 1);
         assert_eq!(history.commits[0].subject, "Первый коммит");
@@ -695,7 +699,7 @@ mod tests {
             "-m",
             "Боковой",
         ]);
-        history = log(cwd, 10).unwrap();
+        history = log(cwd, 10, 0).unwrap();
         assert_eq!(history.branch, "side");
         assert_eq!(history.commits.len(), 2);
         let side = history.commits.iter().find(|c| c.subject == "Боковой").unwrap();
@@ -703,6 +707,10 @@ mod tests {
         // Родитель — коммит master, он тоже в истории (порядок при равных
         // секундах не гарантирован, поэтому ищем по хешу).
         assert!(history.commits.iter().any(|c| c.hash == side.parents[0]));
+        // Порция со сдвигом: вторая страница истории — один старый коммит.
+        let older = log(cwd, 10, 1).unwrap();
+        assert_eq!(older.commits.len(), 1);
+        assert_ne!(older.commits[0].hash, history.commits[0].hash);
         let _ = std::fs::remove_dir_all(&base);
     }
 
