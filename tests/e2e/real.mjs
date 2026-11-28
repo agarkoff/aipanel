@@ -744,7 +744,8 @@ enabled = false
            const text = document.querySelector('#git-body')?.innerText || '';
            return text.includes(${JSON.stringify(GIT_SUBJECT)})
              && document.getElementById('git-branch')?.textContent === 'master'
-             && !!document.querySelector('#git-body .git-graph svg circle');
+             && !!document.querySelector('#git-body .git-graph svg')
+             && !!document.querySelector('#git-body .git-dot');
          })()`,
         15000,
       ),
