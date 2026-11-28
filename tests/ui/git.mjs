@@ -289,6 +289,24 @@ const stub = `
           truncated: false,
           error: null,
         });
+      } else if (msg.t === 'commit_file') {
+        this.emit({
+          t: 'commit_file',
+          id: msg.id,
+          text: 'fn line1() {}\\n',
+          truncated: false,
+          error: null,
+        });
+      } else if (msg.t === 'definition') {
+        this.emit({
+          t: 'definition',
+          id: msg.id,
+          name: msg.name,
+          definitions: msg.name === 'line1'
+            ? [{ path: 'src/lib.rs', line: 1, column: 1, name: 'line1', kind: 'function' }]
+            : [],
+          error: null,
+        });
       } else if (msg.t === 'git_state_set') {
         state.sessions = state.sessions.filter((key) => key !== msg.session);
         if (msg.open) state.sessions.push(msg.session);
@@ -418,7 +436,8 @@ const pageErrors = [];
 ws.onmessage = (ev) => {
   const msg = JSON.parse(ev.data);
   if (msg.method === 'Runtime.exceptionThrown') {
-    pageErrors.push(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text);
+    const d = msg.params.exceptionDetails;
+    pageErrors.push(`${d.url || ''}:${d.lineNumber}:${d.columnNumber} ${d.exception?.description || d.text}`);
   }
   if (msg.id && pending.has(msg.id)) {
     const p = pending.get(msg.id);
@@ -446,6 +465,32 @@ async function waitFor(expression, ms = 5000) {
     await sleep(50);
   }
   return false;
+}
+
+// Клик по слову в тексте файла или диффа: координаты берутся из диапазона.
+async function clickWord(word, occurrence = 0) {
+  return evaluate(`(() => {
+    const body = document.getElementById('file-body');
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    let node;
+    let seen = 0;
+    while ((node = walker.nextNode())) {
+      const at = node.data.indexOf(${JSON.stringify(word)});
+      if (at < 0) continue;
+      if (seen++ < ${occurrence}) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + ${JSON.stringify(word)}.length);
+      const rect = range.getBoundingClientRect();
+      node.parentElement.dispatchEvent(new MouseEvent('click', {
+        bubbles: true,
+        clientX: rect.left + 2,
+        clientY: rect.top + rect.height / 2,
+      }));
+      return true;
+    }
+    return false;
+  })()`);
 }
 
 // ---------------------------------------------------------------- проверки
@@ -976,6 +1021,32 @@ try {
     tab.click();
     return true;
   })()`);
+  await sleep(120);
+
+  // Клик по имени в диффе ищет объявление в версии коммита и открывает файл
+  // той версии, а не рабочую копию.
+  await clickWord('line1');
+  await sleep(250);
+  const snapshot = await evaluate(`(() => {
+    const asked = window.__sent.filter((m) => m.t === 'definition').map((m) => [m.name, m.line, m.commit]);
+    const tab = document.querySelector('#file-tabs .file-tab.active');
+    return {
+      asked,
+      tab: tab?.textContent.trim(),
+      text: document.getElementById('file-body')?.innerText || '',
+    };
+  })()`);
+  check(
+    'клик в диффе спросил определение в версии коммита',
+    JSON.stringify(snapshot.asked[0]) === JSON.stringify(['line1', 1, H0]),
+    snapshot.asked,
+  );
+  check(
+    'файл из коммита открылся вкладкой той версии',
+    snapshot.tab === 'lib.rs · HEAD' && snapshot.text.includes('fn line1'),
+    snapshot,
+  );
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
   await sleep(120);
 
   await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);

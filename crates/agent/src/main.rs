@@ -662,6 +662,7 @@ impl Agent {
                 path,
                 name,
                 line,
+                commit,
             } => {
                 // Разбор файлов — на диске и в дереве, поэтому в отдельной
                 // задаче: цикл сообщений агента не должен ждать.
@@ -669,40 +670,71 @@ impl Agent {
                 let out = self.out.clone();
                 let index = Arc::clone(&self.symbols);
                 tokio::task::spawn_blocking(move || {
-                    let msg = match cwd.as_deref() {
-                        Some(cwd) => match index.find(cwd, &path, &name, line) {
-                            Ok(definitions) => AgentMsg::Definition {
-                                id,
-                                name,
-                                definitions: definitions
-                                    .into_iter()
-                                    .map(|d| aipanel_proto::DefinitionInfo {
-                                        path: d.path,
-                                        line: d.line,
-                                        column: d.column,
-                                        name: d.name,
-                                        kind: d.kind.to_owned(),
-                                    })
-                                    .collect(),
-                                error: None,
-                            },
-                            Err(e) => AgentMsg::Definition {
-                                id,
-                                name,
-                                definitions: Vec::new(),
-                                error: Some(e),
-                            },
+                    let found = match cwd.as_deref() {
+                        Some(cwd) if commit.is_empty() => index.find(cwd, &path, &name, line),
+                        Some(cwd) => index.find_at(cwd, &commit, &path, &name, line),
+                        None => Err("каталог сессии неизвестен".to_string()),
+                    };
+                    let msg = match found {
+                        Ok(definitions) => AgentMsg::Definition {
+                            id,
+                            name,
+                            definitions: definitions
+                                .into_iter()
+                                .map(|d| aipanel_proto::DefinitionInfo {
+                                    path: d.path,
+                                    line: d.line,
+                                    column: d.column,
+                                    name: d.name,
+                                    kind: d.kind.to_owned(),
+                                })
+                                .collect(),
+                            error: None,
                         },
-                        None => AgentMsg::Definition {
+                        Err(e) => AgentMsg::Definition {
                             id,
                             name,
                             definitions: Vec::new(),
-                            error: Some("каталог сессии неизвестен".into()),
+                            error: Some(e),
                         },
                     };
                     let _ = out.send(msg);
                     // Кэш разбора — на диск, но уже после ответа панели.
                     index.flush();
+                });
+            }
+            ServerMsg::CommitFile {
+                id,
+                session,
+                hash,
+                path,
+            } => {
+                let cwd = self.cwds.lock().unwrap().get(&session).cloned();
+                let out = self.out.clone();
+                tokio::task::spawn_blocking(move || {
+                    let msg = match cwd.as_deref() {
+                        Some(cwd) => match git::file_at(cwd, &hash, &path) {
+                            Ok(file) => AgentMsg::CommitFile {
+                                id,
+                                text: file.text,
+                                truncated: file.truncated,
+                                error: None,
+                            },
+                            Err(e) => AgentMsg::CommitFile {
+                                id,
+                                text: String::new(),
+                                truncated: false,
+                                error: Some(e),
+                            },
+                        },
+                        None => AgentMsg::CommitFile {
+                            id,
+                            text: String::new(),
+                            truncated: false,
+                            error: Some("каталог сессии неизвестен".into()),
+                        },
+                    };
+                    let _ = out.send(msg);
                 });
             }
             ServerMsg::Files { id, session, path } => {

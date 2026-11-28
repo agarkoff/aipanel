@@ -359,7 +359,8 @@ pub(crate) enum BrowserMsg {
         orig: String,
     },
     /// Найти определение символа `name`, на который нажали в файле `path` —
-    /// для перехода к объявлению. Ответ — `definition`.
+    /// для перехода к объявлению. `commit` — версия файла (клик по диффу), пусто
+    /// — рабочая копия. Ответ — `definition`.
     Definition {
         id: String,
         agent: String,
@@ -368,6 +369,17 @@ pub(crate) enum BrowserMsg {
         name: String,
         #[serde(default)]
         line: u32,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        commit: String,
+    },
+    /// Содержимое файла `path` в коммите `hash` — для вкладки файла из диффа.
+    /// Ответ — `commit_file`.
+    CommitFile {
+        id: String,
+        agent: String,
+        session: String,
+        hash: String,
+        path: String,
     },
     /// Открыть (`open`) или закрыть нижнюю панель Git у сессии `session` и
     /// задать ширину панели подробностей (`width`, 0 — по умолчанию). Состояние
@@ -1016,6 +1028,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             path,
             name,
             line,
+            commit,
         } => {
             if !valid_session(&session) {
                 reply(&inner, browser, &id, "некорректная сессия");
@@ -1024,6 +1037,10 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             // Путь и имя уходят агенту, который читает файл с диска.
             if !valid_file_path(&path) || !valid_symbol_name(&name) {
                 reply(&inner, browser, &id, "некорректное имя или путь");
+                return;
+            }
+            if !commit.is_empty() && !aipanel_proto::valid_commit_hash(&commit) {
+                reply(&inner, browser, &id, "некорректный хеш коммита");
                 return;
             }
             let cmd = format!("{browser}:{}", inner.id());
@@ -1039,6 +1056,41 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     path,
                     name,
                     line,
+                    commit,
+                },
+            );
+        }
+        BrowserMsg::CommitFile {
+            id,
+            agent,
+            session,
+            hash,
+            path,
+        } => {
+            if !valid_session(&session) {
+                reply(&inner, browser, &id, "некорректная сессия");
+                return;
+            }
+            if !aipanel_proto::valid_commit_hash(&hash) {
+                reply(&inner, browser, &id, "некорректный хеш коммита");
+                return;
+            }
+            if !valid_diff_path(&path) {
+                reply(&inner, browser, &id, "некорректный путь файла");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::CommitFile {
+                    id: cmd,
+                    session,
+                    hash,
+                    path,
                 },
             );
         }

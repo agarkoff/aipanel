@@ -36,7 +36,8 @@ const fileTabs = [];
 let fileTab = ''; // id активной вкладки, '' — ничего не открыто
 const fileReqs = new Map(); // id команды -> { path, agent, session, tab, timer }
 const diffReqs = new Map(); // то же для патчей коммита
-const defReqs = new Map(); // id команды -> { tab, word, line, x, y, timer }
+const commitFileReqs = new Map(); // то же для файлов из коммита
+const defReqs = new Map(); // id команды -> { tab, word, line, commit, label, x, y, timer }
 let diffMode = 'unified'; // 'unified' | 'split'
 let defMenu = null; // открытый список объявлений
 let defNoteTimer = null;
@@ -44,7 +45,7 @@ let defNoteTimer = null;
 // Путь активного файла (для отметок в дереве): у диффа своего места в дереве нет.
 function activeFilePath() {
   const tab = findFileTab(fileTab);
-  return tab && tab.kind !== 'diff' ? tab.path : '';
+  return tab && tab.kind === 'file' ? tab.path : '';
 }
 
 // Системные значки типов файлов. В списке каталога приходит только ключ
@@ -292,7 +293,7 @@ function filesRow(path) {
 }
 
 function isFileOpened(path) {
-  return fileTabs.some((tab) => tab.kind !== 'diff' && tab.path === path);
+  return fileTabs.some((tab) => tab.kind === 'file' && tab.path === path);
 }
 
 function fmtFileSize(bytes) {
@@ -819,6 +820,94 @@ function onCommitDiffError(id, error) {
   return true;
 }
 
+// Файл из коммита — версия той ветки, по которой сделан клик в диффе, а не
+// рабочая копия. Вкладка только для чтения, но по именам в ней тоже можно
+// ходить к определениям — в той же версии.
+function openFileAtCommit(hash, path, line, label) {
+  if (!selected || !hash || !path) return;
+  if (subDrawer) closeSubDrawer();
+  const id = `commit:${hash}:${path}`;
+  let tab = findFileTab(id);
+  if (!tab) {
+    tab = {
+      id,
+      kind: 'snapshot',
+      hash,
+      path,
+      label: label || String(hash).slice(0, 7),
+      name: baseName(path),
+      agent: filesPanel.agent,
+      session: filesPanel.session,
+      text: '',
+      size: 0,
+      truncated: false,
+      error: '',
+      loading: false,
+      loaded: false,
+      box: null,
+    };
+    fileTabs.push(tab);
+  }
+  fileTab = id;
+  tab.gotoLine = Number(line) || 0;
+  showFileView();
+  renderFileTabs();
+  renderFileBody();
+  if (!tab.loaded && !tab.loading) loadCommitFile(tab);
+  if (filesPanel.shown && !filesColumn()) hideFilesPanel(true);
+}
+
+function loadCommitFile(tab) {
+  const id = String(++cmdSeq);
+  tab.loading = true;
+  tab.error = '';
+  const timer = setTimeout(() => {
+    if (!commitFileReqs.has(id)) return;
+    commitFileReqs.delete(id);
+    tab.loading = false;
+    tab.error = 'Агент не ответил.';
+    if (tab.id === fileTab) renderFileBody();
+  }, FILES_TIMEOUT);
+  commitFileReqs.set(id, { tab, timer });
+  if (!send({ t: 'commit_file', id, agent: tab.agent, session: tab.session, hash: tab.hash, path: tab.path })) {
+    commitFileReqs.delete(id);
+    clearTimeout(timer);
+    tab.loading = false;
+    tab.error = 'Нет соединения с панелью.';
+    if (tab.id === fileTab) renderFileBody();
+  }
+}
+
+function onCommitFile(msg) {
+  const req = commitFileReqs.get(msg.id);
+  if (!req) return false;
+  commitFileReqs.delete(msg.id);
+  clearTimeout(req.timer);
+  const tab = req.tab;
+  if (findFileTab(tab.id) !== tab) return true;
+  tab.loading = false;
+  tab.error = msg.error || '';
+  tab.text = msg.error ? '' : String(msg.text || '');
+  tab.size = tab.text.length;
+  tab.truncated = Boolean(msg.truncated);
+  tab.loaded = !msg.error;
+  if (tab.id === fileTab) renderFileBody();
+  return true;
+}
+
+function onCommitFileError(id, error) {
+  const req = commitFileReqs.get(id);
+  if (!req) return false;
+  commitFileReqs.delete(id);
+  clearTimeout(req.timer);
+  const tab = req.tab;
+  if (findFileTab(tab.id) !== tab) return true;
+  tab.loading = false;
+  tab.error = error || 'Не удалось прочитать файл из коммита.';
+  if (tab.id === fileTab) renderFileBody();
+  return true;
+}
+
 function showFileView() {
   $('file-view').hidden = false;
   syncFilesLayout();
@@ -847,6 +936,8 @@ function clearFileRequests() {
   fileReqs.clear();
   for (const req of diffReqs.values()) clearTimeout(req.timer);
   diffReqs.clear();
+  for (const req of commitFileReqs.values()) clearTimeout(req.timer);
+  commitFileReqs.clear();
   for (const req of defReqs.values()) clearTimeout(req.timer);
   defReqs.clear();
   closeDefMenu();
@@ -867,6 +958,11 @@ function closeFileTab(id) {
     if (req.tab !== closing) continue;
     clearTimeout(req.timer);
     diffReqs.delete(reqId);
+  }
+  for (const [reqId, req] of commitFileReqs) {
+    if (req.tab !== closing) continue;
+    clearTimeout(req.timer);
+    commitFileReqs.delete(reqId);
   }
   for (const [reqId, req] of defReqs) {
     if (req.tab !== closing) continue;
@@ -932,10 +1028,11 @@ function renderFileTabs() {
     row.setAttribute('role', 'tab');
     row.setAttribute('aria-selected', String(on));
     row.tabIndex = on ? 0 : -1;
-    row.title = tab.kind === 'diff' ? `${tab.hash} · ${tab.path}` : tab.path;
+    row.title = tab.kind === 'file' ? tab.path : `${tab.hash} · ${tab.path}`;
     row.dataset.id = tab.id;
-    // У диффа ссылка на коммит стоит в имени вкладки: строки над патчем нет.
-    row.append(el('span', 'file-tab-name', tab.kind === 'diff' ? `${tab.name} · ${tab.label}` : tab.name));
+    // У диффа и файла из коммита ссылка на коммит стоит в имени вкладки.
+    const title = tab.kind === 'file' ? tab.name : `${tab.name} · ${tab.label}`;
+    row.append(el('span', 'file-tab-name', title));
     const close = el('button', 'file-tab-x');
     close.type = 'button';
     close.setAttribute('aria-label', `Закрыть ${tab.name}`);
@@ -1011,7 +1108,7 @@ function renderFileBody() {
   } else {
     meta.hidden = false;
     const parts = [tab.path];
-    if (tab.size) {
+    if (tab.kind === 'file' && tab.size) {
       parts.push(tab.truncated ? `${fmtFileSize(tab.size)}, показано начало` : fmtFileSize(tab.size));
     }
     meta.textContent = parts.join(' · ');
@@ -1019,7 +1116,11 @@ function renderFileBody() {
   }
 
   if (tab.loading || !tab.loaded) {
-    const text = tab.kind === 'diff' ? 'Загрузка патча…' : 'Загрузка файла…';
+    const text = tab.kind === 'diff'
+      ? 'Загрузка патча…'
+      : tab.kind === 'snapshot'
+        ? 'Загрузка файла из коммита…'
+        : 'Загрузка файла…';
     body.replaceChildren(el('div', 'empty', tab.error || text));
     if (tab.error) body.lastChild.classList.add('error');
     return;
@@ -1304,7 +1405,9 @@ function fileWordAt(tab, x, y) {
 function requestDefinition(tab, word, line, x, y) {
   closeDefMenu();
   const id = String(++cmdSeq);
-  const req = { tab, word, line, x, y, slow: 0, timer: 0 };
+  const commit = tab.kind === 'file' ? '' : tab.hash || '';
+  const label = tab.kind === 'file' ? '' : tab.label || '';
+  const req = { tab, word, line, commit, label, x, y, slow: 0, timer: 0 };
   req.slow = setTimeout(() => {
     if (defReqs.has(id)) showDefNote(x, y, 'Ищем определение…', 60000);
   }, 250);
@@ -1324,6 +1427,7 @@ function requestDefinition(tab, word, line, x, y) {
       path: tab.path,
       name: word,
       line,
+      commit,
     })
   ) {
     defReqs.delete(id);
@@ -1352,7 +1456,7 @@ function onDefinition(msg) {
   if (!defs.length) {
     showDefNote(req.x, req.y, 'Определение не найдено.');
   } else if (defs.length === 1) {
-    gotoDefinition(defs[0]);
+    gotoDefinition(defs[0], req.commit, req.label);
   } else {
     showDefMenu(defs, req);
   }
@@ -1369,15 +1473,20 @@ function onDefinitionError(id, error) {
 }
 
 // Переход: файл открывается вкладкой (или берётся уже открытая) и прокручивается
-// к строке объявления с короткой подсветкой.
-function gotoDefinition(def) {
+// к строке объявления с короткой подсветкой. Из диффа и файла коммита — версия
+// того же коммита, а не рабочая копия.
+function gotoDefinition(def, commit, label) {
   closeDefMenu();
   if (!def || !def.path) return;
   const path = String(def.path);
+  const line = Number(def.line) || 0;
+  if (commit) {
+    openFileAtCommit(String(commit), path, line, String(label || ''));
+    return;
+  }
   openFile(path);
   const tab = findFileTab(path);
   if (!tab) return;
-  const line = Number(def.line) || 0;
   tab.gotoLine = line;
   if (tab.loaded) scrollTabToLine(tab, line);
 }
@@ -1420,7 +1529,7 @@ function showDefMenu(defs, req) {
       el('span', 'def-where', where),
     );
     item.title = where;
-    item.addEventListener('click', () => gotoDefinition(def));
+    item.addEventListener('click', () => gotoDefinition(def, req.commit, req.label));
     menu.append(item);
   }
   menu.addEventListener('keydown', (e) => {

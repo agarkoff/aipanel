@@ -84,6 +84,9 @@ struct Cached {
 /// `store`, кэш переживает перезапуск агента.
 pub struct Index {
     files: Mutex<HashMap<PathBuf, Cached>>,
+    /// Разбор файлов из коммитов: ключ (хеш, путь). Коммит неизменен, поэтому
+    /// записи не устаревают и проверять время не нужно.
+    commits: Mutex<HashMap<(String, String), Arc<FileData>>>,
     store: Option<PathBuf>,
     dirty: AtomicBool,
 }
@@ -92,6 +95,7 @@ impl Default for Index {
     fn default() -> Self {
         Self {
             files: Mutex::new(HashMap::new()),
+            commits: Mutex::new(HashMap::new()),
             store: None,
             dirty: AtomicBool::new(false),
         }
@@ -104,6 +108,7 @@ impl Index {
     pub fn open(store: &Path) -> Self {
         let index = Self {
             files: Mutex::new(HashMap::new()),
+            commits: Mutex::new(HashMap::new()),
             store: Some(store.to_path_buf()),
             dirty: AtomicBool::new(false),
         };
@@ -298,6 +303,105 @@ impl Index {
         hits.dedup_by(|a, b| a.path == b.path && a.line == b.line);
         hits.truncate(MAX_DEFINITIONS);
         Ok(hits)
+    }
+
+    /// Определения символа в файле из коммита `hash` — для клика по строке
+    /// диффа: объявление ищется в той версии проекта, а не в рабочей копии.
+    pub fn find_at(
+        &self,
+        cwd: &str,
+        hash: &str,
+        path: &str,
+        name: &str,
+        line: u32,
+    ) -> Result<Vec<Definition>, String> {
+        let name = name.trim();
+        if !is_ident(name) {
+            return Err("некорректное имя символа".into());
+        }
+        if !aipanel_proto::valid_commit_hash(hash) {
+            return Err("некорректный хеш коммита".into());
+        }
+        let path = path.trim_start_matches('/');
+        if !safe_rel_path(path) {
+            return Err("некорректный путь файла".into());
+        }
+        let data = self.blob(cwd, hash, path)?;
+        let mut local: Vec<Definition> = data
+            .defs
+            .iter()
+            .filter(|d| d.name == name)
+            .map(|d| Definition {
+                path: path.to_owned(),
+                line: d.line,
+                column: d.column,
+                name: d.name.clone(),
+                kind: d.kind,
+            })
+            .collect();
+        if !local.is_empty() {
+            local.sort_by_key(|d| (d.line > line && line > 0, d.line.abs_diff(line)));
+            local.truncate(MAX_DEFINITIONS);
+            return Ok(local);
+        }
+
+        let mut hits = Vec::new();
+        for candidate in crate::git::grep_name(cwd, hash, name) {
+            if hits.len() >= MAX_HITS {
+                break;
+            }
+            if !safe_rel_path(&candidate) {
+                continue;
+            }
+            let Ok(file) = self.blob(cwd, hash, &candidate) else {
+                continue;
+            };
+            for def in file.defs.iter().filter(|d| d.name == name) {
+                hits.push(Definition {
+                    path: candidate.clone(),
+                    line: def.line,
+                    column: def.column,
+                    name: def.name.clone(),
+                    kind: def.kind,
+                });
+            }
+        }
+        let imports = &data.imports;
+        hits.sort_by(|a, b| {
+            rank(&a.path, imports)
+                .cmp(&rank(&b.path, imports))
+                .then_with(|| a.path.cmp(&b.path))
+                .then_with(|| a.line.cmp(&b.line))
+        });
+        hits.dedup_by(|a, b| a.path == b.path && a.line == b.line);
+        hits.truncate(MAX_DEFINITIONS);
+        Ok(hits)
+    }
+
+    /// Разобранный файл из коммита: содержимое берётся у git, разбор кэшируется
+    /// по (хеш, путь) — коммит не меняется.
+    fn blob(&self, cwd: &str, hash: &str, path: &str) -> Result<Arc<FileData>, String> {
+        let key = (hash.to_ascii_lowercase(), path.to_owned());
+        {
+            let commits = self.commits.lock().unwrap();
+            if let Some(data) = commits.get(&key) {
+                return Ok(Arc::clone(data));
+            }
+        }
+        let file = crate::git::file_at(cwd, hash, path)?;
+        if file.text.chars().count() > usize::try_from(MAX_FILE_BYTES).unwrap_or(usize::MAX) {
+            return Err("файл слишком большой".into());
+        }
+        let Some((lang, language)) = lang_of(Path::new(path)) else {
+            return Err("язык файла не поддерживается".into());
+        };
+        let data = Arc::new(parse_source(&file.text, lang, &language, path));
+        let mut commits = self.commits.lock().unwrap();
+        if commits.len() > 2000 {
+            commits.clear();
+        }
+        commits.insert(key, Arc::clone(&data));
+        Ok(data)
     }
 
     fn walk(
@@ -797,6 +901,15 @@ fn rel_path(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// Путь из git grep: относительный, без выхода из репозитория.
+fn safe_rel_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.chars().count() <= 4096
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && !path.split('/').any(|part| part.is_empty() || part == "..")
+}
+
 /// Имя файла без каталога и расширения: `src/Foo.java` → `Foo`.
 fn stem(path: &str) -> &str {
     path.rsplit('/')
@@ -1147,6 +1260,69 @@ mod tests {
             .unwrap();
         assert_eq!(got.len(), 2, "{got:?}");
         assert_eq!(got[0].path, "src/lib.ts", "импорт первым: {got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finds_definition_in_commit_tree_not_worktree() {
+        if std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return; // без git проверять нечего
+        }
+        let dir = temp_dir("commit");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn compute() -> i32 { 1 }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/main.rs"),
+            "fn main() { compute(); }\n",
+        )
+        .unwrap();
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", &dir)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        run(&["init", "-q", "-b", "master"]);
+        run(&["add", "-A"]);
+        run(&["-c", "user.name=Тест", "-c", "user.email=t@e.ru", "commit", "-q", "-m", "Первый"]);
+        let hash = run(&["rev-parse", "HEAD"]);
+
+        // Рабочая копия ушла вперёд: в коммите объявление есть, в файле — нет.
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn other() -> i32 { 2 }\n",
+        )
+        .unwrap();
+
+        let index = Index::default();
+        let got = index
+            .find_at(dir.to_str().unwrap(), &hash, "src/main.rs", "compute", 1)
+            .unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].path, "src/lib.rs");
+        assert_eq!(got[0].line, 1);
+        assert!(index
+            .find_at(dir.to_str().unwrap(), &hash, "src/main.rs", "other", 1)
+            .unwrap()
+            .is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

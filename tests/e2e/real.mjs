@@ -910,6 +910,48 @@ enabled = false
         5000,
       ),
     );
+
+    // Клик по имени в диффе ищет объявление в версии коммита и открывает файл
+    // той версии (вкладка `commit:`), а не рабочую копию.
+    const defsFile = await evaluate(`(() => {
+      const row = [...document.querySelectorAll('#git-detail .git-file')]
+        .find((r) => r.querySelector('.git-file-name')?.textContent === 'defs.rs');
+      if (row) row.click();
+      return !!row;
+    })()`);
+    check('Git: в подробностях есть defs.rs', defsFile);
+    check(
+      'Git: дифф defs.rs открылся',
+      await waitFor(
+        `(() => {
+           const tab = document.querySelector('#file-tabs .file-tab.active');
+           const text = document.getElementById('file-body')?.innerText || '';
+           return !!tab && tab.textContent.includes('defs.rs') && text.includes('target');
+         })()`,
+        15000,
+      ),
+    );
+    // Второе вхождение `target` — вызов в `caller`, а не объявление.
+    await clickWord('target', 1);
+    check(
+      'переход из диффа открыл файл версии коммита',
+      await waitFor(
+        `(() => {
+           const tab = document.querySelector('#file-tabs .file-tab.active');
+           const lines = [...document.querySelectorAll('#file-body .code-line')];
+           const flash = document.querySelector('#file-body .code-line.goto-flash');
+           return !!tab && (tab.dataset.id || '').startsWith('commit:')
+             && !!flash && lines.indexOf(flash) === 0;
+         })()`,
+        15000,
+      ),
+      await evaluate(`document.querySelector('#file-tabs .file-tab.active')?.dataset.id || ''`),
+    );
+    await evaluate(`(() => {
+      for (const x of document.querySelectorAll('#file-tabs .file-tab-x')) x.click();
+      return true;
+    })()`);
+    await waitFor(`document.getElementById('file-view').hidden`, 5000);
     let gitText = '';
     for (let i = 0; i < 100; i++) {
       gitText = fs.existsSync(gitFile) ? fs.readFileSync(gitFile, 'utf8') : '';

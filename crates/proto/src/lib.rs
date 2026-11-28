@@ -787,13 +787,24 @@ pub enum AgentMsg {
     },
     /// Определения символа `name` из файла `path` — для перехода по клику.
     /// `line` — строка, где стоит имя (с единицы): по ней выбирается ближайшее
-    /// объявление в том же файле.
+    /// объявление в том же файле. `commit` — версия файла: пусто — рабочая
+    /// копия, иначе файл из этого коммита (клик по строке диффа).
     Definition {
         id: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         name: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         definitions: Vec<DefinitionInfo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Содержимое файла `path` в коммите `hash` — для вкладки файла из диффа.
+    CommitFile {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        truncated: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
@@ -1901,7 +1912,8 @@ pub enum ServerMsg {
         orig: String,
     },
     /// Найти определение символа `name`, на который нажали в файле `path`
-    /// (строка `line`) — для перехода к объявлению. Ответ — `AgentMsg::Definition`.
+    /// (строка `line`) — для перехода к объявлению. `commit` — файл из коммита
+    /// (клик по диффу), пусто — рабочая копия. Ответ — `AgentMsg::Definition`.
     Definition {
         id: String,
         session: String,
@@ -1909,6 +1921,16 @@ pub enum ServerMsg {
         name: String,
         #[serde(default)]
         line: u32,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        commit: String,
+    },
+    /// Содержимое файла `path` в коммите `hash` — для вкладки файла из диффа.
+    /// Ответ — `AgentMsg::CommitFile`.
+    CommitFile {
+        id: String,
+        session: String,
+        hash: String,
+        path: String,
     },
     /// Переключить сессию `session` на модель `provider`/`model`.
     SetModel {

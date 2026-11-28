@@ -363,6 +363,8 @@ function onMessage(msg) {
     onCommit(msg);
   } else if (msg.t === 'commit_diff') {
     onCommitDiff(msg);
+  } else if (msg.t === 'commit_file') {
+    onCommitFile(msg);
   } else if (msg.t === 'definition') {
     onDefinition(msg);
   } else if (msg.t === 'result') {
@@ -395,7 +397,9 @@ function onMessage(msg) {
         if (!onCommitsError(msg.id, msg.error)) {
           if (!onCommitError(msg.id, msg.error)) {
             if (!onCommitDiffError(msg.id, msg.error)) {
-              if (!onDefinitionError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+              if (!onCommitFileError(msg.id, msg.error)) {
+                if (!onDefinitionError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+              }
             }
           }
         }

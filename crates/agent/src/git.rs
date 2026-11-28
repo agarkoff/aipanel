@@ -232,6 +232,75 @@ pub fn diff(cwd: &str, hash: &str, path: &str, orig: &str) -> Result<Diff, Strin
     Ok(Diff { text, truncated })
 }
 
+/// Содержимое файла `path` в коммите `hash` — для перехода из диффа: показывать
+/// надо файл той ветки, а не рабочую копию. Текст ограничен `MAX_FILE_BYTES`.
+pub fn file_at(cwd: &str, hash: &str, path: &str) -> Result<Diff, String> {
+    if cwd.trim().is_empty() {
+        return Err("у сессии нет каталога".into());
+    }
+    if !valid_commit_hash(hash) {
+        return Err("некорректный хеш коммита".into());
+    }
+    if path.trim().is_empty() {
+        return Err("не указан файл".into());
+    }
+    let spec = format!("{}:{}", hash.to_ascii_lowercase(), path);
+    let text = git(cwd, &["cat-file", "blob", &spec])?;
+    let max = usize::try_from(aipanel_proto::MAX_FILE_BYTES).unwrap_or(usize::MAX);
+    let truncated = text.chars().count() > max;
+    let text = if truncated {
+        text.chars().take(max).collect()
+    } else {
+        text
+    };
+    Ok(Diff { text, truncated })
+}
+
+/// Файлы коммита `hash`, где встречается слово `name` (git grep по дереву):
+/// кандидаты для поиска объявления в той версии, а не в рабочей копии.
+pub fn grep_name(cwd: &str, hash: &str, name: &str) -> Vec<String> {
+    if cwd.trim().is_empty() || !valid_commit_hash(hash) || name.trim().is_empty() {
+        return Vec::new();
+    }
+    let lowercase = hash.to_ascii_lowercase();
+    let out = git(
+        cwd,
+        &[
+            "grep",
+            "--name-only",
+            "-w",
+            "-F",
+            name,
+            &lowercase,
+            "--",
+            "*.rs",
+            "*.kt",
+            "*.kts",
+            "*.java",
+            "*.js",
+            "*.mjs",
+            "*.cjs",
+            "*.jsx",
+            "*.ts",
+            "*.tsx",
+        ],
+    );
+    match out {
+        // Ничего не нашлось — git grep завершается с кодом 1, это не ошибка.
+        Ok(text) => {
+            let prefix = format!("{lowercase}:");
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                // С деревом git печатает `<rev>:<путь>`; путь — без префикса.
+                .map(|line| line.strip_prefix(&prefix).unwrap_or(line))
+                .map(str::to_owned)
+                .collect()
+        }
+        Err(_) => Vec::new(),
+    }
+}
+
 /// Запуск git в каталоге `cwd`; на ошибку — то, что написал git.
 fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("git");

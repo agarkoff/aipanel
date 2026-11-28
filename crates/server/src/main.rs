@@ -1150,6 +1150,7 @@ mod tests {
                 path: "src/main.rs".into(),
                 name: "compute".into(),
                 line: 12,
+                commit: String::new(),
             },
         );
         let cmd = match arx.try_recv().unwrap() {
@@ -1159,11 +1160,13 @@ mod tests {
                 path,
                 name,
                 line,
+                commit,
             } => {
                 assert_eq!(session, "claude:s1");
                 assert_eq!(path, "src/main.rs");
                 assert_eq!(name, "compute");
                 assert_eq!(line, 12);
+                assert!(commit.is_empty());
                 id
             }
             other => panic!("{other:?}"),
@@ -1202,10 +1205,96 @@ mod tests {
                 path: "src/main.rs".into(),
                 name: "a b".into(),
                 line: 1,
+                commit: String::new(),
             },
         );
         let out = brx.try_recv().unwrap();
         assert!(out.contains("некорректное имя"));
+        assert!(arx.try_recv().is_err());
+    }
+
+    #[test]
+    fn commit_file_goes_to_the_browser_that_asked() {
+        let (btx, mut brx) = mpsc::channel::<String>(4);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::CommitFile {
+                id: "file:1".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                hash: "9f442cd".into(),
+                path: "src/lib.rs".into(),
+            },
+        );
+        let cmd = match arx.try_recv().unwrap() {
+            ServerMsg::CommitFile {
+                id,
+                session,
+                hash,
+                path,
+            } => {
+                assert_eq!(session, "claude:s1");
+                assert_eq!(hash, "9f442cd");
+                assert_eq!(path, "src/lib.rs");
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::CommitFile {
+                id: cmd,
+                text: "fn old() {}\n".into(),
+                truncated: false,
+                error: None,
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("\"t\":\"commit_file\""));
+        assert!(out.contains("fn old"));
+        assert!(app.lock().pending.is_empty());
+
+        // Без хеша коммита файл не запрашивается.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::CommitFile {
+                id: "file:2".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                hash: String::new(),
+                path: "src/lib.rs".into(),
+            },
+        );
+        assert!(brx.try_recv().unwrap().contains("некорректный хеш"));
         assert!(arx.try_recv().is_err());
     }
 
