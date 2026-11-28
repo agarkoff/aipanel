@@ -731,6 +731,8 @@ function openFileDiff(info) {
       orig: info.orig || '',
       hash: info.hash,
       short: info.short || String(info.hash).slice(0, 7),
+      // Что писать в имени вкладки: HEAD, имя ветки или короткий хеш.
+      label: info.label || info.short || String(info.hash).slice(0, 7),
       name: baseName(info.path),
       agent: info.agent,
       session: info.session,
@@ -921,8 +923,8 @@ function renderFileTabs() {
     row.tabIndex = on ? 0 : -1;
     row.title = tab.kind === 'diff' ? `${tab.hash} · ${tab.path}` : tab.path;
     row.dataset.id = tab.id;
-    // У диффа хеш стоит в имени вкладки: строки над патчем нет.
-    row.append(el('span', 'file-tab-name', tab.kind === 'diff' ? `${tab.name} · ${tab.short}` : tab.name));
+    // У диффа ссылка на коммит стоит в имени вкладки: строки над патчем нет.
+    row.append(el('span', 'file-tab-name', tab.kind === 'diff' ? `${tab.name} · ${tab.label}` : tab.name));
     const close = el('button', 'file-tab-x');
     close.type = 'button';
     close.setAttribute('aria-label', `Закрыть ${tab.name}`);

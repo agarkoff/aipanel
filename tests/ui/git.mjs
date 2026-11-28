@@ -196,7 +196,10 @@ const DETAILS = Object.fromEntries(
                 { name: 'master', current: false },
                 { name: 'topic/x', current: true },
               ]
-            : undefined,
+            // Коммит есть только в другой ветке: он не на текущей.
+            : c.hash === COMMITS[3].hash
+              ? [{ name: 'sealed/outbox', current: false }]
+              : undefined,
       files:
         c.hash === COMMITS[0].hash
           ? [
@@ -894,12 +897,12 @@ try {
   })()`);
   check(
     'сессия стала первой вкладкой, дифф — второй',
-    diff.tabs.length === 2 && diff.tabs[0] === 'Сессия' && diff.tabs[1].includes(' · '),
+    diff.tabs.length === 2 && diff.tabs[0] === 'Сессия' && diff.tabs[1] === 'app.git.js · HEAD',
     diff.tabs,
   );
   check(
-    'хеш коммита стоит в имени вкладки диффа',
-    /^.+ · [0-9a-f]{7}$/.test(diff.tabs[1]),
+    'вкладка диффа HEAD подписана HEAD',
+    /^app\.git\.js · HEAD$/.test(diff.tabs[1]),
     diff.tabs,
   );
   check('строки с именем и хешем над патчем нет', diff.metaHidden && diff.meta === '', diff);
@@ -1162,6 +1165,40 @@ try {
     other.signature !== null && other.signature.cls.includes('bad') && other.signature.text.includes('Подпись неверна'),
     other.signature,
   );
+
+  // Коммит есть только в другой ветке: в имени вкладки диффа стоит её имя,
+  // а не хеш и не HEAD.
+  await evaluate(`document.querySelectorAll('#git-body .git-commit')[3].click()`);
+  await sleep(150);
+  await evaluate(`(() => {
+    document.querySelector('#git-detail .git-file').click();
+    return true;
+  })()`);
+  await sleep(150);
+  const branchTab = await evaluate(
+    `document.querySelector('#file-tabs .file-tab.active')?.textContent.trim() || ''`,
+  );
+  check(
+    'вкладка диффа коммита другой ветки подписана именем ветки',
+    branchTab.endsWith(' · sealed/outbox'),
+    branchTab,
+  );
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(120);
+  // Коммит из середины истории: ни HEAD, ни другой ветки — остаётся хеш.
+  await evaluate(`document.querySelectorAll('#git-body .git-commit')[2].click()`);
+  await sleep(150);
+  await evaluate(`(() => {
+    document.querySelector('#git-detail .git-file').click();
+    return true;
+  })()`);
+  await sleep(150);
+  const hashTab = await evaluate(
+    `document.querySelector('#file-tabs .file-tab.active')?.textContent.trim() || ''`,
+  );
+  check('вкладка диффа обычного коммита подписана коротким хешем', / · bbbbbbb$/.test(hashTab), hashTab);
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(120);
 
   // Коммит без подписи: метки нет вовсе, а не «не подписан».
   await evaluate(`document.querySelectorAll('#git-body .git-commit')[2].click()`);

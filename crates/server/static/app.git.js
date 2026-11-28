@@ -1251,6 +1251,7 @@ function renderCommitFile(file, depth) {
       openFileDiff({
         hash: commit.hash,
         short: commit.short || '',
+        label: diffTabLabel(commit),
         path: file.path,
         orig: file.orig || '',
         agent: gitPanel.agent,
@@ -1259,6 +1260,21 @@ function renderCommitFile(file, depth) {
     }
   });
   return row;
+}
+
+// Подпись коммита во вкладке диффа: у кончика текущей ветки — HEAD, у коммита,
+// которого нет на текущей ветке, — имя ветки, где он есть; иначе короткий хеш.
+function diffTabLabel(commit) {
+  const row = gitPanel.commits.find((c) => c.hash === commit.hash);
+  const refs = row && Array.isArray(row.refs) ? row.refs : [];
+  const current = gitPanel.branch || '';
+  // Кончик текущей ветки, а в detached HEAD — сам HEAD.
+  if (refs.includes('HEAD') || (current && refs.includes(current))) return 'HEAD';
+  const branches = Array.isArray(commit.branches) ? commit.branches : [];
+  // Ветки, в которых коммит есть, и ни одна из них не текущая: он лежит в
+  // другой ветке. Первая — локальная: git перечисляет их раньше удалённых.
+  if (branches.length && !branches.some((branch) => branch.current)) return branches[0].name;
+  return commit.short || '';
 }
 
 // Выделение файла: вся строка на всю ширину дерева, светло-сиреневая — как в

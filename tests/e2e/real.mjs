@@ -793,7 +793,7 @@ enabled = false
            const tabs = [...document.querySelectorAll('#file-tabs .file-tab')];
            return tabs.length === 2 && tabs[0].textContent.trim() === 'Сессия'
              && tabs[1].classList.contains('active')
-             && / · [0-9a-f]{7}$/.test(tabs[1].textContent.trim())
+             && / · (HEAD|[0-9a-f]{7})$/.test(tabs[1].textContent.trim())
              && !!body.querySelector('.diff-add, .diff-del, .diff-hunk');
          })()`,
         15000,
