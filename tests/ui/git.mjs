@@ -776,11 +776,13 @@ try {
     };
     const rowBox = row.getBoundingClientRect();
     const rowMid = (rowBox.top + rowBox.bottom) / 2;
+    const statBox = row.querySelector('.git-file-stat').getBoundingClientRect();
     return {
       row: Math.round(rowMid * 10) / 10,
       icon: Math.round(mid('.git-type-icon') * 10) / 10,
       name: Math.round(mid('.git-file-name') * 10) / 10,
       stat: Math.round(mid('.git-file-stat') * 10) / 10,
+      gapRight: Math.round(rowBox.right - statBox.right),
     };
   })()`);
   check(
@@ -788,6 +790,11 @@ try {
     Math.abs(aligned.icon - aligned.row) <= 1 &&
       Math.abs(aligned.name - aligned.row) <= 1 &&
       Math.abs(aligned.stat - aligned.row) <= 1,
+    aligned,
+  );
+  check(
+    'справа у статистики есть отступ от края выделения',
+    aligned.gapRight >= 6 && aligned.gapRight <= 14,
     aligned,
   );
   const moved = await evaluate(`(() => {

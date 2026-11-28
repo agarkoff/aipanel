@@ -1565,7 +1565,7 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   /* По центру, а не по базовой линии: у значка нет текстовой базовой линии, и
      статистика съезжала вниз относительно имени и плашки. */
   align-items: center;
-  padding: 2px 0 2px calc(18px + var(--depth, 0) * 14px);
+  padding: 2px 8px 2px calc(18px + var(--depth, 0) * 14px);
   border-radius: 4px;
   font-size: 12px;
   cursor: pointer;
@@ -1725,7 +1725,7 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   .git-detail-body { padding: 10px 12px 12px; }
   .git-split { display: none; }
   .git-dir-row { padding: 2px 0 2px calc(var(--depth, 0) * 12px); font-size: 12.5px; }
-  .git-file { padding: 4px 0 4px calc(18px + var(--depth, 0) * 12px); font-size: 12.5px; }
+  .git-file { padding: 4px 10px 4px calc(18px + var(--depth, 0) * 12px); font-size: 12.5px; }
   /* На телефоне строка складывается в две: тема с пометками, под ней автор и
      время. Колонки, как в IDEA, сюда не помещаются, поэтому и заголовков
      колонок нет. */
