@@ -967,6 +967,18 @@ try {
   // Строки стали ниже: одна строка истории — около 23 точек, не 27.
   check('строка истории стала ниже', line.height <= 26, line);
 
+  // Подробности соседних коммитов грузятся заранее: переход по списку не ждёт
+  // агента.
+  await sleep(260);
+  const prefetched = await evaluate(`window.__sent.filter((m) => m.t === 'commit').length`);
+  check('подробности соседних коммитов загружены заранее', prefetched >= 2, prefetched);
+  await evaluate(`document.querySelectorAll('#git-body .git-commit')[1].click()`);
+  await sleep(160);
+  check(
+    'клик по коммиту с готовыми подробностями не просит агента',
+    (await evaluate(`window.__sent.filter((m) => m.t === 'commit').length`)) === prefetched,
+  );
+
   // Нажатие на другой коммит меняет подробности.
   await evaluate(`document.querySelectorAll('#git-body .git-commit')[1].click()`);
   await sleep(150);

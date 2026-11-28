@@ -67,6 +67,11 @@ const gitPanel = {
   detailError: '',
   detailOpen: false, // на телефоне панель накрывает список — открыта ли она
   detailWidth: 0, // ширина панели подробностей; 0 — по умолчанию
+  // Загруженные заранее подробности соседних коммитов: клик по строке не ждёт
+  // агента. `detailPending` — запросы в пути (id → хеш).
+  detailCache: new Map(),
+  detailPending: new Map(),
+  prefetchTimer: null,
   dragging: false, // тянут разделитель ширины
   collapsed: new Set(), // свёрнутые папки дерева файлов (полные пути)
   fileSelected: '', // выделенный файл в дереве подробностей (путь)
@@ -229,6 +234,10 @@ function syncGitSession() {
   gitPanel.hasMore = true;
   gitPanel.more = false;
   gitPanel.moreError = '';
+  clearTimeout(gitPanel.prefetchTimer);
+  gitPanel.prefetchTimer = null;
+  gitPanel.detailCache.clear();
+  gitPanel.detailPending.clear();
   clearGitDetail();
   $('git-body').replaceChildren();
   renderGitTitle();
@@ -427,10 +436,73 @@ function onCommitsError(id, error) {
 
 // ------------------------------------------------------------ подробности
 
+const GIT_DETAIL_CACHE = 60;
+const GIT_PREFETCH_AHEAD = 4;
+
+function cacheGitDetail(hash, commit) {
+  if (!hash || !commit) return;
+  gitPanel.detailCache.set(hash, commit);
+  // Кеш не растёт бесконечно: вытесняем самые старые, кроме выбранного.
+  while (gitPanel.detailCache.size > GIT_DETAIL_CACHE) {
+    const oldest = gitPanel.detailCache.keys().next().value;
+    if (oldest === gitPanel.detailHash) break;
+    gitPanel.detailCache.delete(oldest);
+  }
+}
+
+// Подробности следующих коммитов от выбранного просим заранее: переход вниз по
+// списку не ждёт агента. Не больше четырёх за раз, ошибки — молча.
+function prefetchGitDetails() {
+  if (!gitPanel.shown || !gitPanel.agent || !gitPanel.session) return;
+  if (!gitPanel.detailHash) return;
+  const rows = gitRows();
+  if (!rows.length) return;
+  let start = rows.findIndex((row) => row.dataset.hash === gitPanel.focus);
+  if (start < 0) start = 0;
+  const pending = new Set(gitPanel.detailPending.values());
+  let left = GIT_PREFETCH_AHEAD;
+  for (let i = start + 1; i < rows.length && left > 0; i++) {
+    const hash = rows[i].dataset.hash;
+    if (!hash || hash === gitPanel.detailHash) continue;
+    if (gitPanel.detailCache.has(hash) || pending.has(hash)) continue;
+    const id = String(++cmdSeq);
+    gitPanel.detailPending.set(id, hash);
+    pending.add(hash);
+    if (!send({ t: 'commit', id, agent: gitPanel.agent, session: gitPanel.session, hash })) {
+      gitPanel.detailPending.delete(id);
+      break;
+    }
+    left -= 1;
+  }
+}
+
+function scheduleGitPrefetch() {
+  clearTimeout(gitPanel.prefetchTimer);
+  gitPanel.prefetchTimer = setTimeout(() => {
+    gitPanel.prefetchTimer = null;
+    prefetchGitDetails();
+  }, 120);
+}
+
 // Подробности выбранного коммита просим у агента: он читает их тем же git в
 // каталоге сессии. Выбор строки — это и есть «показать коммит».
 function loadGitDetail(hash) {
   if (!hash || !gitPanel.agent || !gitPanel.session) return;
+  // Подробности уже загружены заранее — показываем сразу, без запроса.
+  const cached = gitPanel.detailCache.get(hash);
+  if (cached) {
+    clearTimeout(gitPanel.detailTimer);
+    gitPanel.detailTimer = null;
+    gitPanel.detailReq = '';
+    gitPanel.detailHash = hash;
+    gitPanel.detail = cached;
+    gitPanel.detailError = '';
+    gitPanel.detailLoading = false;
+    gitPanel.fileSelected = '';
+    renderGitDetail();
+    scheduleGitPrefetch();
+    return;
+  }
   const id = String(++cmdSeq);
   clearTimeout(gitPanel.detailTimer);
   gitPanel.detailReq = id;
@@ -455,9 +527,20 @@ function loadGitDetail(hash) {
     gitPanel.detailError = 'Нет соединения с панелью.';
   }
   renderGitDetail();
+  // Выбранный коммит сменился — заранее готовим следующие.
+  scheduleGitPrefetch();
 }
 
 function onCommit(msg) {
+  // Ответ на предзагрузку: в панель не идёт, кладём в кеш до клика.
+  const prefetchHash = gitPanel.detailPending.get(msg.id);
+  if (prefetchHash) {
+    gitPanel.detailPending.delete(msg.id);
+    if (msg.commit && String(msg.commit.hash) === prefetchHash) {
+      cacheGitDetail(prefetchHash, msg.commit);
+    }
+    return true;
+  }
   if (!gitPanel.detailReq || msg.id !== gitPanel.detailReq) return false;
   clearTimeout(gitPanel.detailTimer);
   gitPanel.detailTimer = null;
@@ -470,11 +553,16 @@ function onCommit(msg) {
     gitPanel.detail = null;
     if (!gitPanel.detailError) gitPanel.detailError = 'Ответ пришёл на другой коммит.';
   }
+  if (gitPanel.detail && !gitPanel.detailError) {
+    cacheGitDetail(gitPanel.detailHash, gitPanel.detail);
+  }
   renderGitDetail();
   return true;
 }
 
 function onCommitError(id, error) {
+  // Ошибку предзагрузки не показываем: это фон, клик повторит запрос сам.
+  if (gitPanel.detailPending.delete(id)) return true;
   if (!gitPanel.detailReq || id !== gitPanel.detailReq) return false;
   clearTimeout(gitPanel.detailTimer);
   gitPanel.detailTimer = null;
@@ -663,6 +751,8 @@ function renderGitList() {
   if (hadFocus) gitRow(focusHash)?.focus();
   markGitFocus();
   box.scrollTop = scrollTop;
+  // Следующие коммиты готовим заранее.
+  scheduleGitPrefetch();
 }
 
 function renderGitCommit(commit, index, laneRow, graphWidth) {
@@ -1217,6 +1307,7 @@ $('git-close').addEventListener('click', () => hideGitPanel(true));
 // Догрузка истории: у нижнего края просим следующую порцию заранее, чтобы к
 // моменту прокрутки коммиты уже были на месте.
 $('git-body').addEventListener('scroll', () => {
+  scheduleGitPrefetch();
   if (!gitPanel.shown || gitPanel.loading || gitPanel.more || !gitPanel.hasMore) return;
   const box = $('git-body');
   if (box.scrollTop + box.clientHeight >= box.scrollHeight - 160) loadMoreCommits();
@@ -1278,6 +1369,10 @@ function resetGitView() {
   gitPanel.hasMore = true;
   gitPanel.more = false;
   gitPanel.moreError = '';
+  clearTimeout(gitPanel.prefetchTimer);
+  gitPanel.prefetchTimer = null;
+  gitPanel.detailCache.clear();
+  gitPanel.detailPending.clear();
   clearGitDetail();
   $('git-body').replaceChildren();
   $('git-branch').textContent = '';
