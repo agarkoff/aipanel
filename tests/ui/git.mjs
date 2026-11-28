@@ -303,7 +303,7 @@ const stub = `
           id: msg.id,
           name: msg.name,
           definitions: msg.name === 'line1'
-            ? [{ path: 'src/lib.rs', line: 1, column: 1, name: 'line1', kind: 'function' }]
+            ? [{ path: 'crates/server/static/app.git.js', line: 1, column: 1, name: 'line1', kind: 'function' }]
             : [],
           error: null,
         });
@@ -1033,6 +1033,8 @@ try {
     return {
       asked,
       tab: tab?.textContent.trim(),
+      tabs: [...document.querySelectorAll('#file-tabs .file-tab')].map((t) => t.textContent.trim()),
+      ids: [...document.querySelectorAll('#file-tabs .file-tab')].map((t) => t.dataset.id),
       text: document.getElementById('file-body')?.innerText || '',
     };
   })()`);
@@ -1043,16 +1045,18 @@ try {
   );
   check(
     'файл из коммита открылся вкладкой той версии',
-    snapshot.tab === 'lib.rs · HEAD' && snapshot.text.includes('fn line1'),
+    snapshot.tab === 'app.git.js · HEAD' && snapshot.text.includes('fn line1'),
     snapshot,
   );
-  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
-  await sleep(120);
-
+  check(
+    'патч и файл одного коммита — одна вкладка',
+    snapshot.tabs.length === 2 && snapshot.tabs.filter((t) => t === 'app.git.js · HEAD').length === 1,
+    snapshot.ids,
+  );
   await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
   await sleep(150);
   check(
-    'закрытие вкладки диффа возвращает к панели Git',
+    'закрытие вкладки возвращает к панели Git',
     await evaluate(`document.getElementById('file-view').hidden &&
       document.getElementById('file-head').hidden`),
   );

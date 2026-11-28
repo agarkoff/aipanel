@@ -653,6 +653,7 @@ function resetTab(tab, next) {
     path: next.path,
     hash: next.hash || '',
     label: next.label || '',
+    orig: next.orig || '',
     name: baseName(next.path),
     agent: next.agent,
     session: next.session,
@@ -672,21 +673,6 @@ function openFile(path) {
   // Лента подагента и файл занимают одно и то же место: одну панель закрываем.
   if (subDrawer) closeSubDrawer();
   let tab = findFileTab(path);
-  if (!tab) {
-    // Тот же файл уже открыт версией из коммита: не открываем второй таб, а
-    // возвращаем вкладку к рабочей копии.
-    const snapshot = fileTabs.find((other) => other.kind === 'snapshot' && other.path === path);
-    if (snapshot) {
-      resetTab(snapshot, {
-        id: path,
-        kind: 'file',
-        path,
-        agent: filesPanel.agent,
-        session: filesPanel.session,
-      });
-      tab = snapshot;
-    }
-  }
   if (!tab) {
     tab = {
       id: path,
@@ -773,8 +759,22 @@ function onFileTextError(id, error) {
 function openFileDiff(info) {
   if (!selected) return;
   if (subDrawer) closeSubDrawer();
-  const id = `diff:${info.hash}:${info.path}`;
+  // У коммита и файла одна вкладка на путь: из неё переходят к определению и
+  // обратно к патчу, а не открывают вторую с тем же коммитом в имени.
+  const id = `commit:${info.hash}:${info.path}`;
   let tab = findFileTab(id);
+  if (tab && tab.kind === 'snapshot') {
+    resetTab(tab, {
+      id,
+      kind: 'diff',
+      path: info.path,
+      hash: info.hash,
+      label: info.label || info.short || String(info.hash).slice(0, 7),
+      agent: info.agent,
+      session: info.session,
+      orig: info.orig || '',
+    });
+  }
   if (!tab) {
     tab = {
       id,
@@ -881,14 +881,17 @@ function openFileAtCommit(hash, path, line, label, agent, session) {
   if (subDrawer) closeSubDrawer();
   const id = `commit:${hash}:${path}`;
   let tab = findFileTab(id);
-  if (!tab) {
-    // На файл — одна вкладка: если он уже открыт (рабочей копией или другой
-    // версией), показываем запрошенную версию в ней, а не плодим табы.
-    const existing = fileTabs.find((other) => other.kind !== 'diff' && other.path === path);
-    if (existing) {
-      resetTab(existing, { id, kind: 'snapshot', hash, path, label, agent: owner.agent, session: owner.session });
-      tab = existing;
-    }
+  if (tab && tab.kind === 'diff') {
+    // Тот же коммит и путь, но нужен файл: вкладка одна, меняется вид.
+    resetTab(tab, {
+      id,
+      kind: 'snapshot',
+      hash,
+      path,
+      label,
+      agent: owner.agent,
+      session: owner.session,
+    });
   }
   if (!tab) {
     tab = {
