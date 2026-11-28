@@ -1923,6 +1923,10 @@ pub enum ServerMsg {
         line: u32,
         #[serde(default)]
         column: u32,
+        /// Имя стоит после точки (`obj.name`): это поле или метод, а не
+        /// локальная переменная с таким же именем.
+        #[serde(default)]
+        member: bool,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         commit: String,
     },

@@ -1151,6 +1151,7 @@ mod tests {
                 name: "compute".into(),
                 line: 12,
                 column: 0,
+                member: false,
                 commit: String::new(),
             },
         );
@@ -1162,6 +1163,7 @@ mod tests {
                 name,
                 line,
                 column,
+                member,
                 commit,
             } => {
                 assert_eq!(session, "claude:s1");
@@ -1169,6 +1171,7 @@ mod tests {
                 assert_eq!(name, "compute");
                 assert_eq!(line, 12);
                 assert_eq!(column, 0);
+                assert!(!member);
                 assert!(commit.is_empty());
                 id
             }
@@ -1209,6 +1212,7 @@ mod tests {
                 name: "a b".into(),
                 line: 1,
                 column: 0,
+                member: false,
                 commit: String::new(),
             },
         );

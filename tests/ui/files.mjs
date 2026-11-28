@@ -76,7 +76,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 
 const TEXT = {
   'src/main.rs': 'fn main() {\n    println!("hi");\n}\n',
-  'src/lib.rs': 'pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n',
+  'src/lib.rs': 'pub fn add(a: i32, b: i32) -> i32 {\n    obj.compute(a)\n}\n',
   'README.md': '# Проект\n',
 };
 
@@ -510,6 +510,19 @@ try {
     single,
   );
   check('строка определения подсвечена', single.flash, single);
+
+  // Имя после точки — поле или метод, а не локальная переменная: запрос это
+  // помечает, чтобы агент не прыгал в параметр с тем же именем.
+  await clickWord('compute');
+  await sleep(150);
+  const member = await evaluate(
+    `window.__sent.filter((m) => m.t === 'definition').map((m) => [m.name, m.member]).slice(-1)[0]`,
+  );
+  check(
+    'имя после точки помечено как поле или метод',
+    JSON.stringify(member) === JSON.stringify(['compute', true]),
+    member,
+  );
 
   await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
   await sleep(150);

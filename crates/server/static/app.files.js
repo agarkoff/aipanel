@@ -1463,19 +1463,23 @@ function fileWordAt(tab, x, y) {
   // Столбец — в байтах UTF-8: так его считает tree-sitter, и на кириллице
   // в комментариях он не разъезжается с символьным.
   const column = new TextEncoder().encode(text.slice(0, start)).length + 1;
+  // После точки имя — поле или метод, а не переменная с тем же именем.
+  let before = start - 1;
+  while (before >= 0 && /\s/.test(text[before])) before -= 1;
+  const member = before >= 0 && text[before] === '.';
   const line = Number(lineEl.dataset && lineEl.dataset.line) || 0;
-  if (line) return { word, line, column };
+  if (line) return { word, line, column, member };
   const lines = [...tab.box.querySelectorAll('.code-line')];
   const index = lines.indexOf(lineEl) + 1;
-  return index > 0 ? { word, line: index, column } : null;
+  return index > 0 ? { word, line: index, column, member } : null;
 }
 
-function requestDefinition(tab, word, line, column, x, y) {
+function requestDefinition(tab, word, line, column, member, x, y) {
   closeDefMenu();
   const id = String(++cmdSeq);
   const commit = tab.kind === 'file' ? '' : tab.hash || '';
   const label = tab.kind === 'file' ? '' : tab.label || '';
-  const req = { tab, word, line, column, commit, label, agent: tab.agent, session: tab.session, x, y, slow: 0, timer: 0 };
+  const req = { tab, word, line, column, member, commit, label, agent: tab.agent, session: tab.session, x, y, slow: 0, timer: 0 };
   req.slow = setTimeout(() => {
     if (defReqs.has(id)) showDefNote(x, y, 'Ищем определение…', 60000);
   }, 250);
@@ -1496,6 +1500,7 @@ function requestDefinition(tab, word, line, column, x, y) {
       name: word,
       line,
       column,
+      member,
       commit,
     })
   ) {
@@ -1671,7 +1676,7 @@ $('file-body').addEventListener('click', (e) => {
   const selection = window.getSelection();
   if (selection && !selection.isCollapsed) return;
   const at = fileWordAt(tab, e.clientX, e.clientY);
-  if (at) requestDefinition(tab, at.word, at.line, at.column, e.clientX, e.clientY);
+  if (at) requestDefinition(tab, at.word, at.line, at.column, at.member, e.clientX, e.clientY);
 });
 
 // Клик мимо списка объявлений его закрывает.

@@ -371,6 +371,8 @@ pub(crate) enum BrowserMsg {
         line: u32,
         #[serde(default)]
         column: u32,
+        #[serde(default)]
+        member: bool,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         commit: String,
     },
@@ -1031,6 +1033,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             name,
             line,
             column,
+            member,
             commit,
         } => {
             if !valid_session(&session) {
@@ -1060,6 +1063,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     name,
                     line,
                     column,
+                    member,
                     commit,
                 },
             );

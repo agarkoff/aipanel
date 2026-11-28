@@ -37,9 +37,18 @@ const MAX_HITS: usize = 200;
 /// Сколько объявлений отдавать панели.
 pub const MAX_DEFINITIONS: usize = 30;
 /// Версия файла кэша: при несовпадении старый кэш просто отбрасывается.
-const STORE_VERSION: u8 = 3;
+const STORE_VERSION: u8 = 4;
 /// Больше файлов в кэше не держим.
 const STORE_FILES: usize = 20_000;
+
+/// Место клика в файле: строка, столбец (байты UTF-8) и признак «имя после
+/// точки» — там переменная с тем же именем не подходит.
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub line: u32,
+    pub column: u32,
+    pub member: bool,
+}
 
 /// Объявление, найденное в коде. Путь относительный, с прямыми слешами.
 #[derive(Clone, Debug, PartialEq)]
@@ -261,9 +270,11 @@ impl Index {
         cwd: &str,
         path: &str,
         name: &str,
-        line: u32,
-        column: u32,
+        place: Place,
     ) -> Result<Vec<Definition>, String> {
+        let line = place.line;
+        let column = place.column;
+        let member = place.member;
         let name = name.trim();
         if !is_ident(name) {
             return Err("некорректное имя символа".into());
@@ -290,7 +301,7 @@ impl Index {
 
         // Конкретное место важнее имени: у переменной в этом блоке своё
         // объявление, и показывать одноимённые из других файлов незачем.
-        if let Some(def) = best_local(&data, name, line, column) {
+        if let Some(def) = best_local(&data, name, line, column, member) {
             return Ok(vec![Definition {
                 path: rel.clone(),
                 line: def.line,
@@ -305,6 +316,8 @@ impl Index {
             .defs
             .iter()
             .filter(|d| d.name == name)
+            .filter(|d| !member || !matches!(d.kind, "variable" | "parameter"))
+            .filter(|d| !member || !matches!(d.kind, "variable" | "parameter"))
             .map(|d| Definition {
                 path: rel.clone(),
                 line: d.line,
@@ -332,6 +345,10 @@ impl Index {
                 .then_with(|| a.line.cmp(&b.line))
         });
         hits.dedup_by(|a, b| a.path == b.path && a.line == b.line);
+        if member {
+            // После точки не бывает локальной переменной с таким именем.
+            hits.retain(|d| !matches!(d.kind, "variable" | "parameter"));
+        }
         prefer_imports(&mut hits, imports);
         hits.truncate(MAX_DEFINITIONS);
         Ok(hits)
@@ -345,9 +362,11 @@ impl Index {
         hash: &str,
         path: &str,
         name: &str,
-        line: u32,
-        column: u32,
+        place: Place,
     ) -> Result<Vec<Definition>, String> {
+        let line = place.line;
+        let column = place.column;
+        let member = place.member;
         let name = name.trim();
         if !is_ident(name) {
             return Err("некорректное имя символа".into());
@@ -360,7 +379,7 @@ impl Index {
             return Err("некорректный путь файла".into());
         }
         let data = self.blob(cwd, hash, path)?;
-        if let Some(def) = best_local(&data, name, line, column) {
+        if let Some(def) = best_local(&data, name, line, column, member) {
             return Ok(vec![Definition {
                 path: path.to_owned(),
                 line: def.line,
@@ -373,6 +392,8 @@ impl Index {
             .defs
             .iter()
             .filter(|d| d.name == name)
+            .filter(|d| !member || !matches!(d.kind, "variable" | "parameter"))
+            .filter(|d| !member || !matches!(d.kind, "variable" | "parameter"))
             .map(|d| Definition {
                 path: path.to_owned(),
                 line: d.line,
@@ -416,6 +437,10 @@ impl Index {
                 .then_with(|| a.line.cmp(&b.line))
         });
         hits.dedup_by(|a, b| a.path == b.path && a.line == b.line);
+        if member {
+            // После точки не бывает локальной переменной с таким именем.
+            hits.retain(|d| !matches!(d.kind, "variable" | "parameter"));
+        }
         prefer_imports(&mut hits, imports);
         hits.truncate(MAX_DEFINITIONS);
         Ok(hits)
@@ -634,7 +659,15 @@ fn definition_of(node: Node, lang: Lang) -> Option<(Node, &'static str)> {
             "class_declaration" => name_node(node).map(|n| (n, "class")),
             "method_definition" => name_node(node).map(|n| (n, "method")),
             "method_signature" => name_node(node).map(|n| (n, "method")),
-            "variable_declarator" => name_node(node).map(|n| (n, "variable")),
+            "variable_declarator" => {
+                let function = node.child_by_field_name("value").is_some_and(|value| {
+                    matches!(
+                        value.kind(),
+                        "arrow_function" | "function_expression" | "function"
+                    )
+                });
+                name_node(node).map(|n| (n, if function { "function" } else { "variable" }))
+            }
             "interface_declaration" => name_node(node).map(|n| (n, "interface")),
             "type_alias_declaration" => name_node(node).map(|n| (n, "type")),
             "enum_declaration" => name_node(node).map(|n| (n, "enum")),
@@ -1338,9 +1371,19 @@ fn stem(path: &str) -> &str {
 /// Самое точное объявление имени для точки (строка, столбец): среди
 /// объявлений, в чью область видимости попадает точка, берём самую узкую,
 /// при равенстве — ближайшее сверху. Столбец 0 — только по строке.
-fn best_local<'a>(data: &'a FileData, name: &str, line: u32, column: u32) -> Option<&'a RawDef> {
+fn best_local<'a>(
+    data: &'a FileData,
+    name: &str,
+    line: u32,
+    column: u32,
+    member: bool,
+) -> Option<&'a RawDef> {
     let mut best: Option<(&RawDef, (u32, u32))> = None;
     for def in data.defs.iter().filter(|d| d.name == name) {
+        // После точки имя — поле или метод: параметр с таким же именем не он.
+        if member && matches!(def.kind, "variable" | "parameter") {
+            continue;
+        }
         let inside = if column > 0 {
             (line, column) >= (def.scope_line, def.scope_column)
                 && (line, column) < (def.scope_end_line, def.scope_end_column)
@@ -1595,7 +1638,7 @@ mod tests {
         assert!(js_names.contains(&("top".into(), "function", 4)), "{js_names:?}");
         assert!(js_names.contains(&("a".into(), "parameter", 4)), "{js_names:?}");
         assert!(js_names.contains(&("global".into(), "variable", 5)), "{js_names:?}");
-        assert!(js_names.contains(&("arrow".into(), "variable", 6)), "{js_names:?}");
+        assert!(js_names.contains(&("arrow".into(), "function", 6)), "{js_names:?}");
         assert!(js_names.contains(&("b".into(), "parameter", 6)), "{js_names:?}");
 
         let ts = parse(
@@ -1698,14 +1741,14 @@ mod tests {
         .unwrap();
         let index = Index::default();
         let got = index
-            .find(dir.to_str().unwrap(), "main.rs", "helper", 2, 0)
+            .find(dir.to_str().unwrap(), "main.rs", "helper", Place { line: 2, column: 0, member: false })
             .unwrap();
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got[0].path, "main.rs");
         assert_eq!(got[0].line, 1);
         assert_eq!(got[0].kind, "function");
         assert!(index
-            .find(dir.to_str().unwrap(), "main.rs", "missing", 2, 0)
+            .find(dir.to_str().unwrap(), "main.rs", "missing", Place { line: 2, column: 0, member: false })
             .unwrap()
             .is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1724,7 +1767,7 @@ mod tests {
         std::fs::write(dir.join("README.md"), "compute\n").unwrap();
         let index = Index::default();
         let got = index
-            .find(dir.to_str().unwrap(), "src/main.rs", "compute", 1, 0)
+            .find(dir.to_str().unwrap(), "src/main.rs", "compute", Place { line: 1, column: 0, member: false })
             .unwrap();
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got[0].path, "src/lib.rs");
@@ -1746,7 +1789,7 @@ mod tests {
         .unwrap();
         let index = Index::default();
         let got = index
-            .find(dir.to_str().unwrap(), "src/main.rs", "compute", 2, 0)
+            .find(dir.to_str().unwrap(), "src/main.rs", "compute", Place { line: 2, column: 0, member: false })
             .unwrap();
         assert_eq!(got.len(), 1, "чужое объявление не показываем: {got:?}");
         assert_eq!(got[0].path, "src/lib.rs", "импортированный файл первым: {got:?}");
@@ -1774,7 +1817,7 @@ mod tests {
         .unwrap();
         let index = Index::default();
         let got = index
-            .find(dir.to_str().unwrap(), "src/main.ts", "compute", 2, 0)
+            .find(dir.to_str().unwrap(), "src/main.ts", "compute", Place { line: 2, column: 0, member: false })
             .unwrap();
         assert_eq!(got.len(), 1, "чужое объявление не показываем: {got:?}");
         assert_eq!(got[0].path, "src/lib.ts", "импорт первым: {got:?}");
@@ -1832,13 +1875,13 @@ mod tests {
 
         let index = Index::default();
         let got = index
-            .find_at(dir.to_str().unwrap(), &hash, "src/main.rs", "compute", 1, 0)
+            .find_at(dir.to_str().unwrap(), &hash, "src/main.rs", "compute", Place { line: 1, column: 0, member: false })
             .unwrap();
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got[0].path, "src/lib.rs");
         assert_eq!(got[0].line, 1);
         assert!(index
-            .find_at(dir.to_str().unwrap(), &hash, "src/main.rs", "other", 1, 0)
+            .find_at(dir.to_str().unwrap(), &hash, "src/main.rs", "other", Place { line: 1, column: 0, member: false })
             .unwrap()
             .is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1854,12 +1897,12 @@ mod tests {
         .unwrap();
         let index = Index::default();
         let got = index
-            .find(dir.to_str().unwrap(), "main.rs", "name", 7, 5)
+            .find(dir.to_str().unwrap(), "main.rs", "name", Place { line: 7, column: 5, member: false })
             .unwrap();
         assert_eq!(got.len(), 1, "одна переменная из своего блока: {got:?}");
         assert_eq!(got[0].line, 6, "{got:?}");
         let first = index
-            .find(dir.to_str().unwrap(), "main.rs", "name", 3, 5)
+            .find(dir.to_str().unwrap(), "main.rs", "name", Place { line: 3, column: 5, member: false })
             .unwrap();
         assert_eq!(first.len(), 1, "{first:?}");
         assert_eq!(first[0].line, 2, "{first:?}");
@@ -1871,7 +1914,7 @@ mod tests {
         )
         .unwrap();
         let destructured = index
-            .find(dir.to_str().unwrap(), "main.js", "name", 3, 10)
+            .find(dir.to_str().unwrap(), "main.js", "name", Place { line: 3, column: 10, member: false })
             .unwrap();
         assert_eq!(destructured.len(), 1, "{destructured:?}");
         assert_eq!(destructured[0].line, 2, "{destructured:?}");
@@ -1900,7 +1943,7 @@ mod tests {
         .unwrap();
         let index = Index::default();
         let go = index
-            .find(dir.to_str().unwrap(), "main.go", "Compute", 5, 0)
+            .find(dir.to_str().unwrap(), "main.go", "Compute", Place { line: 5, column: 0, member: false })
             .unwrap();
         assert_eq!(go.len(), 1, "импортированный пакет первым: {go:?}");
         assert_eq!(go[0].path, "pkg/util/util.go");
@@ -1921,10 +1964,42 @@ mod tests {
         )
         .unwrap();
         let py = index
-            .find(dir.to_str().unwrap(), "pkg/main.py", "compute", 3, 0)
+            .find(dir.to_str().unwrap(), "pkg/main.py", "compute", Place { line: 3, column: 0, member: false })
             .unwrap();
         assert_eq!(py.len(), 1, "относительный импорт первым: {py:?}");
         assert_eq!(py[0].path, "pkg/utils.py");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn member_access_skips_local_parameters() {
+        let dir = temp_dir("member");
+        std::fs::write(
+            dir.join("main.js"),
+            "function outer(validate) {\n  return obj.validate(1);\n}\nfunction validate(x) { return x; }\nconst helper = (a) => a;\n",
+        )
+        .unwrap();
+        let index = Index::default();
+        // После точки `validate` — метод объекта, а не параметр `validate`.
+        let member = index
+            .find(dir.to_str().unwrap(), "main.js", "validate", Place { line: 2, column: 14, member: true })
+            .unwrap();
+        assert_eq!(member.len(), 1, "{member:?}");
+        assert_eq!(member[0].line, 4, "{member:?}");
+        assert_eq!(member[0].kind, "function", "{member:?}");
+        // Без точки параметр действительно затеняет функцию — это его область.
+        let local = index
+            .find(dir.to_str().unwrap(), "main.js", "validate", Place { line: 2, column: 14, member: false })
+            .unwrap();
+        assert_eq!(local.len(), 1, "{local:?}");
+        assert_eq!(local[0].line, 1, "{local:?}");
+        assert_eq!(local[0].kind, "parameter", "{local:?}");
+        // Стрелочная функция — не переменная: по имени после точки она найдётся.
+        let arrow = index
+            .find(dir.to_str().unwrap(), "main.js", "helper", Place { line: 2, column: 14, member: true })
+            .unwrap();
+        assert_eq!(arrow.len(), 1, "{arrow:?}");
+        assert_eq!(arrow[0].kind, "function", "{arrow:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1942,7 +2017,7 @@ mod tests {
         let index = Index::open(&store);
         assert_eq!(
             index
-                .find(dir.to_str().unwrap(), "src/main.rs", "compute", 1, 0)
+                .find(dir.to_str().unwrap(), "src/main.rs", "compute", Place { line: 1, column: 0, member: false })
                 .unwrap()
                 .len(),
             1
@@ -1960,7 +2035,7 @@ mod tests {
         let reopened = Index::open(&store);
         assert_eq!(
             reopened
-                .find(dir.to_str().unwrap(), "src/main.rs", "compute", 1, 0)
+                .find(dir.to_str().unwrap(), "src/main.rs", "compute", Place { line: 1, column: 0, member: false })
                 .unwrap()
                 .len(),
             1
@@ -1974,7 +2049,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             reopened
-                .find(dir.to_str().unwrap(), "src/main.rs", "added", 1, 0)
+                .find(dir.to_str().unwrap(), "src/main.rs", "added", Place { line: 1, column: 0, member: false })
                 .unwrap()
                 .len(),
             1
@@ -1987,10 +2062,10 @@ mod tests {
         let dir = temp_dir("bad");
         std::fs::write(dir.join("a.rs"), "fn a() {}\n").unwrap();
         let index = Index::default();
-        assert!(index.find(dir.to_str().unwrap(), "a.rs", "", 1, 0).is_err());
-        assert!(index.find(dir.to_str().unwrap(), "a.rs", "a b", 1, 0).is_err());
-        assert!(index.find(dir.to_str().unwrap(), "../x.rs", "a", 1, 0).is_err());
-        assert!(index.find(dir.to_str().unwrap(), "a.txt", "a", 1, 0).is_err());
+        assert!(index.find(dir.to_str().unwrap(), "a.rs", "", Place { line: 1, column: 0, member: false }).is_err());
+        assert!(index.find(dir.to_str().unwrap(), "a.rs", "a b", Place { line: 1, column: 0, member: false }).is_err());
+        assert!(index.find(dir.to_str().unwrap(), "../x.rs", "a", Place { line: 1, column: 0, member: false }).is_err());
+        assert!(index.find(dir.to_str().unwrap(), "a.txt", "a", Place { line: 1, column: 0, member: false }).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
