@@ -1125,7 +1125,7 @@ input, textarea, select {
 .files-branch:hover { color: var(--accent); }
 .files-branch[hidden] { display: none; }
 .files-remote { color: var(--muted); }
-.files-remote:not(:empty)::before { content: " · "; }
+.files-remote:not(:empty)::after { content: " · "; }
 .files-back,
 .files-pin,
 .files-refresh,

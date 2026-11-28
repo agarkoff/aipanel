@@ -445,6 +445,13 @@ try {
   );
   const remote = await evaluate(`document.getElementById('files-remote')?.textContent || ''`);
   check('рядом с веткой адрес репозитория', remote.includes('example.com'), remote);
+  check(
+    'адрес репозитория стоит перед веткой',
+    await evaluate(
+      `document.getElementById('files-remote').getBoundingClientRect().right
+        <= document.getElementById('files-branch').getBoundingClientRect().left`,
+    ),
+  );
   await evaluate(`document.getElementById('files-branch').click()`);
   await sleep(120);
   const branchMenu = await evaluate(`(() => {
