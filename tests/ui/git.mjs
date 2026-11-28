@@ -1312,9 +1312,31 @@ try {
     'на телефоне разделителя ширины нет',
     await evaluate(`document.getElementById('git-split').hidden`),
   );
+  // Граф на телефоне не пропадает: дорожки узкие (9 точек), но видны.
+  const phoneGraph = await evaluate(`(() => {
+    const g = document.querySelector('.git-graph');
+    const svg = g?.querySelector('svg');
+    const subject = g?.closest('.git-commit')?.querySelector('.git-subject-cell');
+    return {
+      display: g ? getComputedStyle(g).display : '',
+      width: g ? Math.round(g.getBoundingClientRect().width) : 0,
+      height: g ? Math.round(g.getBoundingClientRect().height) : 0,
+      paths: svg ? svg.querySelectorAll('path').length : 0,
+      dots: svg ? svg.querySelectorAll('circle').length : 0,
+      graphRight: g ? Math.round(g.getBoundingClientRect().right) : 0,
+      subjectLeft: subject ? Math.round(subject.getBoundingClientRect().left) : 0,
+    };
+  })()`);
   check(
-    'на телефоне графа нет',
-    await evaluate(`getComputedStyle(document.querySelector('.git-graph')).display === 'none'`),
+    'на телефоне граф узкий, но нарисован',
+    phoneGraph.display !== 'none' &&
+      phoneGraph.width > 0 &&
+      phoneGraph.width <= 54 &&
+      phoneGraph.height > 0 &&
+      phoneGraph.paths > 0 &&
+      phoneGraph.dots >= 1 &&
+      phoneGraph.graphRight <= phoneGraph.subjectLeft,
+    phoneGraph,
   );
   await evaluate(`document.querySelectorAll('#git-body .git-commit')[0].click()`);
   await sleep(150);

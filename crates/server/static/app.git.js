@@ -621,9 +621,15 @@ function gitRow(hash) {
 
 // ------------------------------------------------------------ граф
 
-const GIT_LANE = 12; // ширина одной дорожки
+const GIT_LANE = 12; // ширина одной дорожки на компьютере
+const GIT_LANE_PHONE = 9; // на телефоне дорожки уже: место дороже
 const GIT_GRAPH_H = 24; // высота строки в координатах графа
 const GIT_LANE_COLORS = ['#2f6fde', '#2e9d5b', '#c7402d', '#b58900', '#7b61ff', '#0e8a9b', '#c2185b', '#6d4c41'];
+
+// Ширина дорожки — та же, что у колонки графа: по ней считаются координаты.
+function gitLaneWidth() {
+  return window.matchMedia('(max-width: 760px)').matches ? GIT_LANE_PHONE : GIT_LANE;
+}
 
 function gitLaneColor(i) {
   return GIT_LANE_COLORS[i % GIT_LANE_COLORS.length];
@@ -677,12 +683,12 @@ function layoutGitGraph(commits) {
 
 // Рисунок одной строки: вертикали проходящих дорожек, кривые слияний и точка
 // коммита. Высота — 100% строки, поэтому она тянется под текст.
-function renderGitGraph(row, width) {
+function renderGitGraph(row, width, lane = GIT_LANE) {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', `0 0 ${width} ${GIT_GRAPH_H}`);
   svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('aria-hidden', 'true');
-  const x = (i) => i * GIT_LANE + GIT_LANE / 2;
+  const x = (i) => i * lane + lane / 2;
   const mid = GIT_GRAPH_H / 2;
   const line = (d, i) => {
     const path = document.createElementNS(SVG_NS, 'path');
@@ -707,7 +713,7 @@ function renderGitGraph(row, width) {
   const dot = document.createElementNS(SVG_NS, 'circle');
   dot.setAttribute('cx', x(row.lane));
   dot.setAttribute('cy', mid);
-  dot.setAttribute('r', '3.2');
+  dot.setAttribute('r', lane < GIT_LANE ? '2.6' : '3.2');
   dot.setAttribute('fill', gitLaneColor(row.lane));
   svg.append(dot);
   return svg;
@@ -735,10 +741,11 @@ function renderGitList() {
     box.append(el('div', 'git-note', gitPanel.loaded ? 'В репозитории нет коммитов.' : 'Загрузка истории…'));
   } else {
     const graph = layoutGitGraph(gitPanel.commits);
-    const width = Math.max(GIT_LANE, graph.lanes * GIT_LANE);
+    const lane = gitLaneWidth();
+    const width = Math.max(lane, graph.lanes * lane);
     if (list) list.style.setProperty('--git-graph', `${width}px`);
     gitPanel.commits.forEach((commit, i) =>
-      box.append(renderGitCommit(commit, i, graph.rows[i], width)),
+      box.append(renderGitCommit(commit, i, graph.rows[i], width, lane)),
     );
     if (gitPanel.more) box.append(el('div', 'git-note', 'Загрузка…'));
     else if (gitPanel.moreError) box.append(el('div', 'git-note error', gitPanel.moreError));
@@ -755,7 +762,7 @@ function renderGitList() {
   scheduleGitPrefetch();
 }
 
-function renderGitCommit(commit, index, laneRow, graphWidth) {
+function renderGitCommit(commit, index, laneRow, graphWidth, lane = GIT_LANE) {
   const row = el('div', 'git-commit');
   const hash = String(commit.hash || '');
   const focus = hash === gitPanel.focus || (!gitPanel.focus && index === 0);
@@ -768,7 +775,7 @@ function renderGitCommit(commit, index, laneRow, graphWidth) {
   // Граф — колонкой слева, как в логе IDEA. Строка истории растягивает его по
   // своей высоте.
   const graph = el('span', 'git-graph');
-  if (laneRow && graphWidth) graph.append(renderGitGraph(laneRow, graphWidth));
+  if (laneRow && graphWidth) graph.append(renderGitGraph(laneRow, graphWidth, lane));
   row.append(graph);
 
   // Строка — как в списке коммитов IDEA: в одну строку несколько колонок.
@@ -1359,6 +1366,11 @@ window.addEventListener('resize', () => {
   if (!gitPanel.shown) return;
   if (gitPanel.detailWidth) setGitWidth(gitPanel.detailWidth, false);
   renderGitDetail();
+});
+// Дорожки графа на телефоне уже: при переходе через границу перерисовываем
+// список, чтобы ширина колонки и координаты совпали.
+window.matchMedia('(max-width: 760px)').addEventListener('change', () => {
+  if (gitPanel.shown) renderGitList();
 });
 
 // Esc закрывает панель, если её не закрывает что-то другое: диалог, меню,
