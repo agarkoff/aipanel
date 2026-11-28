@@ -347,6 +347,17 @@ pub(crate) enum BrowserMsg {
         session: String,
         hash: String,
     },
+    /// Патч файла `path` (и прежнего `orig` у переименования) из коммита `hash`
+    /// для вкладки диффа. Ответ — `commit_diff`.
+    CommitDiff {
+        id: String,
+        agent: String,
+        session: String,
+        hash: String,
+        path: String,
+        #[serde(default)]
+        orig: String,
+    },
     /// Открыть (`open`) или закрыть нижнюю панель Git у сессии `session` и
     /// задать ширину панели подробностей (`width`, 0 — по умолчанию). Состояние
     /// хранится у агента, поэтому у каждой сессии своя панель во всех браузерах.
@@ -947,6 +958,43 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     id: cmd,
                     session,
                     hash,
+                },
+            );
+        }
+        BrowserMsg::CommitDiff {
+            id,
+            agent,
+            session,
+            hash,
+            path,
+            orig,
+        } => {
+            if !valid_session(&session) {
+                reply(&inner, browser, &id, "некорректная сессия");
+                return;
+            }
+            if !aipanel_proto::valid_commit_hash(&hash) {
+                reply(&inner, browser, &id, "некорректный хеш коммита");
+                return;
+            }
+            // Путь уйдёт в git на машине агента: без переводов строк и мусора.
+            if !valid_diff_path(&path) || (!orig.is_empty() && !valid_diff_path(&orig)) {
+                reply(&inner, browser, &id, "некорректный путь файла");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::CommitDiff {
+                    id: cmd,
+                    session,
+                    hash,
+                    path,
+                    orig,
                 },
             );
         }
@@ -1645,6 +1693,11 @@ pub(crate) fn valid_session(session: &str) -> bool {
 /// за каталог сессии — у агента, который знает этот каталог.
 pub(crate) fn valid_file_path(path: &str) -> bool {
     path.chars().count() <= 4096 && !path.chars().any(char::is_control)
+}
+
+/// Путь файла из коммита для диффа: пустой путь git понял бы как «весь коммит».
+fn valid_diff_path(path: &str) -> bool {
+    !path.is_empty() && valid_file_path(path)
 }
 
 fn reply_ok(inner: &Inner, browser: u64, id: &str) {

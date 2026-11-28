@@ -615,6 +615,42 @@ impl Agent {
                     let _ = out.send(msg);
                 });
             }
+            ServerMsg::CommitDiff {
+                id,
+                session,
+                hash,
+                path,
+                orig,
+            } => {
+                // Каталог сессии знает только агент: панель его не присылает.
+                let cwd = self.cwds.lock().unwrap().get(&session).cloned();
+                let out = self.out.clone();
+                tokio::task::spawn_blocking(move || {
+                    let msg = match cwd.as_deref() {
+                        Some(cwd) => match git::diff(cwd, &hash, &path, &orig) {
+                            Ok(diff) => AgentMsg::CommitDiff {
+                                id,
+                                text: diff.text,
+                                truncated: diff.truncated,
+                                error: None,
+                            },
+                            Err(e) => AgentMsg::CommitDiff {
+                                id,
+                                text: String::new(),
+                                truncated: false,
+                                error: Some(e),
+                            },
+                        },
+                        None => AgentMsg::CommitDiff {
+                            id,
+                            text: String::new(),
+                            truncated: false,
+                            error: Some("каталог сессии неизвестен".into()),
+                        },
+                    };
+                    let _ = out.send(msg);
+                });
+            }
             ServerMsg::Files { id, session, path } => {
                 // Каталог известной сессии знает сканер: он же считает пути
                 // картинок. Чтение диска — не в цикле сообщений.

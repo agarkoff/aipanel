@@ -224,6 +224,8 @@ const stub = `
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
   const details = ${JSON.stringify(DETAILS)};
+  // Патч для вкладки диффа: одна изменённая строка в файле.
+  const DIFF = '@@ -1,3 +1,3 @@\\n line1\\n-old line\\n+new line\\n line3\\n';
   // Длинная история для проверки порций: 250 коммитов, порядок — от новых.
   const longHash = (i) => 'e' + String(i).padStart(39, '0');
   const long = Array.from({ length: 250 }, (_, i) => ({
@@ -276,6 +278,14 @@ const stub = `
           files_truncated: false,
         };
         this.emit({ t: 'commit', id: msg.id, commit, error: null });
+      } else if (msg.t === 'commit_diff') {
+        this.emit({
+          t: 'commit_diff',
+          id: msg.id,
+          text: DIFF,
+          truncated: false,
+          error: null,
+        });
       } else if (msg.t === 'git_state_set') {
         state.sessions = state.sessions.filter((key) => key !== msg.session);
         if (msg.open) state.sessions.push(msg.session);
@@ -858,6 +868,67 @@ try {
     'справа у статистики есть отступ от края выделения',
     aligned.gapRight >= 6 && aligned.gapRight <= 14,
     aligned,
+  );
+
+  // Клик по файлу открывает вкладку с его патчем: номера строк, добавления,
+  // удаления и переключатель unified / side-by-side.
+  check(
+    'клик по файлу открыл вкладку диффа',
+    await waitFor(`!!document.querySelector('#file-tabs .file-tab')`),
+  );
+  const diff = await evaluate(`(() => {
+    const body = document.getElementById('file-body');
+    return {
+      meta: document.getElementById('file-meta').textContent,
+      hunk: body.querySelectorAll('.diff-hunk').length,
+      added: body.querySelectorAll('.diff-add').length,
+      removed: body.querySelectorAll('.diff-del').length,
+      numbers: [...body.querySelectorAll('.code-line .code-num')].map((n) => n.textContent),
+      modes: [...document.querySelectorAll('.diff-mode-btn')].map(
+        (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
+      ),
+    };
+  })()`);
+  check(
+    'вкладка диффа: номера строк, добавление и удаление',
+    diff.hunk === 1 && diff.added === 1 && diff.removed === 1 && diff.numbers.includes('2'),
+    diff,
+  );
+  check(
+    'переключатель вида: по умолчанию unified',
+    JSON.stringify(diff.modes) === JSON.stringify(['Unified:on', 'Side-by-side:']),
+    diff.modes,
+  );
+
+  await evaluate(`document.querySelectorAll('.diff-mode-btn')[1].click()`);
+  await sleep(150);
+  const splitView = await evaluate(`(() => {
+    const body = document.getElementById('file-body');
+    return {
+      pairs: body.querySelectorAll('.diff-pair').length,
+      sides: body.querySelectorAll('.diff-side').length,
+      split: body.querySelector('.diff-code')?.classList.contains('diff-split'),
+      modes: [...document.querySelectorAll('.diff-mode-btn')].map(
+        (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
+      ),
+    };
+  })()`);
+  check(
+    'side-by-side: две колонки с парами строк',
+    splitView.pairs >= 1 && splitView.sides >= 2 && splitView.split,
+    splitView,
+  );
+  check(
+    'переключатель отметил side-by-side',
+    JSON.stringify(splitView.modes) === JSON.stringify(['Unified:', 'Side-by-side:on']),
+    splitView.modes,
+  );
+
+  await evaluate(`document.querySelector('#file-tabs .file-tab-x').click()`);
+  await sleep(150);
+  check(
+    'закрытие вкладки возвращает к панели Git',
+    await evaluate(`document.getElementById('file-view').hidden`),
   );
   const moved = await evaluate(`(() => {
     const box = document.getElementById('git-detail');

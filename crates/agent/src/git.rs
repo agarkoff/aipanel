@@ -190,6 +190,48 @@ pub fn show(cwd: &str, hash: &str) -> Result<CommitDetail, String> {
     })
 }
 
+/// Патч одного файла из коммита: `git show` с путями, чтобы не тащить весь
+/// коммит. Для переименования передаются оба пути — иначе git покажет файл как
+/// новый. Текст ограничен `MAX_FILE_BYTES`.
+#[derive(Debug)]
+pub struct Diff {
+    pub text: String,
+    pub truncated: bool,
+}
+pub fn diff(cwd: &str, hash: &str, path: &str, orig: &str) -> Result<Diff, String> {
+    if cwd.trim().is_empty() {
+        return Err("у сессии нет каталога".into());
+    }
+    if !valid_commit_hash(hash) {
+        return Err("некорректный хеш коммита".into());
+    }
+    if path.trim().is_empty() {
+        return Err("не указан файл".into());
+    }
+    let hash = hash.to_ascii_lowercase();
+    let mut args = vec![
+        "show",
+        "--no-color",
+        "--format=",
+        "-M",
+        hash.as_str(),
+        "--",
+        path,
+    ];
+    if !orig.is_empty() && orig != path {
+        args.push(orig);
+    }
+    let text = git(cwd, &args).map_err(|e| detail_error(&e, cwd))?;
+    let max = usize::try_from(aipanel_proto::MAX_FILE_BYTES).unwrap_or(usize::MAX);
+    let truncated = text.chars().count() > max;
+    let text = if truncated {
+        text.chars().take(max).collect()
+    } else {
+        text
+    };
+    Ok(Diff { text, truncated })
+}
+
 /// Запуск git в каталоге `cwd`; на ошибку — то, что написал git.
 fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("git");
@@ -985,6 +1027,68 @@ mod tests {
         assert_eq!(signature.signer, "t@example.ru");
         assert!(signature.key.starts_with("SHA256:"), "{}", signature.key);
         assert!(!signature.detail.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Патч одного файла: только его изменения, без остальных файлов коммита.
+    #[test]
+    fn diff_reads_one_file_from_commit() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // без git проверять нечего
+        }
+        let base = project("diff");
+        let cwd = base.to_str().unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(cwd)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", cwd)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(&["init", "-q", "-b", "master"]);
+        std::fs::write(base.join("a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(base.join("b.txt"), "stay\n").unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=Тест",
+            "-c",
+            "user.email=t@example.ru",
+            "commit",
+            "-q",
+            "-m",
+            "Первый",
+        ]);
+        std::fs::write(base.join("a.txt"), "one\nthree\n").unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=Тест",
+            "-c",
+            "user.email=t@example.ru",
+            "commit",
+            "-q",
+            "-m",
+            "Второй",
+        ]);
+        let hash = git(cwd, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+
+        let patch = diff(cwd, &hash, "a.txt", "").unwrap();
+        assert!(patch.text.contains("-two"), "{}", patch.text);
+        assert!(patch.text.contains("+three"), "{}", patch.text);
+        assert!(!patch.text.contains("b.txt"), "{}", patch.text);
+        assert!(!patch.truncated);
+        // Файл не менялся — патча нет, но это не ошибка.
+        assert!(diff(cwd, &hash, "b.txt", "").unwrap().text.is_empty());
+        assert_eq!(diff(cwd, &hash, "", "").unwrap_err(), "не указан файл");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

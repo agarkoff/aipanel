@@ -1023,6 +1023,96 @@ mod tests {
     }
 
     #[test]
+    fn commit_diff_goes_to_the_browser_that_asked() {
+        let (btx, mut brx) = mpsc::channel::<String>(4);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::CommitDiff {
+                id: "diff:1".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                hash: "9f442cd".into(),
+                path: "src/main.rs".into(),
+                orig: String::new(),
+            },
+        );
+        let cmd = match arx.try_recv().unwrap() {
+            ServerMsg::CommitDiff {
+                id,
+                session,
+                hash,
+                path,
+                orig,
+            } => {
+                assert_eq!(session, "claude:s1");
+                assert_eq!(hash, "9f442cd");
+                assert_eq!(path, "src/main.rs");
+                assert!(orig.is_empty());
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::CommitDiff {
+                id: cmd,
+                text: "@@ -1 +1 @@\n-a\n+b\n".into(),
+                truncated: false,
+                error: None,
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("\"t\":\"commit_diff\""));
+        assert!(out.contains("+b"));
+        assert!(app.lock().pending.is_empty());
+
+        // Путь с переводом строки до агента не доходит.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::CommitDiff {
+                id: "diff:2".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                hash: "9f442cd".into(),
+                path: "a\nb".into(),
+                orig: String::new(),
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("некорректный путь"));
+        assert!(arx.try_recv().is_err());
+    }
+
+    #[test]
     fn files_tree_goes_to_the_browser_that_asked() {
         let (btx, mut brx) = mpsc::channel::<String>(4);
         let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);

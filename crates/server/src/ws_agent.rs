@@ -795,6 +795,32 @@ pub(crate) fn on_agent_msg(
                 }
             }
         }
+        AgentMsg::CommitDiff {
+            id,
+            text,
+            truncated,
+            error,
+        } => {
+            // Патч файла — только тому браузеру, который открыл вкладку диффа.
+            let text = truncate(text, usize::try_from(MAX_FILE_BYTES).unwrap_or(usize::MAX));
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if allowed {
+                if let Some(p) = inner.pending.remove(&id) {
+                    if let Some(b) = inner.browsers.get(&p.browser) {
+                        let _ = b.tx.try_send(
+                            json!({
+                                "t": "commit_diff", "id": p.id,
+                                "text": text, "truncated": truncated, "error": error,
+                            })
+                            .to_string(),
+                        );
+                    }
+                }
+            }
+        }
         AgentMsg::Result {
             id,
             ok,

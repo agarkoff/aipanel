@@ -1245,6 +1245,18 @@ function renderCommitFile(file, depth) {
   row.addEventListener('click', (e) => {
     e.stopPropagation();
     selectGitFile(file.path);
+    // Вкладка диффа этого файла в коммите — как редактор в IDEA.
+    const commit = gitPanel.detail;
+    if (commit && commit.hash) {
+      openFileDiff({
+        hash: commit.hash,
+        short: commit.short || '',
+        path: file.path,
+        orig: file.orig || '',
+        agent: gitPanel.agent,
+        session: gitPanel.session,
+      });
+    }
   });
   return row;
 }

@@ -29,11 +29,20 @@ const filesPanel = {
   focus: '',
 };
 
-// Открытые файлы: по вкладке на путь. Текст и готовая разметка остаются в
-// вкладке, поэтому переключение не читает файл заново и не теряет прокрутку.
+// Открытые вкладки: файл или дифф из коммита. Текст и готовая разметка
+// остаются в вкладке, поэтому переключение не читает заново и не теряет
+// прокрутку. У файла id — путь, у диффа — `diff:<хеш>:<путь>`.
 const fileTabs = [];
-let fileTab = ''; // путь активной вкладки, '' — файлы не открыты
+let fileTab = ''; // id активной вкладки, '' — ничего не открыто
 const fileReqs = new Map(); // id команды -> { path, agent, session, tab, timer }
+const diffReqs = new Map(); // то же для патчей коммита
+let diffMode = 'unified'; // 'unified' | 'split'
+
+// Путь активного файла (для отметок в дереве): у диффа своего места в дереве нет.
+function activeFilePath() {
+  const tab = findFileTab(fileTab);
+  return tab && tab.kind !== 'diff' ? tab.path : '';
+}
 
 // Системные значки типов файлов. В списке каталога приходит только ключ
 // (`ext:rs`, `dir`), а картинка — один раз на ключ и на машину: дальше она
@@ -280,7 +289,7 @@ function filesRow(path) {
 }
 
 function isFileOpened(path) {
-  return fileTabs.some((tab) => tab.path === path);
+  return fileTabs.some((tab) => tab.kind !== 'diff' && tab.path === path);
 }
 
 function fmtFileSize(bytes) {
@@ -447,8 +456,9 @@ function renderFilesEntry(entry, depth) {
   row.style.paddingLeft = `${6 + depth * 14}px`;
   row.dataset.path = entry.path;
   row.dataset.dir = entry.dir ? '1' : '';
-  const current = entry.path === fileTab;
-  const focus = entry.path === (filesPanel.focus || fileTab);
+  const openPath = activeFilePath();
+  const current = entry.path === openPath;
+  const focus = entry.path === (filesPanel.focus || openPath);
   row.tabIndex = focus ? 0 : -1;
   row.setAttribute('role', 'treeitem');
   row.setAttribute('aria-level', String(depth + 1));
@@ -507,7 +517,7 @@ function renderFilesTree() {
   const box = $('files-tree');
   if (!filesPanel.shown) return;
   const hadFocus = box.contains(document.activeElement);
-  const focusPath = filesPanel.focus || fileTab;
+  const focusPath = filesPanel.focus || activeFilePath();
   box.replaceChildren();
 
   const root = filesPanel.nodes.get('');
@@ -535,9 +545,10 @@ function renderFilesTree() {
 function refreshFilesMarks() {
   for (const row of filesRows()) {
     const path = row.dataset.path;
-    row.classList.toggle('current', path === fileTab);
+    const openPath = activeFilePath();
+    row.classList.toggle('current', path === openPath);
     row.classList.toggle('opened', isFileOpened(path));
-    if (path === fileTab) row.setAttribute('aria-selected', 'true');
+    if (path === openPath) row.setAttribute('aria-selected', 'true');
     else row.removeAttribute('aria-selected');
   }
 }
@@ -615,8 +626,8 @@ function onFilesKey(e) {
 
 // ------------------------------------------------------------ вкладки файлов
 
-function findFileTab(path) {
-  return fileTabs.find((tab) => tab.path === path) || null;
+function findFileTab(id) {
+  return fileTabs.find((tab) => tab.id === id) || null;
 }
 
 function openFile(path) {
@@ -626,6 +637,8 @@ function openFile(path) {
   let tab = findFileTab(path);
   if (!tab) {
     tab = {
+      id: path,
+      kind: 'file',
       path,
       name: baseName(path),
       agent: filesPanel.agent,
@@ -703,6 +716,104 @@ function onFileTextError(id, error) {
   return true;
 }
 
+// Вкладка диффа из коммита: id включает хеш, поэтому один и тот же файл из
+// разных коммитов — разные вкладки, как в IDEA.
+function openFileDiff(info) {
+  if (!selected) return;
+  if (subDrawer) closeSubDrawer();
+  const id = `diff:${info.hash}:${info.path}`;
+  let tab = findFileTab(id);
+  if (!tab) {
+    tab = {
+      id,
+      kind: 'diff',
+      path: info.path,
+      orig: info.orig || '',
+      hash: info.hash,
+      short: info.short || String(info.hash).slice(0, 7),
+      name: baseName(info.path),
+      agent: info.agent,
+      session: info.session,
+      text: '',
+      truncated: false,
+      error: '',
+      loading: false,
+      loaded: false,
+      box: null,
+    };
+    fileTabs.push(tab);
+  }
+  fileTab = id;
+  showFileView();
+  renderFileTabs();
+  renderFileBody();
+  if (!tab.loaded && !tab.loading) loadDiff(tab);
+  // Без закрепа панель уезжает: дифф занимает место.
+  if (filesPanel.shown && !filesColumn()) hideFilesPanel(true);
+}
+
+function loadDiff(tab) {
+  const id = String(++cmdSeq);
+  tab.loading = true;
+  tab.error = '';
+  const timer = setTimeout(() => {
+    if (!diffReqs.has(id)) return;
+    diffReqs.delete(id);
+    tab.loading = false;
+    tab.error = 'Агент не ответил.';
+    if (tab.id === fileTab) renderFileBody();
+  }, FILES_TIMEOUT);
+  diffReqs.set(id, { tab, timer });
+  if (
+    !send({
+      t: 'commit_diff',
+      id,
+      agent: tab.agent,
+      session: tab.session,
+      hash: tab.hash,
+      path: tab.path,
+      orig: tab.orig,
+    })
+  ) {
+    diffReqs.delete(id);
+    clearTimeout(timer);
+    tab.loading = false;
+    tab.error = 'Нет соединения с панелью.';
+    if (tab.id === fileTab) renderFileBody();
+    return;
+  }
+  if (tab.id === fileTab) renderFileBody();
+}
+
+function onCommitDiff(msg) {
+  const req = diffReqs.get(msg.id);
+  if (!req) return false;
+  diffReqs.delete(msg.id);
+  clearTimeout(req.timer);
+  const tab = req.tab;
+  if (findFileTab(tab.id) !== tab) return true;
+  tab.loading = false;
+  tab.error = msg.error || '';
+  tab.text = msg.error ? '' : String(msg.text || '');
+  tab.truncated = Boolean(msg.truncated);
+  tab.loaded = !msg.error;
+  if (tab.id === fileTab) renderFileBody();
+  return true;
+}
+
+function onCommitDiffError(id, error) {
+  const req = diffReqs.get(id);
+  if (!req) return false;
+  diffReqs.delete(id);
+  clearTimeout(req.timer);
+  const tab = req.tab;
+  if (findFileTab(tab.id) !== tab) return true;
+  tab.loading = false;
+  tab.error = error || 'Не удалось прочитать патч.';
+  if (tab.id === fileTab) renderFileBody();
+  return true;
+}
+
 function showFileView() {
   $('file-view').hidden = false;
   syncFilesLayout();
@@ -726,21 +837,29 @@ function closeFileView(sync) {
 function clearFileRequests() {
   for (const req of fileReqs.values()) clearTimeout(req.timer);
   fileReqs.clear();
+  for (const req of diffReqs.values()) clearTimeout(req.timer);
+  diffReqs.clear();
 }
 
 // Вкладку закрыли: соседняя становится активной, а последняя закрывает панель.
-function closeFileTab(path) {
-  const at = fileTabs.findIndex((tab) => tab.path === path);
+function closeFileTab(id) {
+  const at = fileTabs.findIndex((tab) => tab.id === id);
   if (at < 0) return;
-  for (const [id, req] of fileReqs) {
-    if (req.path !== path || req.agent !== filesPanel.agent || req.session !== filesPanel.session) continue;
+  const closing = fileTabs[at];
+  for (const [reqId, req] of fileReqs) {
+    if (req.tab !== closing) continue;
     clearTimeout(req.timer);
-    fileReqs.delete(id);
+    fileReqs.delete(reqId);
+  }
+  for (const [reqId, req] of diffReqs) {
+    if (req.tab !== closing) continue;
+    clearTimeout(req.timer);
+    diffReqs.delete(reqId);
   }
   fileTabs.splice(at, 1);
-  if (fileTab === path) {
+  if (fileTab === id) {
     const next = fileTabs[Math.min(at, fileTabs.length - 1)];
-    fileTab = next ? next.path : '';
+    fileTab = next ? next.id : '';
   }
   if (!fileTab) {
     // Файл открывали из дерева. У выезжающей панели (и на телефоне) вкладка
@@ -762,13 +881,13 @@ function renderFileTabs() {
   const box = $('file-tabs');
   box.replaceChildren();
   for (const tab of fileTabs) {
-    const active = tab.path === fileTab;
+    const active = tab.id === fileTab;
     const row = el('div', active ? 'file-tab active' : 'file-tab');
     row.setAttribute('role', 'tab');
     row.setAttribute('aria-selected', String(active));
     row.tabIndex = active ? 0 : -1;
-    row.title = tab.path;
-    row.dataset.path = tab.path;
+    row.title = tab.kind === 'diff' ? `${tab.short} · ${tab.path}` : tab.path;
+    row.dataset.id = tab.id;
     row.append(el('span', 'file-tab-name', tab.name));
     const close = el('button', 'file-tab-x');
     close.type = 'button';
@@ -777,34 +896,34 @@ function renderFileTabs() {
     close.append(icon(['M4.5 4.5l5 5', 'M9.5 4.5l-5 5']));
     close.addEventListener('click', (e) => {
       e.stopPropagation();
-      closeFileTab(tab.path);
+      closeFileTab(tab.id);
     });
     row.append(close);
-    row.addEventListener('click', () => activateFileTab(tab.path));
+    row.addEventListener('click', () => activateFileTab(tab.id));
     row.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        activateFileTab(tab.path);
+        activateFileTab(tab.id);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
-        closeFileTab(tab.path);
+        closeFileTab(tab.id);
       }
     });
     box.append(row);
   }
 }
 
-function activateFileTab(path) {
-  if (fileTab === path) return;
-  fileTab = path;
+function activateFileTab(id) {
+  if (fileTab === id) return;
+  fileTab = id;
   renderFileTabs();
   renderFileBody();
   refreshFilesMarks();
 }
 
-// Содержимое вкладки: путь и размер строкой сверху, текст с номерами строк.
-// Разметка каждой вкладки живёт в её собственном узле — переключение вкладок
-// не пересобирает её и не теряет место чтения.
+// Содержимое вкладки: путь и размер строкой сверху, текст или патч с номерами
+// строк. Разметка каждой вкладки живёт в её собственном узле — переключение
+// вкладок не пересобирает её и не теряет место чтения.
 function renderFileBody() {
   const tab = findFileTab(fileTab);
   const body = $('file-body');
@@ -813,18 +932,27 @@ function renderFileBody() {
     $('file-meta').textContent = '';
     return;
   }
-  const parts = [tab.path];
-  if (tab.size) parts.push(tab.truncated ? `${fmtFileSize(tab.size)}, показано начало` : fmtFileSize(tab.size));
-  $('file-meta').textContent = parts.join(' · ');
+  if (tab.kind === 'diff') {
+    const parts = [`${tab.short} · ${tab.path}`];
+    if (tab.truncated) parts.push('показано начало');
+    $('file-meta').textContent = parts.join(' · ');
+  } else {
+    const parts = [tab.path];
+    if (tab.size) {
+      parts.push(tab.truncated ? `${fmtFileSize(tab.size)}, показано начало` : fmtFileSize(tab.size));
+    }
+    $('file-meta').textContent = parts.join(' · ');
+  }
   $('file-meta').title = tab.path;
 
   if (tab.loading || !tab.loaded) {
-    body.replaceChildren(el('div', 'empty', tab.error || 'Загрузка файла…'));
+    const text = tab.kind === 'diff' ? 'Загрузка патча…' : 'Загрузка файла…';
+    body.replaceChildren(el('div', 'empty', tab.error || text));
     if (tab.error) body.lastChild.classList.add('error');
     return;
   }
   if (!tab.box) {
-    tab.box = fileBox(tab);
+    tab.box = tab.kind === 'diff' ? diffBox(tab) : fileBox(tab);
     tab.scroll = 0;
   }
   body.replaceChildren(tab.box);
@@ -832,8 +960,7 @@ function renderFileBody() {
 }
 
 // Разметка файла: строка за строкой, с номерами и подсветкой по расширению.
-function fileBox(tab) {
-  const box = el('div', 'file-code');
+function fileBox(tab) {  const box = el('div', 'file-code');
   const lines = tab.text.split('\n');
   const shown = lines.length > MAX_FILE_LINES ? lines.slice(0, MAX_FILE_LINES) : lines;
   const width = String(shown.length).length;
@@ -849,6 +976,178 @@ function fileBox(tab) {
   }
   if (lines.length > MAX_FILE_LINES) {
     box.append(el('div', 'file-cut', `Показаны первые ${MAX_FILE_LINES} строк из ${lines.length}.`));
+  }
+  box.addEventListener('scroll', () => {
+    tab.scroll = box.scrollTop;
+  });
+  return box;
+}
+
+// ------------------------------------------------------------ дифф коммита
+
+const MAX_DIFF_LINES = 4000;
+
+// Патч в строки с номерами старого и нового файла. Заголовки `diff --git`,
+// `index`, `---`/`+++` не нужны: путь и хеш уже стоят в шапке вкладки.
+function diffRows(text) {
+  const rows = [];
+  let oldNo = 0;
+  let newNo = 0;
+  for (const raw of String(text || '').split('\n')) {
+    if (!raw) continue;
+    if (raw.startsWith('\\')) {
+      rows.push({ kind: 'meta', text: raw });
+      continue;
+    }
+    if (
+      raw.startsWith('diff --git') ||
+      raw.startsWith('index ') ||
+      raw.startsWith('--- ') ||
+      raw.startsWith('+++ ') ||
+      raw.startsWith('new file mode') ||
+      raw.startsWith('deleted file mode') ||
+      raw.startsWith('old mode') ||
+      raw.startsWith('new mode') ||
+      raw.startsWith('similarity index') ||
+      raw.startsWith('rename from') ||
+      raw.startsWith('rename to')
+    ) {
+      continue;
+    }
+    if (raw.startsWith('@@')) {
+      const m = raw.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      if (m) {
+        oldNo = Number(m[1]);
+        newNo = Number(m[2]);
+      }
+      rows.push({ kind: 'hunk', text: raw });
+      continue;
+    }
+    if (raw.startsWith('+')) {
+      rows.push({ kind: 'add', newNo, text: raw.slice(1) });
+      newNo += 1;
+      continue;
+    }
+    if (raw.startsWith('-')) {
+      rows.push({ kind: 'del', oldNo, text: raw.slice(1) });
+      oldNo += 1;
+      continue;
+    }
+    if (raw.startsWith(' ')) {
+      rows.push({ kind: 'ctx', oldNo, newNo, text: raw.slice(1) });
+      oldNo += 1;
+      newNo += 1;
+      continue;
+    }
+    // Двоичный файл и прочие сообщения git — как есть, без номеров.
+    rows.push({ kind: 'meta', text: raw });
+  }
+  return rows;
+}
+
+function diffToken(text, lang) {
+  return Highlight.lines(text, lang)[0] || document.createTextNode(text);
+}
+
+function diffUnifiedRow(row, lang) {
+  if (row.kind === 'hunk') return el('div', 'diff-hunk', row.text);
+  if (row.kind === 'meta') return el('div', 'diff-meta', row.text);
+  const line = el('div', `code-line diff-${row.kind}`);
+  line.append(el('span', 'code-num', row.oldNo ? String(row.oldNo) : ''));
+  line.append(el('span', 'code-num', row.newNo ? String(row.newNo) : ''));
+  line.append(el('span', 'diff-sign', row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' '));
+  const text = el('span', 'code-text');
+  text.append(diffToken(row.text, lang));
+  line.append(text);
+  return line;
+}
+
+// Пары для side-by-side: удаления и добавления одного блока идут рядом.
+function diffPairs(rows) {
+  const out = [];
+  let i = 0;
+  while (i < rows.length) {
+    const row = rows[i];
+    if (row.kind === 'hunk' || row.kind === 'meta') {
+      out.push(row);
+      i += 1;
+      continue;
+    }
+    if (row.kind === 'del') {
+      const dels = [];
+      while (i < rows.length && rows[i].kind === 'del') dels.push(rows[i++]);
+      const adds = [];
+      while (i < rows.length && rows[i].kind === 'add') adds.push(rows[i++]);
+      for (let k = 0; k < Math.max(dels.length, adds.length); k++) {
+        out.push({ kind: 'pair', left: dels[k] || null, right: adds[k] || null });
+      }
+      continue;
+    }
+    if (row.kind === 'add') {
+      out.push({ kind: 'pair', left: null, right: row });
+      i += 1;
+      continue;
+    }
+    out.push({ kind: 'pair', left: row, right: row });
+    i += 1;
+  }
+  return out;
+}
+
+function diffSide(line, lang) {
+  const side = el('div', line ? `diff-side diff-${line.kind}` : 'diff-side');
+  side.append(el('span', 'code-num', line ? String(line.oldNo || line.newNo || '') : ''));
+  const text = el('span', 'code-text');
+  if (line) text.append(diffToken(line.text, lang));
+  side.append(text);
+  return side;
+}
+
+function diffSplitRow(row, lang) {
+  if (row.kind === 'hunk') return el('div', 'diff-hunk', row.text);
+  if (row.kind === 'meta') return el('div', 'diff-meta', row.text);
+  const pair = el('div', 'diff-pair');
+  pair.append(diffSide(row.left, lang), diffSide(row.right, lang));
+  return pair;
+}
+
+// Вкладка диффа: переключатель unified/side-by-side и сам патч. Подсветка —
+// тем же hl.js, что у файлов; номера строк — как в просмотре файла.
+function diffBox(tab) {
+  const box = el('div', 'file-code diff-code');
+  const bar = el('div', 'diff-bar');
+  for (const [mode, label] of [
+    ['unified', 'Unified'],
+    ['split', 'Side-by-side'],
+  ]) {
+    const button = el('button', `diff-mode-btn${diffMode === mode ? ' on' : ''}`, label);
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(diffMode === mode));
+    button.addEventListener('click', () => {
+      if (diffMode === mode) return;
+      diffMode = mode;
+      tab.box = null;
+      renderFileBody();
+    });
+    bar.append(button);
+  }
+  box.append(bar);
+
+  const lang = Highlight.langOfPath(tab.path);
+  const rows = diffRows(tab.text);
+  if (!rows.length) {
+    box.append(el('div', 'file-cut', 'В этом коммите файл не изменён.'));
+    return box;
+  }
+  const shown = rows.length > MAX_DIFF_LINES ? rows.slice(0, MAX_DIFF_LINES) : rows;
+  if (diffMode === 'split') {
+    box.classList.add('diff-split');
+    for (const row of diffPairs(shown)) box.append(diffSplitRow(row, lang));
+  } else {
+    for (const row of shown) box.append(diffUnifiedRow(row, lang));
+  }
+  if (rows.length > MAX_DIFF_LINES) {
+    box.append(el('div', 'file-cut', `Показаны первые ${MAX_DIFF_LINES} строк патча.`));
   }
   box.addEventListener('scroll', () => {
     tab.scroll = box.scrollTop;
@@ -879,14 +1178,14 @@ $('feed').addEventListener('pointerdown', () => {
 // Переключение вкладок с клавиатуры: ← и → по полосе вкладок.
 $('file-tabs').addEventListener('keydown', (e) => {
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-  const at = fileTabs.findIndex((tab) => tab.path === fileTab);
+  const at = fileTabs.findIndex((tab) => tab.id === fileTab);
   if (at < 0) return;
   const next = fileTabs[at + (e.key === 'ArrowRight' ? 1 : -1)];
   if (!next) return;
   e.preventDefault();
-  activateFileTab(next.path);
+  activateFileTab(next.id);
   renderFileTabs();
-  $('file-tabs').querySelector(`.file-tab[data-path="${CSS.escape(next.path)}"]`)?.focus();
+  $('file-tabs').querySelector(`.file-tab[data-id="${CSS.escape(next.id)}"]`)?.focus();
 });
 
 document.addEventListener('keydown', (e) => {

@@ -760,6 +760,17 @@ pub enum AgentMsg {
         #[serde(default)]
         state: GitState,
     },
+    /// Патч файла из коммита — для вкладки диффа. `orig` — прежний путь у
+    /// переименования; `truncated` — текст не поместился целиком.
+    CommitDiff {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        truncated: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     Result {
         id: String,
         ok: bool,
@@ -1852,6 +1863,16 @@ pub enum ServerMsg {
         id: String,
         session: String,
         hash: String,
+    },
+    /// Прислать патч файла `path` (и прежнего `orig` у переименования) из
+    /// коммита `hash` — для вкладки диффа. Ответ — `AgentMsg::CommitDiff`.
+    CommitDiff {
+        id: String,
+        session: String,
+        hash: String,
+        path: String,
+        #[serde(default)]
+        orig: String,
     },
     /// Переключить сессию `session` на модель `provider`/`model`.
     SetModel {

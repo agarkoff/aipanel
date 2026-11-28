@@ -361,6 +361,8 @@ function onMessage(msg) {
     onCommits(msg);
   } else if (msg.t === 'commit') {
     onCommit(msg);
+  } else if (msg.t === 'commit_diff') {
+    onCommitDiff(msg);
   } else if (msg.t === 'result') {
     if (onPushResult(msg)) return;
     if (launchId && msg.id === launchId) onLaunchResult(msg);
@@ -389,7 +391,9 @@ function onMessage(msg) {
     else if (!onFileTextError(msg.id, msg.error) && !onFilesError(msg.id, msg.error)) {
       if (!onFileIconsError(msg.id)) {
         if (!onCommitsError(msg.id, msg.error)) {
-          if (!onCommitError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+          if (!onCommitError(msg.id, msg.error)) {
+            if (!onCommitDiffError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+          }
         }
       }
     }

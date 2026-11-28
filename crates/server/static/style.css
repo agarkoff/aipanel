@@ -1286,6 +1286,39 @@ input, textarea, select {
 .code-text { white-space: pre; padding-right: 18px; }
 .file-cut { padding: 8px 12px; color: var(--muted); font-size: 12px; }
 
+/* Дифф коммита: переключатель вида и строки с номерами старого/нового файла. */
+.diff-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  padding: 4px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.diff-mode-btn {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.diff-mode-btn.on { color: var(--accent); border-color: var(--accent); }
+.diff-hunk { padding: 2px 12px; color: var(--muted); background: var(--tool); white-space: pre; }
+.diff-meta { padding: 2px 12px; color: var(--muted); white-space: pre; }
+.diff-add { background: var(--diff-add); }
+.diff-del { background: var(--diff-del); }
+.diff-sign { flex: none; width: 12px; text-align: center; user-select: none; color: var(--muted); }
+.diff-code .code-num { min-width: 34px; }
+.diff-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.diff-side { display: flex; min-width: 0; overflow: hidden; }
+.diff-side + .diff-side { border-left: 1px solid var(--line); }
+.diff-side .code-num { position: static; }
+.diff-side .code-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
 /* Открытый файл занимает место ленты, а закреплённая панель остаётся
    колонкой справа: лента скрыта, вкладки и дерево делят ширину. */
 .feed-wrap.file-open #feed { display: none; }

@@ -773,6 +773,31 @@ enabled = false
       'Git: файл в дереве выделяется',
       await waitFor(`!!document.querySelector('#git-detail .git-file.selected')`, 5000),
     );
+    // Клик по файлу открывает вкладку диффа с патчем этого файла.
+    check(
+      'Git: файл открылся вкладкой диффа',
+      await waitFor(
+        `(() => {
+           const body = document.getElementById('file-body');
+           return !!document.querySelector('#file-tabs .file-tab')
+             && !!body.querySelector('.diff-add, .diff-del, .diff-hunk');
+         })()`,
+        15000,
+      ),
+      await evaluate(`document.getElementById('file-meta')?.textContent || ''`),
+    );
+    check(
+      'Git: в диффе есть добавленная строка',
+      await waitFor(`!!document.querySelector('#file-body .diff-add')`, 5000),
+    );
+    await evaluate(`(() => {
+      document.querySelector('#file-tabs .file-tab-x')?.click();
+      return true;
+    })()`);
+    check(
+      'Git: вкладка диффа закрылась',
+      await waitFor(`document.getElementById('file-view').hidden`, 5000),
+    );
     let gitText = '';
     for (let i = 0; i < 100; i++) {
       gitText = fs.existsSync(gitFile) ? fs.readFileSync(gitFile, 'utf8') : '';
