@@ -692,8 +692,8 @@ function rowEntry(agent, session, inProject, tree) {
       entry.session = session;
       entry.agent = agent;
       entry.open = open;
-      entry.node.classList.toggle('tree', !!tree);
-      entry.node.classList.toggle('leaf', !hasChildren);
+      entry.node.classList.toggle('session-tree', !!tree);
+      entry.node.classList.toggle('session-leaf', !hasChildren);
       entry.node.style.setProperty('--tree-depth', String(depth));
       entry.toggle.classList.toggle('open', open);
       entry.toggle.tabIndex = hasChildren ? 0 : -1;

@@ -978,8 +978,8 @@ try {
       return {
         order: rows.indexOf(row),
         depth: row.style.getPropertyValue('--tree-depth'),
-        tree: row.classList.contains('tree'),
-        leaf: row.classList.contains('leaf'),
+        tree: row.classList.contains('session-tree'),
+        leaf: row.classList.contains('session-leaf'),
         open: toggle.classList.contains('open'),
         shown: getComputedStyle(toggle).visibility,
       };
