@@ -118,6 +118,8 @@ const stub = `
                 { path: 'src/main.rs', line: 1, column: 1, name: 'println', kind: 'function' },
                 { path: 'src/lib.rs', line: 3, column: 5, name: 'println', kind: 'macro' },
               ]
+          : msg.name === 'add'
+            ? [{ path: 'src/main.rs', line: 1, column: 1, name: 'add', kind: 'function' }]
             : [];
         this.emit({ t: 'definition', id: msg.id, name: msg.name, definitions: defs, error: null });
       } else if (msg.t === 'files_state_set') {
@@ -545,6 +547,23 @@ try {
     'выбор из списка открыл файл на нужной строке',
     chosen.active === 'lib.rs' && chosen.line === 3 && !chosen.menu,
     chosen,
+  );
+
+  // Файл уже открыт вкладкой — переход не открывает вторую.
+  await clickWord('add');
+  await sleep(200);
+  const reused = await evaluate(`(() => {
+    const tabs = [...document.querySelectorAll('#file-tabs .file-tab')].map((t) => t.textContent.trim());
+    return {
+      tabs,
+      active: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
+      counts: tabs.filter((t) => t === 'main.rs').length,
+    };
+  })()`);
+  check(
+    'переход в уже открытый файл не плодит вкладку',
+    reused.tabs.length === 3 && reused.active === 'main.rs' && reused.counts === 1,
+    reused,
   );
 
   // Убираем вкладки: дальше тест проверяет закреп.

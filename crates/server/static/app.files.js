@@ -634,11 +634,59 @@ function findFileTab(id) {
   return fileTabs.find((tab) => tab.id === id) || null;
 }
 
+// Вкладка остаётся одна на файл, но показывает другую версию: сбрасываем её
+// содержимое и отменяем запросы, которые были за него в полёте.
+function resetTab(tab, next) {
+  for (const [id, req] of fileReqs) {
+    if (req.tab !== tab) continue;
+    clearTimeout(req.timer);
+    fileReqs.delete(id);
+  }
+  for (const [id, req] of commitFileReqs) {
+    if (req.tab !== tab) continue;
+    clearTimeout(req.timer);
+    commitFileReqs.delete(id);
+  }
+  Object.assign(tab, {
+    id: next.id,
+    kind: next.kind,
+    path: next.path,
+    hash: next.hash || '',
+    label: next.label || '',
+    name: baseName(next.path),
+    agent: next.agent,
+    session: next.session,
+    text: '',
+    size: 0,
+    truncated: false,
+    error: '',
+    loading: false,
+    loaded: false,
+    box: null,
+    scroll: 0,
+  });
+}
+
 function openFile(path) {
   if (!selected || !filesPanel.session) return;
   // Лента подагента и файл занимают одно и то же место: одну панель закрываем.
   if (subDrawer) closeSubDrawer();
   let tab = findFileTab(path);
+  if (!tab) {
+    // Тот же файл уже открыт версией из коммита: не открываем второй таб, а
+    // возвращаем вкладку к рабочей копии.
+    const snapshot = fileTabs.find((other) => other.kind === 'snapshot' && other.path === path);
+    if (snapshot) {
+      resetTab(snapshot, {
+        id: path,
+        kind: 'file',
+        path,
+        agent: filesPanel.agent,
+        session: filesPanel.session,
+      });
+      tab = snapshot;
+    }
+  }
   if (!tab) {
     tab = {
       id: path,
@@ -833,6 +881,15 @@ function openFileAtCommit(hash, path, line, label, agent, session) {
   if (subDrawer) closeSubDrawer();
   const id = `commit:${hash}:${path}`;
   let tab = findFileTab(id);
+  if (!tab) {
+    // На файл — одна вкладка: если он уже открыт (рабочей копией или другой
+    // версией), показываем запрошенную версию в ней, а не плодим табы.
+    const existing = fileTabs.find((other) => other.kind !== 'diff' && other.path === path);
+    if (existing) {
+      resetTab(existing, { id, kind: 'snapshot', hash, path, label, agent: owner.agent, session: owner.session });
+      tab = existing;
+    }
+  }
   if (!tab) {
     tab = {
       id,
