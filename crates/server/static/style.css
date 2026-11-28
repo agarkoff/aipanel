@@ -1811,7 +1811,9 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   .files-tree .tree-twist { width: 18px; height: 18px; }
   .file-view { border-left: 0; }
   .file-head { padding: 2px 4px; }
-  .file-tab { min-height: 38px; max-width: 56vw; }
+  /* Вкладки на телефоне компактные: 38 точек из ленты съедали больше, чем
+     было нужно для нажатия. */
+  .file-tab { min-height: 30px; max-width: 56vw; }
   .file-tab-x { width: 28px; height: 28px; }
   .file-tab-x svg { width: 13px; height: 13px; }
   .file-meta { padding: 4px 10px; }

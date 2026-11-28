@@ -623,15 +623,27 @@ try {
   const phoneFile = await evaluate(`(() => {
     const view = document.getElementById('file-view');
     const wrap = document.querySelector('.feed-wrap').getBoundingClientRect();
+    const tab = document.querySelector('#file-tabs .file-tab.active');
     return {
       hidden: view.hidden,
       width: Math.round(view.getBoundingClientRect().width),
       wrap: Math.round(wrap.width),
-      tab: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
+      tab: tab?.textContent.trim(),
+      tabHeights: [...document.querySelectorAll('#file-tabs .file-tab')].map((t) =>
+        Math.round(t.getBoundingClientRect().height),
+      ),
+      headHeight: Math.round(document.getElementById('file-head').getBoundingClientRect().height),
     };
   })()`);
   check('на телефоне файл занимает весь блок ленты', phoneFile.width === phoneFile.wrap, phoneFile);
   check('вкладка файла открыта и на телефоне', phoneFile.tab === 'README.md' && !phoneFile.hidden, phoneFile);
+  check(
+    'вкладки на телефоне компактные, а не в пол-ленты',
+    phoneFile.tabHeights.length >= 1 &&
+      phoneFile.tabHeights.every((height) => height >= 26 && height <= 32) &&
+      phoneFile.headHeight <= 48,
+    phoneFile,
+  );
   // Крестик последней вкладки возвращает к сессии.
   await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
   await sleep(150);

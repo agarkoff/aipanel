@@ -1011,7 +1011,7 @@ function renderFileTabs() {
 
   // Сессия — первая вкладка, без крестика: к переписке возвращаются ею.
   const sessionOn = !active;
-  const session = el('div', sessionOn ? 'file-tab session active' : 'file-tab session');
+  const session = el('div', sessionOn ? 'file-tab file-tab-session active' : 'file-tab file-tab-session');
   session.setAttribute('role', 'tab');
   session.setAttribute('aria-selected', String(sessionOn));
   session.tabIndex = sessionOn ? 0 : -1;
@@ -1593,7 +1593,7 @@ $('files-refresh').addEventListener('click', refreshFilesTree);
 $('file-back').addEventListener('click', () => {
   activateSessionTab();
   // Кнопка вернула к ленте — фокус уходит к вкладке сессии, а не в пустоту.
-  $('file-tabs').querySelector('.file-tab.session')?.focus();
+  $('file-tabs').querySelector('.file-tab-session')?.focus();
 });
 $('file-close').addEventListener('click', () => closeFileTab(fileTab));
 

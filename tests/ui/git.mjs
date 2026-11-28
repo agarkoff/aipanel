@@ -999,7 +999,7 @@ try {
   );
 
   // Вкладка сессии возвращает к переписке, вкладка диффа остаётся на месте.
-  await evaluate(`document.querySelector('#file-tabs .file-tab.session').click()`);
+  await evaluate(`document.querySelector('#file-tabs .file-tab-session').click()`);
   await sleep(120);
   const backToChat = await evaluate(`(() => ({
     hidden: document.getElementById('file-view').hidden,
