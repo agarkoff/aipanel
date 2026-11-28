@@ -672,7 +672,7 @@ function loadFileText(tab) {
     fileReqs.delete(id);
     tab.loading = false;
     tab.error = 'Агент не ответил.';
-    if (tab.path === fileTab) renderFileBody();
+    if (tab.id === fileTab) renderFileBody();
   }, FILES_TIMEOUT);
   fileReqs.set(id, { path: tab.path, agent: tab.agent, session: tab.session, tab, timer });
   if (!send({ t: 'read_file', id, agent: tab.agent, session: tab.session, path: tab.path })) {
@@ -680,10 +680,10 @@ function loadFileText(tab) {
     clearTimeout(timer);
     tab.loading = false;
     tab.error = 'Нет соединения с панелью.';
-    if (tab.path === fileTab) renderFileBody();
+    if (tab.id === fileTab) renderFileBody();
     return;
   }
-  if (tab.path === fileTab) renderFileBody();
+  if (tab.id === fileTab) renderFileBody();
 }
 
 function onFileText(msg) {
@@ -699,7 +699,7 @@ function onFileText(msg) {
   tab.size = Number(msg.size) || 0;
   tab.truncated = Boolean(msg.truncated);
   tab.loaded = !msg.error;
-  if (tab.path === fileTab) renderFileBody();
+  if (tab.id === fileTab) renderFileBody();
   return true;
 }
 
@@ -712,7 +712,7 @@ function onFileTextError(id, error) {
   if (findFileTab(tab.path) !== tab) return true;
   tab.loading = false;
   tab.error = error || 'Не удалось прочитать файл.';
-  if (tab.path === fileTab) renderFileBody();
+  if (tab.id === fileTab) renderFileBody();
   return true;
 }
 
@@ -826,8 +826,11 @@ function closeFileView(sync) {
   fileTabs.length = 0;
   fileTab = '';
   $('file-tabs').replaceChildren();
+  $('file-modes').replaceChildren();
+  $('file-head').hidden = true;
   $('file-body').replaceChildren();
   $('file-meta').textContent = '';
+  $('file-meta').hidden = true;
   $('file-view').hidden = true;
   syncFilesLayout();
   if (sync !== false) renderHeader();
@@ -841,7 +844,8 @@ function clearFileRequests() {
   diffReqs.clear();
 }
 
-// Вкладку закрыли: соседняя становится активной, а последняя закрывает панель.
+// Вкладку закрыли: соседняя становится активной, а последняя возвращает к
+// сессии — её вкладка в полосе остаётся.
 function closeFileTab(id) {
   const at = fileTabs.findIndex((tab) => tab.id === id);
   if (at < 0) return;
@@ -861,34 +865,64 @@ function closeFileTab(id) {
     const next = fileTabs[Math.min(at, fileTabs.length - 1)];
     fileTab = next ? next.id : '';
   }
-  if (!fileTab) {
-    // Файл открывали из дерева. У выезжающей панели (и на телефоне) вкладка
-    // его скрывала, поэтому закрытие последней возвращает туда, откуда пришли:
-    // к дереву, а не к ленте. К переписке ведёт «К сессии». У закреплённой
-    // колонки дерево и так на месте — там закрытие вкладки открывает ленту.
-    const toTree = !filesColumn();
-    closeFileView();
-    if (toTree) showFilesPanel(true);
-  } else {
-    renderFileTabs();
-    renderFileBody();
-    syncFilesLayout();
-  }
+  renderFileTabs();
+  renderFileBody();
+  syncFilesLayout();
   refreshFilesMarks();
+  // Поле ввода скрыто, пока открыт файл: вернувшись к сессии, его возвращаем.
+  renderHeader();
+}
+
+// Сессия — первая вкладка полосы: она активна, когда файл или дифф не открыт.
+function activateSessionTab() {
+  if (!fileTabs.length || fileTab === '') return;
+  fileTab = '';
+  renderFileTabs();
+  renderFileBody();
+  syncFilesLayout();
+  refreshFilesMarks();
+  renderHeader();
 }
 
 function renderFileTabs() {
   const box = $('file-tabs');
+  const modes = $('file-modes');
+  const head = $('file-head');
+  head.hidden = fileTabs.length === 0;
   box.replaceChildren();
+  modes.replaceChildren();
+  const active = findFileTab(fileTab);
+  $('file-close').hidden = !active;
+  if (!fileTabs.length) return;
+
+  // Сессия — первая вкладка, без крестика: к переписке возвращаются ею.
+  const sessionOn = !active;
+  const session = el('div', sessionOn ? 'file-tab session active' : 'file-tab session');
+  session.setAttribute('role', 'tab');
+  session.setAttribute('aria-selected', String(sessionOn));
+  session.tabIndex = sessionOn ? 0 : -1;
+  session.dataset.id = '';
+  session.title = 'Сессия';
+  session.append(el('span', 'file-tab-name', 'Сессия'));
+  session.addEventListener('click', activateSessionTab);
+  session.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      activateSessionTab();
+    }
+  });
+  box.append(session);
+
   for (const tab of fileTabs) {
-    const active = tab.id === fileTab;
-    const row = el('div', active ? 'file-tab active' : 'file-tab');
+    const on = tab.id === fileTab;
+    const row = el('div', on ? 'file-tab active' : 'file-tab');
     row.setAttribute('role', 'tab');
-    row.setAttribute('aria-selected', String(active));
-    row.tabIndex = active ? 0 : -1;
-    row.title = tab.kind === 'diff' ? `${tab.short} · ${tab.path}` : tab.path;
+    row.setAttribute('aria-selected', String(on));
+    row.tabIndex = on ? 0 : -1;
+    row.title = tab.kind === 'diff' ? `${tab.hash} · ${tab.path}` : tab.path;
     row.dataset.id = tab.id;
-    row.append(el('span', 'file-tab-name', tab.name));
+    // У диффа хеш стоит в имени вкладки: строки над патчем нет.
+    row.append(el('span', 'file-tab-name', tab.kind === 'diff' ? `${tab.name} · ${tab.short}` : tab.name));
     const close = el('button', 'file-tab-x');
     close.type = 'button';
     close.setAttribute('aria-label', `Закрыть ${tab.name}`);
@@ -911,6 +945,26 @@ function renderFileTabs() {
     });
     box.append(row);
   }
+
+  // Вид диффа — справа от вкладок, у открытого патча.
+  if (active && active.kind === 'diff') {
+    for (const [mode, label] of [
+      ['unified', 'Unified'],
+      ['split', 'Side-by-side'],
+    ]) {
+      const button = el('button', `diff-mode-btn${diffMode === mode ? ' on' : ''}`, label);
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(diffMode === mode));
+      button.addEventListener('click', () => {
+        if (diffMode === mode) return;
+        diffMode = mode;
+        active.box = null;
+        renderFileTabs();
+        if (active.id === fileTab) renderFileBody();
+      });
+      modes.append(button);
+    }
+  }
 }
 
 function activateFileTab(id) {
@@ -918,32 +972,38 @@ function activateFileTab(id) {
   fileTab = id;
   renderFileTabs();
   renderFileBody();
+  syncFilesLayout();
   refreshFilesMarks();
+  renderHeader();
 }
 
-// Содержимое вкладки: путь и размер строкой сверху, текст или патч с номерами
-// строк. Разметка каждой вкладки живёт в её собственном узле — переключение
-// вкладок не пересобирает её и не теряет место чтения.
+// Содержимое вкладки: у файла — путь и размер строкой сверху, у диффа — патч
+// с номерами строк (хеш стоит в имени вкладки, отдельной строки нет).
+// Разметка каждой вкладки живёт в её собственном узле — переключение вкладок
+// не пересобирает её и не теряет место чтения.
 function renderFileBody() {
   const tab = findFileTab(fileTab);
   const body = $('file-body');
+  const meta = $('file-meta');
+  $('file-view').hidden = !tab;
   if (!tab) {
     body.replaceChildren();
-    $('file-meta').textContent = '';
+    meta.textContent = '';
+    meta.hidden = true;
     return;
   }
   if (tab.kind === 'diff') {
-    const parts = [`${tab.short} · ${tab.path}`];
-    if (tab.truncated) parts.push('показано начало');
-    $('file-meta').textContent = parts.join(' · ');
+    meta.textContent = '';
+    meta.hidden = true;
   } else {
+    meta.hidden = false;
     const parts = [tab.path];
     if (tab.size) {
       parts.push(tab.truncated ? `${fmtFileSize(tab.size)}, показано начало` : fmtFileSize(tab.size));
     }
-    $('file-meta').textContent = parts.join(' · ');
+    meta.textContent = parts.join(' · ');
+    meta.title = tab.path;
   }
-  $('file-meta').title = tab.path;
 
   if (tab.loading || !tab.loaded) {
     const text = tab.kind === 'diff' ? 'Загрузка патча…' : 'Загрузка файла…';
@@ -960,7 +1020,8 @@ function renderFileBody() {
 }
 
 // Разметка файла: строка за строкой, с номерами и подсветкой по расширению.
-function fileBox(tab) {  const box = el('div', 'file-code');
+function fileBox(tab) {
+  const box = el('div', 'file-code');
   const lines = tab.text.split('\n');
   const shown = lines.length > MAX_FILE_LINES ? lines.slice(0, MAX_FILE_LINES) : lines;
   const width = String(shown.length).length;
@@ -1113,26 +1174,10 @@ function diffSplitRow(row, lang) {
 
 // Вкладка диффа: переключатель unified/side-by-side и сам патч. Подсветка —
 // тем же hl.js, что у файлов; номера строк — как в просмотре файла.
+// Вкладка диффа: строки патча. Вид (unified / side-by-side) переключается
+// в полосе вкладок справа, рядом с именем файла и хешем.
 function diffBox(tab) {
   const box = el('div', 'file-code diff-code');
-  const bar = el('div', 'diff-bar');
-  for (const [mode, label] of [
-    ['unified', 'Unified'],
-    ['split', 'Side-by-side'],
-  ]) {
-    const button = el('button', `diff-mode-btn${diffMode === mode ? ' on' : ''}`, label);
-    button.type = 'button';
-    button.setAttribute('aria-pressed', String(diffMode === mode));
-    button.addEventListener('click', () => {
-      if (diffMode === mode) return;
-      diffMode = mode;
-      tab.box = null;
-      renderFileBody();
-    });
-    bar.append(button);
-  }
-  box.append(bar);
-
   const lang = Highlight.langOfPath(tab.path);
   const rows = diffRows(tab.text);
   if (!rows.length) {
@@ -1149,6 +1194,9 @@ function diffBox(tab) {
   if (rows.length > MAX_DIFF_LINES) {
     box.append(el('div', 'file-cut', `Показаны первые ${MAX_DIFF_LINES} строк патча.`));
   }
+  if (tab.truncated) {
+    box.append(el('div', 'file-cut', 'Патч показан не целиком: он длиннее 512 КБ.'));
+  }
   box.addEventListener('scroll', () => {
     tab.scroll = box.scrollTop;
   });
@@ -1163,9 +1211,9 @@ $('files-back').addEventListener('click', () => hideFilesPanel(true));
 $('files-pin').addEventListener('click', toggleFilesPin);
 $('files-refresh').addEventListener('click', refreshFilesTree);
 $('file-back').addEventListener('click', () => {
-  closeFileView();
-  // Кнопка вернула к ленте — фокус уходит к панели, а не в пустоту.
-  $('files-btn').focus();
+  activateSessionTab();
+  // Кнопка вернула к ленте — фокус уходит к вкладке сессии, а не в пустоту.
+  $('file-tabs').querySelector('.file-tab.session')?.focus();
 });
 $('file-close').addEventListener('click', () => closeFileTab(fileTab));
 
@@ -1175,17 +1223,18 @@ $('feed').addEventListener('pointerdown', () => {
   if (filesPanel.shown && !filesColumn()) hideFilesPanel(true);
 });
 
-// Переключение вкладок с клавиатуры: ← и → по полосе вкладок.
+// Переключение вкладок с клавиатуры: ← и → по полосе, сессия — первая.
 $('file-tabs').addEventListener('keydown', (e) => {
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-  const at = fileTabs.findIndex((tab) => tab.id === fileTab);
+  const ids = fileTabs.length ? ['', ...fileTabs.map((tab) => tab.id)] : [];
+  const at = ids.indexOf(fileTab);
   if (at < 0) return;
-  const next = fileTabs[at + (e.key === 'ArrowRight' ? 1 : -1)];
-  if (!next) return;
+  const next = ids[at + (e.key === 'ArrowRight' ? 1 : -1)];
+  if (next === undefined) return;
   e.preventDefault();
-  activateFileTab(next.id);
-  renderFileTabs();
-  $('file-tabs').querySelector(`.file-tab[data-id="${CSS.escape(next.id)}"]`)?.focus();
+  if (next === '') activateSessionTab();
+  else activateFileTab(next);
+  $('file-tabs').querySelector(`.file-tab[data-id="${CSS.escape(next)}"]`)?.focus();
 });
 
 document.addEventListener('keydown', (e) => {
@@ -1194,6 +1243,10 @@ document.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
   if (!$('favorites-menu').hidden || !$('session-menu').hidden) return;
   if (fileTab) {
+    activateSessionTab();
+    return;
+  }
+  if (fileTabs.length) {
     closeFileView();
     return;
   }

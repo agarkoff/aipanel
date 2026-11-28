@@ -699,6 +699,16 @@ enabled = false
       5000,
     ),
   );
+  // Вкладка файла осталась в полосе рядом с сессией — закрываем её, чтобы
+  // дальше не мешала проверке диффа.
+  await evaluate(`(() => {
+    for (const x of document.querySelectorAll('#file-tabs .file-tab .file-tab-x')) x.click();
+    return true;
+  })()`);
+  check(
+    'файлы проекта: полоса вкладок прячется без файлов',
+    await waitFor(`document.getElementById('file-head').hidden === true`, 5000),
+  );
   await evaluate(`(() => { document.getElementById('files-btn').click(); return true; })()`);
   await waitFor(`!document.getElementById('files-view')?.hidden`, 5000);
   await evaluate(`(() => { document.getElementById('files-pin').click(); return true; })()`);
@@ -773,13 +783,17 @@ enabled = false
       'Git: файл в дереве выделяется',
       await waitFor(`!!document.querySelector('#git-detail .git-file.selected')`, 5000),
     );
-    // Клик по файлу открывает вкладку диффа с патчем этого файла.
+    // Клик по файлу открывает вкладку диффа с патчем этого файла; сессия —
+    // первая вкладка полосы, хеш стоит в имени вкладки диффа.
     check(
       'Git: файл открылся вкладкой диффа',
       await waitFor(
         `(() => {
            const body = document.getElementById('file-body');
-           return !!document.querySelector('#file-tabs .file-tab')
+           const tabs = [...document.querySelectorAll('#file-tabs .file-tab')];
+           return tabs.length === 2 && tabs[0].textContent.trim() === 'Сессия'
+             && tabs[1].classList.contains('active')
+             && / · [0-9a-f]{7}$/.test(tabs[1].textContent.trim())
              && !!body.querySelector('.diff-add, .diff-del, .diff-hunk');
          })()`,
         15000,
@@ -790,13 +804,25 @@ enabled = false
       'Git: в диффе есть добавленная строка',
       await waitFor(`!!document.querySelector('#file-body .diff-add')`, 5000),
     );
+    check(
+      'Git: переключатель вида стоит в полосе вкладок',
+      await evaluate(`(() => {
+        const modes = document.getElementById('file-modes');
+        return !!modes && document.getElementById('file-head').contains(modes)
+          && modes.querySelectorAll('.diff-mode-btn').length === 2;
+      })()`),
+    );
     await evaluate(`(() => {
-      document.querySelector('#file-tabs .file-tab-x')?.click();
+      document.querySelector('#file-tabs .file-tab.active .file-tab-x')?.click();
       return true;
     })()`);
     check(
-      'Git: вкладка диффа закрылась',
-      await waitFor(`document.getElementById('file-view').hidden`, 5000),
+      'Git: вкладка диффа закрылась, осталась сессия',
+      await waitFor(
+        `document.getElementById('file-view').hidden
+          && document.getElementById('file-head').hidden`,
+        5000,
+      ),
     );
     let gitText = '';
     for (let i = 0; i < 100; i++) {

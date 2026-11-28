@@ -949,6 +949,8 @@ input, textarea, select {
 .pin-count { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
 
 .feed-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* Лента и файл делят одну полосу вкладок, поэтому обёрнуты вместе. */
+.feed-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .feed { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
 /* Кнопка «в конец»: поверх ленты, когда та прокручена вверх. */
 .to-end {
@@ -1230,6 +1232,8 @@ input, textarea, select {
   white-space: nowrap;
   font-size: 12.5px;
 }
+/* Вид диффа стоит справа от вкладок и не уезжает с их прокруткой. */
+.file-modes { flex: none; display: flex; align-items: center; gap: 4px; padding-left: 4px; }
 .file-tab-x {
   flex: none;
   display: inline-flex;
@@ -1286,17 +1290,8 @@ input, textarea, select {
 .code-text { white-space: pre; padding-right: 18px; }
 .file-cut { padding: 8px 12px; color: var(--muted); font-size: 12px; }
 
-/* Дифф коммита: переключатель вида и строки с номерами старого/нового файла. */
-.diff-bar {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  gap: 4px;
-  padding: 4px 12px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
-}
+/* Дифф коммита: строки с номерами старого и нового файла. Вид
+   (unified / side-by-side) переключается в полосе вкладок. */
 .diff-mode-btn {
   padding: 1px 8px;
   border: 1px solid var(--line);
@@ -1328,6 +1323,7 @@ input, textarea, select {
 .app.files-cover .pin { display: none; }
 @media (min-width: 1200px) {
   .feed-wrap.files-pinned { flex-direction: row; }
+  .feed-wrap.files-pinned .feed-main { min-width: 0; }
   .feed-wrap.files-pinned #feed { min-width: 0; }
   .feed-wrap.files-pinned .files-view {
     position: static;

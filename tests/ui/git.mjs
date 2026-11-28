@@ -871,7 +871,7 @@ try {
   );
 
   // Клик по файлу открывает вкладку с его патчем: номера строк, добавления,
-  // удаления и переключатель unified / side-by-side.
+  // удаления и переключатель unified / side-by-side в полосе вкладок.
   check(
     'клик по файлу открыл вкладку диффа',
     await waitFor(`!!document.querySelector('#file-tabs .file-tab')`),
@@ -879,28 +879,42 @@ try {
   const diff = await evaluate(`(() => {
     const body = document.getElementById('file-body');
     return {
+      tabs: [...document.querySelectorAll('#file-tabs .file-tab')].map((t) => t.textContent.trim()),
+      metaHidden: document.getElementById('file-meta').hidden,
       meta: document.getElementById('file-meta').textContent,
       hunk: body.querySelectorAll('.diff-hunk').length,
       added: body.querySelectorAll('.diff-add').length,
       removed: body.querySelectorAll('.diff-del').length,
       numbers: [...body.querySelectorAll('.code-line .code-num')].map((n) => n.textContent),
-      modes: [...document.querySelectorAll('.diff-mode-btn')].map(
+      modes: [...document.querySelectorAll('#file-modes .diff-mode-btn')].map(
         (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
       ),
+      modesInHead: document.querySelector('#file-head')?.contains(document.getElementById('file-modes')),
     };
   })()`);
+  check(
+    'сессия стала первой вкладкой, дифф — второй',
+    diff.tabs.length === 2 && diff.tabs[0] === 'Сессия' && diff.tabs[1].includes(' · '),
+    diff.tabs,
+  );
+  check(
+    'хеш коммита стоит в имени вкладки диффа',
+    /^.+ · [0-9a-f]{7}$/.test(diff.tabs[1]),
+    diff.tabs,
+  );
+  check('строки с именем и хешем над патчем нет', diff.metaHidden && diff.meta === '', diff);
   check(
     'вкладка диффа: номера строк, добавление и удаление',
     diff.hunk === 1 && diff.added === 1 && diff.removed === 1 && diff.numbers.includes('2'),
     diff,
   );
   check(
-    'переключатель вида: по умолчанию unified',
-    JSON.stringify(diff.modes) === JSON.stringify(['Unified:on', 'Side-by-side:']),
+    'переключатель вида стоит в правой части полосы вкладок',
+    diff.modesInHead && diff.modes.join(',') === 'Unified:on,Side-by-side:',
     diff.modes,
   );
 
-  await evaluate(`document.querySelectorAll('.diff-mode-btn')[1].click()`);
+  await evaluate(`document.querySelectorAll('#file-modes .diff-mode-btn')[1].click()`);
   await sleep(150);
   const splitView = await evaluate(`(() => {
     const body = document.getElementById('file-body');
@@ -908,7 +922,7 @@ try {
       pairs: body.querySelectorAll('.diff-pair').length,
       sides: body.querySelectorAll('.diff-side').length,
       split: body.querySelector('.diff-code')?.classList.contains('diff-split'),
-      modes: [...document.querySelectorAll('.diff-mode-btn')].map(
+      modes: [...document.querySelectorAll('#file-modes .diff-mode-btn')].map(
         (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
       ),
     };
@@ -924,11 +938,37 @@ try {
     splitView.modes,
   );
 
-  await evaluate(`document.querySelector('#file-tabs .file-tab-x').click()`);
+  // Вкладка сессии возвращает к переписке, вкладка диффа остаётся на месте.
+  await evaluate(`document.querySelector('#file-tabs .file-tab.session').click()`);
+  await sleep(120);
+  const backToChat = await evaluate(`(() => ({
+    hidden: document.getElementById('file-view').hidden,
+    head: document.getElementById('file-head').hidden,
+    tabs: [...document.querySelectorAll('#file-tabs .file-tab')].map((t) => t.textContent.trim()),
+    active: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
+    feed: getComputedStyle(document.getElementById('feed')).display !== 'none',
+    composer: document.getElementById('composer')?.hidden,
+  }))()`);
+  check(
+    'вкладка сессии вернула к ленте и оставила вкладку диффа',
+    backToChat.hidden && !backToChat.head && backToChat.feed && backToChat.tabs.length === 2
+      && backToChat.active === 'Сессия' && backToChat.composer === false,
+    backToChat,
+  );
+  await evaluate(`(() => {
+    const tab = [...document.querySelectorAll('#file-tabs .file-tab')]
+      .find((t) => t.textContent.includes(' · '));
+    tab.click();
+    return true;
+  })()`);
+  await sleep(120);
+
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
   await sleep(150);
   check(
-    'закрытие вкладки возвращает к панели Git',
-    await evaluate(`document.getElementById('file-view').hidden`),
+    'закрытие вкладки диффа возвращает к панели Git',
+    await evaluate(`document.getElementById('file-view').hidden &&
+      document.getElementById('file-head').hidden`),
   );
   const moved = await evaluate(`(() => {
     const box = document.getElementById('git-detail');

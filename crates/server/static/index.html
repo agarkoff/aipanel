@@ -171,8 +171,34 @@
       <span id="pin-count" class="pin-count" hidden></span>
     </button>
     <div class="feed-wrap">
-      <div id="feed" class="feed">
-        <button id="older" class="older" type="button" hidden>Загрузить ранние сообщения</button>
+      <div class="feed-main">
+        <!-- Полоса вкладок одна на ленту и файлы: сессия — первая вкладка,
+             файлы и диффы — следующие. Поэтому лента и файл делят её. -->
+        <header id="file-head" class="file-head" hidden>
+          <button id="file-back" class="files-back file-back-btn" type="button" aria-label="К сессии" title="К сессии">
+            <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10 3 5 8l5 5"></path>
+            </svg>
+          </button>
+          <div id="file-tabs" class="file-tabs" role="tablist" aria-label="Открытые файлы"></div>
+          <!-- Вид диффа: unified или side-by-side, справа от вкладок. -->
+          <div id="file-modes" class="file-modes"></div>
+          <button id="file-close" class="files-close" type="button" aria-label="Закрыть файл" title="Закрыть">
+            <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <path d="M5 5l6 6"></path>
+              <path d="M11 5l-6 6"></path>
+            </svg>
+          </button>
+        </header>
+        <div id="feed" class="feed">
+          <button id="older" class="older" type="button" hidden>Загрузить ранние сообщения</button>
+        </div>
+        <!-- Открытые файлы: текст или дифф под той же полосой вкладок. На
+             телефоне занимают место ленты. -->
+        <aside id="file-view" class="file-view" role="region" aria-label="Файл проекта" hidden>
+          <div id="file-meta" class="file-meta"></div>
+          <div id="file-body" class="file-body"></div>
+        </aside>
       </div>
       <!-- Лента подагента: открывается из карточки в ленте поверх неё, чтобы
            сессия оставалась на месте. На телефоне занимает весь блок ленты. -->
@@ -190,26 +216,6 @@
           </div>
         </header>
         <div id="sub-feed" class="feed sub-feed"></div>
-      </aside>
-      <!-- Открытые файлы: вкладки поверх ленты, как лента подагента. На
-           компьютере справа, на телефоне на весь блок ленты. -->
-      <aside id="file-view" class="file-view" role="region" aria-label="Файл проекта" hidden>
-        <header class="file-head">
-          <button id="file-back" class="files-back file-back-btn" type="button" aria-label="К сессии" title="К сессии">
-            <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M10 3 5 8l5 5"></path>
-            </svg>
-          </button>
-          <div id="file-tabs" class="file-tabs" role="tablist" aria-label="Открытые файлы"></div>
-          <button id="file-close" class="files-close" type="button" aria-label="Закрыть файл" title="Закрыть">
-            <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-              <path d="M5 5l6 6"></path>
-              <path d="M11 5l-6 6"></path>
-            </svg>
-          </button>
-        </header>
-        <div id="file-meta" class="file-meta"></div>
-        <div id="file-body" class="file-body"></div>
       </aside>
       <!-- Правая панель файлов проекта, как окно проекта в IDEA. Без закрепа
            она выезжает поверх ленты и убирается, когда файл открыли; с

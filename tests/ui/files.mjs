@@ -400,8 +400,8 @@ try {
       dockHidden: document.getElementById('files-view').hidden,
     };
   })()`);
-  check('файл открылся вкладкой', !tab.hidden && tab.tabs.length === 1, tab);
-  check('вкладка подписана именем файла', tab.tabs[0] === 'main.rs', tab.tabs);
+  check('файл открылся вкладкой', !tab.hidden && tab.tabs.length === 2, tab);
+  check('сессия стала первой вкладкой, файл — второй', tab.tabs[0] === 'Сессия' && tab.tabs[1] === 'main.rs', tab.tabs);
   check('номера строк идут с единицы', tab.nums.join(',') === '1,2,3,4', tab.nums);
   check('текст файла на месте', tab.text === 'fn main() {\n    println!("hi");\n}\n', tab.text);
   check('ключевые слова подсвечены', tab.highlighted);
@@ -418,7 +418,7 @@ try {
     active: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
     text: document.querySelector('#file-body .code-text')?.textContent || '',
   }))()`);
-  check('второй файл стал второй вкладкой', two.tabs.join(',') === 'main.rs,README.md', two.tabs);
+  check('второй файл стал второй вкладкой', two.tabs.join(',') === 'Сессия,main.rs,README.md', two.tabs);
   check('активна только что открытая вкладка', two.active === 'README.md', two);
   await evaluate(`[...document.querySelectorAll('#file-tabs .file-tab')]
     .find((t) => t.textContent.trim() === 'main.rs').click()`);
@@ -429,28 +429,21 @@ try {
   );
 
   // Замена содержимого активной вкладки при обновлении файла не нужна: закрытие
-  // вкладки оставляет соседнюю, а последняя закрывает панель.
+  // вкладки оставляет соседнюю, а последняя возвращает к сессии.
   await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
   await sleep(100);
   check(
     'закрытая вкладка оставляет соседнюю',
-    await evaluate(`[...document.querySelectorAll('#file-tabs .file-tab')].length === 1 &&
+    await evaluate(`[...document.querySelectorAll('#file-tabs .file-tab')].length === 2 &&
       document.querySelector('#file-tabs .file-tab.active').textContent.trim() === 'README.md'`),
   );
   await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
   await sleep(100);
   check(
-    'последняя вкладка возвращает к дереву проекта',
+    'последняя вкладка возвращает к сессии',
     await evaluate(`document.getElementById('file-view').hidden &&
-      !document.getElementById('files-view').hidden &&
-      document.querySelectorAll('#files-tree .tree-row').length > 0`),
-  );
-  // Дерево закрывается своим крестиком — тогда видна лента.
-  await evaluate(`document.getElementById('files-close').click()`);
-  await sleep(100);
-  check(
-    'закрытие дерева возвращает ленту',
-    await evaluate(`document.getElementById('files-view').hidden &&
+      document.getElementById('file-head').hidden &&
+      document.getElementById('composer').hidden === false &&
       getComputedStyle(document.getElementById('feed')).display !== 'none'`),
   );
 
@@ -532,16 +525,18 @@ try {
   })()`);
   check('на телефоне файл занимает весь блок ленты', phoneFile.width === phoneFile.wrap, phoneFile);
   check('вкладка файла открыта и на телефоне', phoneFile.tab === 'README.md' && !phoneFile.hidden, phoneFile);
-  // Крестик вкладки возвращает дерево, из которого файл открыли.
+  // Крестик последней вкладки возвращает к сессии.
   await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
   await sleep(150);
   check(
-    'крестик на телефоне возвращает дерево файлов',
+    'крестик на телефоне возвращает к сессии',
     await evaluate(`document.getElementById('file-view').hidden &&
-      !document.getElementById('files-view').hidden &&
-      document.querySelectorAll('#files-tree .tree-row').length > 0`),
+      document.getElementById('file-head').hidden &&
+      getComputedStyle(document.getElementById('feed')).display !== 'none'`),
   );
-  // Снова открываем файл: «К сессии» должна вести к переписке, а не в дерево.
+  // Снова открываем файл: «К сессии» должна вести к переписке.
+  await evaluate(`document.getElementById('files-btn').click()`);
+  await sleep(150);
   await clickRow('#files-tree .tree-row', 'README.md');
   await sleep(200);
   await evaluate(`document.getElementById('file-back').click()`);
