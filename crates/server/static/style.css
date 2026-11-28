@@ -1472,9 +1472,15 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 .git-signature.bad .git-signature-badge { color: var(--wait); }
 .git-signature.warn .git-signature-badge { color: var(--muted); }
 .git-signature-signer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Ветки, в которых есть коммит, и теги: ветки — простыми именами, теги —
-   овальными метками, чтобы не путать одно с другим. */
-.git-branches, .git-tags { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 11.5px; }
+/* Ветки и теги — та же сетка, что у «Автор/Дата/Хеш»: подпись в своей колонке,
+   значения начинаются там же, где значения этих строк. */
+.git-branches, .git-tags {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  font-size: 11.5px;
+}
 .git-branches-label, .git-tags-label { color: var(--muted); }
 .git-branches-list { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
 .git-branch-name {

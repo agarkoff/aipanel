@@ -629,6 +629,16 @@ try {
           chips: [...line.querySelectorAll('.git-tag')].map((chip) => chip.textContent),
         };
       })(),
+      // Ветки начинаются там же, где значения «Автор/Дата/Хеш».
+      branchAlign: (() => {
+        const list = box.querySelector('.git-branches-list');
+        const value = box.querySelector('.git-detail-value');
+        if (!list || !value) return null;
+        return {
+          branch: Math.round(list.getBoundingClientRect().left),
+          value: Math.round(value.getBoundingClientRect().left),
+        };
+      })(),
       head: (box.querySelector('.git-files-head')?.textContent || '').replace(/\\s+/g, ' ').trim(),
       statusMarks: box.querySelectorAll('.git-file-status').length,
       files: [...box.querySelectorAll('.git-file')].map((r) => {
@@ -701,6 +711,12 @@ try {
       detail.branches.plain.radius === '0px' &&
       detail.branches.plain.pad === '0px',
     detail.branches,
+  );
+  check(
+    'ветки начинаются там же, где значения автора и даты',
+    detail.branchAlign !== null &&
+      Math.abs(detail.branchAlign.branch - detail.branchAlign.value) <= 1,
+    detail.branchAlign,
   );
   check('у коммита без тегов блока тегов нет', detail.tags === null, detail.tags);
   const byName = Object.fromEntries(detail.files.map((f) => [f.name, f]));
