@@ -2861,7 +2861,7 @@ button .icon { display: none; }
 .session-toggle {
   display: none;
   position: absolute;
-  top: 50%;
+  top: 64%;
   left: calc(4px + var(--tree-depth, 0) * 14px);
   z-index: 2;
   transform: translateY(-50%);
