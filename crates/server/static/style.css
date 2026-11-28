@@ -1562,7 +1562,9 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
-  align-items: baseline;
+  /* По центру, а не по базовой линии: у значка нет текстовой базовой линии, и
+     статистика съезжала вниз относительно имени и плашки. */
+  align-items: center;
   padding: 2px 0 2px calc(18px + var(--depth, 0) * 14px);
   border-radius: 4px;
   font-size: 12px;

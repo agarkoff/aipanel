@@ -767,6 +767,29 @@ try {
       Math.abs(picked.rowWidth - picked.treeWidth) <= 1,
     picked,
   );
+  // Вертикаль: плашка, имя и статистика стоят по центру строки, без перекоса.
+  const aligned = await evaluate(`(() => {
+    const row = document.querySelector('#git-detail .git-file');
+    const mid = (sel) => {
+      const b = row.querySelector(sel).getBoundingClientRect();
+      return (b.top + b.bottom) / 2;
+    };
+    const rowBox = row.getBoundingClientRect();
+    const rowMid = (rowBox.top + rowBox.bottom) / 2;
+    return {
+      row: Math.round(rowMid * 10) / 10,
+      icon: Math.round(mid('.git-type-icon') * 10) / 10,
+      name: Math.round(mid('.git-file-name') * 10) / 10,
+      stat: Math.round(mid('.git-file-stat') * 10) / 10,
+    };
+  })()`);
+  check(
+    'значок, имя и статистика выровнены по центру строки',
+    Math.abs(aligned.icon - aligned.row) <= 1 &&
+      Math.abs(aligned.name - aligned.row) <= 1 &&
+      Math.abs(aligned.stat - aligned.row) <= 1,
+    aligned,
+  );
   const moved = await evaluate(`(() => {
     const box = document.getElementById('git-detail');
     const row = [...box.querySelectorAll('.git-file')].find(
