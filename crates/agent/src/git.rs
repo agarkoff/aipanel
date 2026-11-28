@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use aipanel_proto::{
-    valid_commit_hash, CommitBranch, CommitDetail, CommitFile, CommitInfo, CommitSignature,
-    GitState, MAX_COMMIT_BRANCHES, MAX_COMMIT_FILES, MAX_COMMITS,
+    valid_commit_hash, BranchInfo, CommitBranch, CommitDetail, CommitFile, CommitInfo,
+    CommitSignature, GitState, MAX_COMMIT_BRANCHES, MAX_COMMIT_FILES, MAX_COMMITS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -258,8 +258,7 @@ pub fn file_at(cwd: &str, hash: &str, path: &str) -> Result<Diff, String> {
 
 /// Файлы коммита `hash`, где встречается слово `name` (git grep по дереву):
 /// кандидаты для поиска объявления в той версии, а не в рабочей копии.
-pub fn grep_name(cwd: &str, hash: &str, name: &str) -> Vec<String> {
-    if cwd.trim().is_empty() || !valid_commit_hash(hash) || name.trim().is_empty() {
+pub fn grep_name(cwd: &str, hash: &str, name: &str) -> Vec<String> {    if cwd.trim().is_empty() || !valid_commit_hash(hash) || name.trim().is_empty() {
         return Vec::new();
     }
     let lowercase = hash.to_ascii_lowercase();
@@ -301,9 +300,61 @@ pub fn grep_name(cwd: &str, hash: &str, name: &str) -> Vec<String> {
     }
 }
 
+/// Ветки репозитория и адрес `origin`: имя, кончик, текущая ли и удалённая.
+pub fn list_branches(cwd: &str) -> (String, Vec<BranchInfo>) {
+    if cwd.trim().is_empty() {
+        return (String::new(), Vec::new());
+    }
+    let remote = git(cwd, &["remote", "get-url", "origin"])
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default();
+    let out = git(
+        cwd,
+        &[
+            "for-each-ref",
+            "--format=%(refname)%1f%(refname:short)%1f%(HEAD)%1f%(objectname)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )
+    .unwrap_or_default();
+    let mut branches = Vec::new();
+    for line in out.lines() {
+        let mut parts = line.split('\u{1f}');
+        let full = parts.next().unwrap_or("");
+        let name = parts.next().unwrap_or("").trim();
+        let head = parts.next().unwrap_or("").trim();
+        let hash = parts.next().unwrap_or("").trim();
+        // `origin/HEAD` — символическая ссылка, а не ветка.
+        if name.is_empty() || name.ends_with("/HEAD") || hash.is_empty() {
+            continue;
+        }
+        branches.push(BranchInfo {
+            name: name.to_owned(),
+            hash: hash.to_owned(),
+            current: head == "*",
+            remote: full.starts_with("refs/remotes/"),
+        });
+    }
+    // Текущая первой, затем локальные, затем удалённые; внутри — по имени.
+    branches.sort_by(|a, b| {
+        b.current
+            .cmp(&a.current)
+            .then_with(|| a.remote.cmp(&b.remote))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    branches.truncate(aipanel_proto::MAX_BRANCHES);
+    (remote, branches)
+}
+
+/// Содержимое дерева `spec` (`HEAD`, `master`, `master:src`): строки `git
+/// ls-tree -l`, которые разбирает панель файлов.
+pub fn ls_tree(cwd: &str, spec: &str) -> Result<String, String> {
+    git(cwd, &["ls-tree", "-l", spec])
+}
+
 /// Запуск git в каталоге `cwd`; на ошибку — то, что написал git.
-fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+fn git(cwd: &str, args: &[&str]) -> Result<String, String> {    let mut cmd = Command::new("git");
     // Раньше `-C`, чем подкоманда: так git понимает, чей это репозиторий.
     cmd.arg("-C").arg(cwd).arg("-c").arg("core.quotepath=false");
     cmd.args(args);
@@ -1165,6 +1216,55 @@ mod tests {
         // Файл не менялся — патча нет, но это не ошибка.
         assert!(diff(cwd, &hash, "b.txt", "").unwrap().text.is_empty());
         assert_eq!(diff(cwd, &hash, "", "").unwrap_err(), "не указан файл");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn branches_mark_the_current_one() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // без git проверять нечего
+        }
+        let base = project("branches");
+        let cwd = base.to_str().unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(cwd)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", cwd)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(&["init", "-q", "-b", "master"]);
+        std::fs::write(base.join("a.txt"), "x\n").unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=Тест",
+            "-c",
+            "user.email=t@example.ru",
+            "commit",
+            "-q",
+            "-m",
+            "Первый",
+        ]);
+        run(&["branch", "feature"]);
+
+        let (_remote, branches) = list_branches(cwd);
+        let names: Vec<&str> = branches.iter().map(|b| b.name.as_str()).collect();
+        assert!(names.contains(&"master"), "{names:?}");
+        assert!(names.contains(&"feature"), "{names:?}");
+        let current = branches.iter().find(|b| b.current).expect("текущая");
+        assert_eq!(current.name, "master");
+        assert!(current.hash.len() >= 7, "{current:?}");
+        let feature = branches.iter().find(|b| b.name == "feature").unwrap();
+        assert!(!feature.current);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

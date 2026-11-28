@@ -319,6 +319,15 @@ pub(crate) enum BrowserMsg {
         agent: String,
         session: String,
         path: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        rev: String,
+    },
+    /// Ветки репозитория сессии и адрес `origin` для выбора ветки в панели
+    /// файлов. Ответ — `branches`.
+    Branches {
+        id: String,
+        agent: String,
+        session: String,
     },
     /// Текст файла `path` проекта сессии `session` для вкладки панели.
     /// Ответ — `file_text`.
@@ -860,6 +869,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             agent,
             session,
             path,
+            rev,
         } => {
             if !valid_session(&session) {
                 reply(&inner, browser, &id, "некорректная сессия");
@@ -868,6 +878,10 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             let path = path.trim().to_owned();
             if !valid_file_path(&path) {
                 reply(&inner, browser, &id, "некорректный путь");
+                return;
+            }
+            if !rev.is_empty() && !aipanel_proto::valid_rev(&rev) {
+                reply(&inner, browser, &id, "некорректная ветка");
                 return;
             }
             let cmd = format!("{browser}:{}", inner.id());
@@ -881,7 +895,27 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     id: cmd,
                     session,
                     path,
+                    rev,
                 },
+            );
+        }
+        BrowserMsg::Branches {
+            id,
+            agent,
+            session,
+        } => {
+            if !valid_session(&session) {
+                reply(&inner, browser, &id, "некорректная сессия");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Branches { id: cmd, session },
             );
         }
         BrowserMsg::ReadFile {

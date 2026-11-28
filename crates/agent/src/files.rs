@@ -27,8 +27,7 @@ pub fn list(cwd: &str, rel: &str) -> Result<Vec<FileEntry>, String> {
         _ => format!("не удалось прочитать папку {}: {e}", display(rel)),
     })?;
 
-    let mut entries = Vec::new();
-    for entry in read.flatten() {
+    let mut entries = Vec::new();    for entry in read.flatten() {
         if entries.len() >= MAX_FILE_ENTRIES {
             break;
         }
@@ -50,6 +49,57 @@ pub fn list(cwd: &str, rel: &str) -> Result<Vec<FileEntry>, String> {
     }
     // Сначала папки, затем файлы, внутри — как в проводнике, с числами по
     // величине. Путь корня для порядка не важен.
+    entries.sort_by(|a, b| {
+        b.dir
+            .cmp(&a.dir)
+            .then_with(|| crate::dirs::natural_cmp(&a.name, &b.name))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(entries)
+}
+
+/// Содержимое папки `rel` в ветке `rev`: дерево читается у git, а не с диска,
+/// поэтому файлы соответствуют той ветке, а не рабочей копии.
+pub fn list_rev(cwd: &str, rev: &str, rel: &str) -> Result<Vec<FileEntry>, String> {
+    if !aipanel_proto::valid_rev(rev) {
+        return Err("некорректная ветка".into());
+    }
+    let spec = if rel.is_empty() {
+        rev.to_owned()
+    } else {
+        format!("{rev}:{rel}")
+    };
+    let out = crate::git::ls_tree(cwd, &spec)?;
+    let mut entries = Vec::new();
+    for line in out.lines() {
+        if entries.len() >= MAX_FILE_ENTRIES {
+            break;
+        }
+        let Some((meta, name)) = line.split_once('\t') else {
+            continue;
+        };
+        let mut parts = meta.split_whitespace();
+        let _mode = parts.next();
+        let kind = parts.next().unwrap_or("");
+        let _hash = parts.next();
+        let size = parts
+            .next()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
+        let name = name.trim_end_matches('\r');
+        if name.is_empty() {
+            continue;
+        }
+        // Подмодуль — тоже папка, но внутрь него дерево не раскрывается.
+        let dir = kind == "tree" || kind == "commit";
+        entries.push(FileEntry {
+            path: join(rel, name),
+            icon: crate::icons::key(name, dir),
+            name: name.to_owned(),
+            dir,
+            size: if dir { 0 } else { size },
+        });
+    }
     entries.sort_by(|a, b| {
         b.dir
             .cmp(&a.dir)
@@ -319,6 +369,77 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&base);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn list_rev_reads_a_branch_tree() {
+        if std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return; // без git проверять нечего
+        }
+        let base = project("rev");
+        let cwd = base.to_str().unwrap();
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(cwd)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", cwd)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(&["init", "-q", "-b", "master"]);
+        std::fs::write(base.join("a.txt"), "x\n").unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=Тест",
+            "-c",
+            "user.email=t@example.ru",
+            "commit",
+            "-q",
+            "-m",
+            "Первый",
+        ]);
+        run(&["checkout", "-q", "-b", "feature"]);
+        std::fs::create_dir_all(base.join("src")).unwrap();
+        std::fs::write(base.join("src/only.txt"), "в ветке\n").unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=Тест",
+            "-c",
+            "user.email=t@example.ru",
+            "commit",
+            "-q",
+            "-m",
+            "Ветка",
+        ]);
+        run(&["checkout", "-q", "master"]);
+
+        let feature = list_rev(cwd, "feature", "").unwrap();
+        let names: Vec<&str> = feature.iter().map(|e| e.name.as_str()).collect();
+        assert!(names.contains(&"src"), "{names:?}");
+        assert!(feature.iter().any(|e| e.dir && e.path == "src"));
+        let nested = list_rev(cwd, "feature", "src").unwrap();
+        assert_eq!(nested.len(), 1, "{nested:?}");
+        assert_eq!(nested[0].name, "only.txt");
+        assert!(!nested[0].dir);
+        // В рабочей копии ветки этого файла нет.
+        let master = list_rev(cwd, "master", "").unwrap();
+        assert!(!master.iter().any(|e| e.name == "src"));
+        assert!(list_rev(cwd, "..", "").is_err());
+        assert!(list_rev(cwd, "feature", "нет-такой").is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

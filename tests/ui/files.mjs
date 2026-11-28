@@ -69,6 +69,10 @@ const TREES = {
     { name: 'lib.rs', path: 'src/lib.rs', dir: false, size: 30, icon: 'ext:rs' },
     { name: 'main.rs', path: 'src/main.rs', dir: false, size: 40, icon: 'ext:rs' },
   ],
+  // Дерево ветки feature: в рабочей копии этого файла нет.
+  'rev:feature:': [
+    { name: 'branch.txt', path: 'branch.txt', dir: false, size: 16, icon: 'ext:txt' },
+  ],
 };
 
 // 1×1 PNG: тесту важно, что картинка доехала и встала на место, а не её вид.
@@ -104,7 +108,21 @@ const stub = `
       const msg = JSON.parse(text);
       sent.push(msg);
       if (msg.t === 'files') {
-        this.emit({ t: 'files', id: msg.id, path: msg.path, entries: trees[msg.path] || [], error: null });
+        const key = msg.rev ? 'rev:' + msg.rev + ':' + msg.path : msg.path;
+        this.emit({ t: 'files', id: msg.id, path: msg.path, entries: trees[key] || [], error: null });
+      } else if (msg.t === 'branches') {
+        this.emit({
+          t: 'branches',
+          id: msg.id,
+          remote: 'git@example.com:demo.git',
+          branches: [
+            { name: 'master', hash: 'aaaaaaa0123456789abcdef0123456789abcdef0', current: true, remote: false },
+            { name: 'feature', hash: 'bbbbbbb0123456789abcdef0123456789abcdef0', current: false, remote: false },
+          ],
+          error: null,
+        });
+      } else if (msg.t === 'commit_file') {
+        this.emit({ t: 'commit_file', id: msg.id, text: 'файл из ветки\\n', truncated: false, error: null });
       } else if (msg.t === 'read_file') {
         const text = texts[msg.path];
         this.emit(text === undefined
@@ -418,6 +436,77 @@ try {
       `document.querySelectorAll('#files-tree .tree-row[data-path^="src/"] img.tree-icon.system').length === 2`,
     ),
   );
+
+  // Ветка в шапке: кнопка с dashed-подчёркиванием открывает список, выбор
+  // показывает дерево ветки, а файл открывается её версией.
+  check(
+    'в шапке панели текущая ветка',
+    await waitFor(`document.getElementById('files-branch')?.textContent === 'master'`),
+  );
+  const remote = await evaluate(`document.getElementById('files-remote')?.textContent || ''`);
+  check('рядом с веткой адрес репозитория', remote.includes('example.com'), remote);
+  await evaluate(`document.getElementById('files-branch').click()`);
+  await sleep(120);
+  const branchMenu = await evaluate(`(() => {
+    const box = document.getElementById('files-branch-menu');
+    return {
+      shown: Boolean(box),
+      items: box ? [...box.querySelectorAll('.branch-item')].map((b) => b.textContent.trim()) : [],
+    };
+  })()`);
+  check(
+    'список веток открылся',
+    branchMenu.shown &&
+      branchMenu.items.includes('feature') &&
+      branchMenu.items.includes('Рабочая копия'),
+    branchMenu,
+  );
+  await evaluate(`[...document.querySelectorAll('#files-branch-menu .branch-item')]
+    .find((b) => b.textContent.trim() === 'feature').click()`);
+  await sleep(250);
+  const branchView = await evaluate(`(() => ({
+    chip: document.getElementById('files-branch').textContent,
+    rows: [...document.querySelectorAll('#files-tree .tree-row')].map((r) => r.dataset.path),
+    rev: window.__sent.filter((m) => m.t === 'files').slice(-1)[0]?.rev,
+  }))()`);
+  check(
+    'дерево переключилось на ветку',
+    branchView.chip === 'feature' && branchView.rev === 'feature' && branchView.rows.includes('branch.txt'),
+    branchView,
+  );
+  await clickRow('#files-tree .tree-row', 'branch.txt');
+  await sleep(250);
+  const branchFile = await evaluate(`(() => ({
+    tab: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
+    id: document.querySelector('#file-tabs .file-tab.active')?.dataset.id,
+    text: document.getElementById('file-body')?.innerText || '',
+  }))()`);
+  check(
+    'файл ветки открылся её версией',
+    branchFile.tab === 'branch.txt · feature' &&
+      branchFile.id === 'commit:bbbbbbb0123456789abcdef0123456789abcdef0:branch.txt' &&
+      branchFile.text.includes('файл из ветки'),
+    branchFile,
+  );
+  // Закрываем файл и возвращаемся к рабочей копии.
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(150);
+  await evaluate(`document.getElementById('files-btn').click()`);
+  await sleep(200);
+  await evaluate(`document.getElementById('files-branch').click()`);
+  await sleep(120);
+  await evaluate(`[...document.querySelectorAll('#files-branch-menu .branch-item')]
+    .find((b) => b.textContent.trim() === 'Рабочая копия').click()`);
+  await sleep(250);
+  check(
+    'возврат к рабочей копии',
+    await waitFor(
+      `document.getElementById('files-branch')?.textContent === 'master'
+        && [...document.querySelectorAll('#files-tree .tree-row')].some((r) => r.dataset.path === 'src')`,
+    ),
+  );
+  await clickRow('#files-tree .tree-row', 'src');
+  await sleep(150);
 
   // Файл открывается вкладкой: текст, номера строк и подсветка.
   await clickRow('#files-tree .tree-row', 'main.rs');

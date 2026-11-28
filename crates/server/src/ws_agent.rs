@@ -617,6 +617,44 @@ pub(crate) fn on_agent_msg(
                 }
             }
         }
+        AgentMsg::Branches {
+            id,
+            remote,
+            mut branches,
+            error,
+        } => {
+            branches.truncate(aipanel_proto::MAX_BRANCHES);
+            // Список веток — только тому браузеру, который открыл панель.
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if allowed {
+                if let Some(p) = inner.pending.remove(&id) {
+                    if let Some(b) = inner.browsers.get(&p.browser) {
+                        let branches: Vec<serde_json::Value> = branches
+                            .into_iter()
+                            .map(|branch| {
+                                json!({
+                                    "name": truncate(branch.name, 300),
+                                    "hash": truncate(branch.hash, 64),
+                                    "current": branch.current,
+                                    "remote": branch.remote,
+                                })
+                            })
+                            .collect();
+                        let _ = b.tx.try_send(
+                            json!({
+                                "t": "branches", "id": p.id,
+                                "remote": truncate(remote, 500),
+                                "branches": branches, "error": error,
+                            })
+                            .to_string(),
+                        );
+                    }
+                }
+            }
+        }
         AgentMsg::FileText {
             id,
             path,

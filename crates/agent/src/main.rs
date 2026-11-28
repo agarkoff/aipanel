@@ -753,17 +753,29 @@ impl Agent {
                     let _ = out.send(msg);
                 });
             }
-            ServerMsg::Files { id, session, path } => {
+            ServerMsg::Files {
+                id,
+                session,
+                path,
+                rev,
+            } => {
                 // Каталог известной сессии знает сканер: он же считает пути
                 // картинок. Чтение диска — не в цикле сообщений.
                 let cwd = self.cwds.lock().unwrap().get(&session).cloned();
                 let out = self.out.clone();
                 tokio::task::spawn_blocking(move || {
                     let (entries, error) = match cwd.as_deref() {
-                        Some(cwd) => match files::list(cwd, &path) {
-                            Ok(entries) => (entries, None),
-                            Err(e) => (Vec::new(), Some(e)),
-                        },
+                        Some(cwd) => {
+                            let listed = if rev.is_empty() {
+                                files::list(cwd, &path)
+                            } else {
+                                files::list_rev(cwd, &rev, &path)
+                            };
+                            match listed {
+                                Ok(entries) => (entries, None),
+                                Err(e) => (Vec::new(), Some(e)),
+                            }
+                        }
                         None => (Vec::new(), Some("каталог сессии неизвестен".into())),
                     };
                     let _ = out.send(AgentMsg::Files {
@@ -772,6 +784,30 @@ impl Agent {
                         entries,
                         error,
                     });
+                });
+            }
+            ServerMsg::Branches { id, session } => {
+                let cwd = self.cwds.lock().unwrap().get(&session).cloned();
+                let out = self.out.clone();
+                tokio::task::spawn_blocking(move || {
+                    let msg = match cwd.as_deref() {
+                        Some(cwd) => {
+                            let (remote, branches) = git::list_branches(cwd);
+                            AgentMsg::Branches {
+                                id,
+                                remote,
+                                branches,
+                                error: None,
+                            }
+                        }
+                        None => AgentMsg::Branches {
+                            id,
+                            remote: String::new(),
+                            branches: Vec::new(),
+                            error: Some("каталог сессии неизвестен".into()),
+                        },
+                    };
+                    let _ = out.send(msg);
                 });
             }
             ServerMsg::FileIcons { id, keys } => {

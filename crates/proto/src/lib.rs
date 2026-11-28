@@ -270,6 +270,18 @@ pub struct CommitInfo {
     pub parents: Vec<String>,
 }
 
+/// Ветка репозитория сессии — пункт списка в панели файлов. `hash` — кончик
+/// ветки: файлы из неё читаются как файлы этого коммита.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BranchInfo {
+    pub name: String,
+    pub hash: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub current: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub remote: bool,
+}
+
 /// Объявление символа в коде — куда ведёт клик по имени: файл, строка и род
 /// (функция, класс, переменная…). Путь относительный, с прямыми слешами.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -719,6 +731,17 @@ pub enum AgentMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Ветки репозитория сессии и адрес `origin` — для выбора ветки в панели
+    /// файлов. Ответ на `ServerMsg::Branches`.
+    Branches {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        remote: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        branches: Vec<BranchInfo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// Текст файла проекта, открытого вкладкой в панели. `truncated` — файл
     /// длиннее предела показа, в `text` его начало.
     FileText {
@@ -1121,6 +1144,8 @@ pub const MAX_ICON_KEYS: usize = 400;
 /// Сколько коммитов агент отдаёт за один раз. История длиннее — уже не список,
 /// а архив: панель показывает до этой границы от HEAD.
 pub const MAX_COMMITS: usize = 500;
+/// Сколько веток показывать в списке панели файлов.
+pub const MAX_BRANCHES: usize = 500;
 
 /// Сколько изменённых файлов отдаёт подробность одного коммита. Коммит на
 /// тысячи файлов — это слияние или генерация; в панель они всё равно не влезут.
@@ -1168,6 +1193,19 @@ pub fn valid_file_icon_key(key: &str) -> bool {
 pub fn valid_commit_hash(hash: &str) -> bool {
     (4..=64).contains(&hash.len())
         && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Имя ветки для чтения её дерева: без пробелов, управляющих символов и того,
+/// что git не пускает в ссылки (`..`, `~`, `^`, `:`, `?`, `*`, `[`, `\`).
+pub fn valid_rev(rev: &str) -> bool {
+    !rev.is_empty()
+        && rev.chars().count() <= 200
+        && !rev.starts_with('-')
+        && !rev.contains("..")
+        && !rev.chars().any(char::is_control)
+        && !rev
+            .chars()
+            .any(|c| matches!(c, ' ' | '~' | '^' | ':' | '?' | '*' | '[' | '\\'))
 }
 
 /// Подписка устройства на push-уведомления (Web Push): адрес у push-службы
@@ -1860,6 +1898,15 @@ pub enum ServerMsg {
         session: String,
         #[serde(default)]
         path: String,
+        /// Ветка (treeish): пусто — рабочая копия, иначе дерево этой ветки.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        rev: String,
+    },
+    /// Прислать ветки репозитория сессии `session` и адрес `origin`.
+    /// Ответ — `AgentMsg::Branches`.
+    Branches {
+        id: String,
+        session: String,
     },
     /// Прислать текст файла `path` проекта сессии `session` для вкладки панели.
     /// Ответ — `AgentMsg::FileText`.

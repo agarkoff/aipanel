@@ -27,6 +27,10 @@ const filesPanel = {
   nodes: new Map(), // путь -> { entries, error, loading, timer }
   reqs: new Map(), // id команды -> { path, timer }
   focus: '',
+  rev: '', // выбранная ветка; '' — рабочая копия
+  branches: [], // ветки репозитория сессии
+  remote: '', // адрес origin
+  place: '', // «машина · каталог», когда веток нет
 };
 
 // Открытые вкладки: файл или дифф из коммита. Текст и готовая разметка
@@ -41,6 +45,8 @@ const defReqs = new Map(); // id команды -> { tab, word, line, commit, la
 let diffMode = 'unified'; // 'unified' | 'split'
 let defMenu = null; // открытый список объявлений
 let defNoteTimer = null;
+let branchReq = ''; // id запроса списка веток
+let branchMenu = null; // открытый список веток
 
 // Путь активного файла (для отметок в дереве): у диффа своего места в дереве нет.
 function activeFilePath() {
@@ -124,6 +130,148 @@ function renderFilesPin() {
   pin.setAttribute('aria-label', pin.title);
 }
 
+// Шапка панели: ветка с dashed-подчёркиванием и адрес origin. Если веток нет
+// (не репозиторий или список ещё не пришёл), показываем «машина · каталог».
+function renderFilesHead() {
+  const chip = $('files-branch');
+  const remote = $('files-remote');
+  const current = filesPanel.branches.find((branch) => branch.current);
+  const shown = filesPanel.rev || (current ? current.name : '');
+  if (!shown) {
+    chip.hidden = true;
+    chip.textContent = '';
+    remote.textContent = filesPanel.place || '';
+    remote.title = filesPanel.place || '';
+    return;
+  }
+  chip.hidden = false;
+  chip.textContent = shown;
+  chip.title = filesPanel.rev
+    ? `Показана ветка ${shown}; нажмите, чтобы выбрать другую`
+    : `Текущая ветка ${shown}; нажмите, чтобы посмотреть другую`;
+  remote.textContent = shortRemote(filesPanel.remote);
+  remote.title = filesPanel.remote || '';
+}
+
+function shortRemote(url) {
+  let text = String(url || '').trim();
+  if (!text) return '';
+  text = text.replace(/^[a-z+]+:\/\//i, '').replace(/^[^@/]+@([^:]+):/, '$1/');
+  text = text.replace(/\.git$/, '');
+  return text.length > 48 ? `${text.slice(0, 47)}…` : text;
+}
+
+// Ветки спрашиваются при открытии панели: они не нужны, пока её не открыли.
+function loadBranches() {
+  if (!selected || !filesPanel.agent || !filesPanel.session) return;
+  const id = String(++cmdSeq);
+  branchReq = id;
+  if (!send({ t: 'branches', id, agent: filesPanel.agent, session: filesPanel.session })) {
+    branchReq = '';
+  }
+}
+
+function onBranches(msg) {
+  if (msg.id !== branchReq) return false;
+  branchReq = '';
+  if (msg.error) return true;
+  filesPanel.remote = String(msg.remote || '');
+  filesPanel.branches = Array.isArray(msg.branches) ? msg.branches : [];
+  // Выбранной ветки больше нет — возвращаемся к рабочей копии.
+  if (filesPanel.rev && !filesPanel.branches.some((branch) => branch.name === filesPanel.rev)) {
+    filesPanel.rev = '';
+    resetFilesTree();
+    renderFilesTree();
+    loadFilesDir('');
+  }
+  renderFilesHead();
+  return true;
+}
+
+function onBranchesError(id) {
+  if (id !== branchReq) return false;
+  branchReq = '';
+  return true;
+}
+
+function showBranchMenu() {
+  closeDefMenu();
+  closeBranchMenu();
+  const menu = el('div', 'def-menu branch-menu');
+  menu.id = 'files-branch-menu';
+  menu.setAttribute('role', 'menu');
+  const items = [
+    { name: '', label: 'Рабочая копия', current: !filesPanel.rev, remote: false },
+  ].concat(
+    filesPanel.branches.map((branch) => ({
+      name: branch.name,
+      label: branch.name,
+      current: filesPanel.rev ? filesPanel.rev === branch.name : branch.current,
+      remote: branch.remote,
+    })),
+  );
+  for (const item of items) {
+    const row = el('button', `def-item branch-item${item.current ? ' current' : ''}`);
+    row.type = 'button';
+    row.setAttribute('role', 'menuitem');
+    row.append(el('span', 'def-name', item.label));
+    if (item.remote) row.append(el('span', 'def-where', 'удалённая'));
+    row.addEventListener('click', () => switchFilesRev(item.name));
+    menu.append(row);
+  }
+  const rect = $('files-branch').getBoundingClientRect();
+  document.body.append(menu);
+  placeDefPopup(menu, rect.left, rect.bottom + 2);
+  branchMenu = menu;
+  menu.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeBranchMenu();
+    }
+  });
+  menu.querySelector('.branch-item.current')?.focus();
+}
+
+function closeBranchMenu() {
+  if (!branchMenu) return false;
+  branchMenu.remove();
+  branchMenu = null;
+  return true;
+}
+
+// Переключение дерева на ветку: файлы читаются из её кончика, а не с диска.
+function switchFilesRev(rev) {
+  closeBranchMenu();
+  rev = String(rev || '');
+  if (filesPanel.rev === rev) return;
+  filesPanel.rev = rev;
+  resetFilesTree();
+  renderFilesHead();
+  renderFilesTree();
+  loadFilesDir('');
+  refreshFilesMarks();
+}
+
+// Файл из дерева: в режиме ветки открывается её версия (только для чтения).
+function openProjectFile(path) {
+  if (filesPanel.rev) {
+    const branch = filesPanel.branches.find((item) => item.name === filesPanel.rev);
+    if (branch) {
+      openFileAtCommit(
+        branch.hash,
+        path,
+        0,
+        filesPanel.rev,
+        filesPanel.agent,
+        filesPanel.session,
+      );
+      return;
+    }
+  }
+  openFile(path);
+}
+
 // Классы раскладки: закреп — отдельная колонка, открытый файл занимает ленту.
 function syncFilesLayout() {
   const wrap = document.querySelector('.feed-wrap');
@@ -143,13 +291,16 @@ function syncFilesSession() {
   resetFilesTree();
   filesPanel.agent = selected.agent;
   filesPanel.session = selected.session;
+  filesPanel.rev = '';
+  filesPanel.branches = [];
+  filesPanel.remote = '';
   const cur = current();
   const cwd = cur ? cur.session.cwd : '';
   filesPanel.root = cwd;
+  filesPanel.place = cur ? placeFull(cur.session) : '';
   $('files-title').textContent = cwd ? baseName(cwd) : 'Проект';
   $('files-title').title = cwd;
-  $('files-meta').textContent = cur ? placeFull(cur.session) : '';
-  $('files-meta').title = cur ? placeHint(cur.session) : '';
+  renderFilesHead();
   return true;
 }
 
@@ -161,6 +312,8 @@ function showFilesPanel(sync) {
   syncFilesLayout();
   syncFilesButton();
   renderFilesPin();
+  loadBranches();
+  renderFilesHead();
   renderFilesTree();
   loadFilesDir('');
   if (sync) saveFilesState();
@@ -218,7 +371,7 @@ function loadFilesDir(path) {
     renderFilesTree();
   }, FILES_TIMEOUT);
   filesPanel.reqs.set(id, { path, timer });
-  if (!send({ t: 'files', id, agent, session, path })) {
+  if (!send({ t: 'files', id, agent, session, path, rev: filesPanel.rev })) {
     filesPanel.reqs.delete(id);
     clearTimeout(timer);
     node.loading = false;
@@ -497,7 +650,7 @@ function renderFilesEntry(entry, depth) {
   row.addEventListener('click', () => {
     filesPanel.focus = entry.path;
     if (entry.dir) toggleFilesDir(entry.path);
-    else openFile(entry.path);
+    else openProjectFile(entry.path);
   });
   row.addEventListener('keydown', onFilesKey);
   nodeEl.append(row);
@@ -624,7 +777,7 @@ function onFilesKey(e) {
   } else if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault();
     if (dir) toggleFilesDir(path);
-    else openFile(path);
+    else openProjectFile(path);
   }
 }
 
@@ -1682,7 +1835,13 @@ $('file-body').addEventListener('click', (e) => {
 // Клик мимо списка объявлений его закрывает.
 document.addEventListener('pointerdown', (e) => {
   if (defMenu && !defMenu.contains(e.target)) closeDefMenu();
+  if (branchMenu && !branchMenu.contains(e.target) && e.target !== $('files-branch')) {
+    closeBranchMenu();
+  }
 });
+
+// Ветка в шапке панели: список веток репозитория сессии.
+$('files-branch').addEventListener('click', showBranchMenu);
 
 // Переключение вкладок с клавиатуры: ← и → по полосе, сессия — первая.
 $('file-tabs').addEventListener('keydown', (e) => {
@@ -1701,6 +1860,7 @@ $('file-tabs').addEventListener('keydown', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (closeDefMenu()) return;
+  if (closeBranchMenu()) return;
   // Диалог и меню закрываются сами: не закрываем за ними ещё и панель.
   if (document.querySelector('dialog[open]')) return;
   if (!$('favorites-menu').hidden || !$('session-menu').hidden) return;
@@ -1727,12 +1887,16 @@ function resetFilesView() {
   filesPanel.session = '';
   filesPanel.root = '';
   filesPanel.focus = '';
+  filesPanel.rev = '';
+  filesPanel.branches = [];
+  filesPanel.remote = '';
+  filesPanel.place = '';
   resetFilesTree();
   closeFileView(false);
   hideFilesPanel(false);
   $('files-title').textContent = 'Проект';
   $('files-title').removeAttribute('title');
-  $('files-meta').textContent = '';
+  renderFilesHead();
   $('files-tree').replaceChildren();
   syncFilesButton();
 }
@@ -1742,5 +1906,6 @@ function reloadFilesOnReconnect() {
   if (!filesPanel.shown) return;
   resetFilesTree();
   renderFilesTree();
+  loadBranches();
   loadFilesDir('');
 }

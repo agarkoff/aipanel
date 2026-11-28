@@ -126,6 +126,13 @@ try {
   git(['config', 'commit.gpgsign', 'false']);
   git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'add', '-A']);
   git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'commit', '-q', '-m', GIT_SUBJECT]);
+  // Вторая ветка с файлом, которого нет в рабочей копии: панель файлов
+  // показывает дерево ветки, а файл из неё открывает её версией.
+  git(['checkout', '-q', '-b', 'other']);
+  fs.writeFileSync(path.join(CWD, 'branch-note.txt'), 'файл из ветки e2e\n');
+  git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'add', '-A']);
+  git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'commit', '-q', '-m', 'Ветка e2e']);
+  git(['checkout', '-q', 'master']);
   hasGit = true;
 } catch {}
 
@@ -823,6 +830,83 @@ enabled = false
   );
   await evaluate(`(() => { document.getElementById('files-close').click(); return true; })()`);
 
+  // Ветка в шапке панели: список веток, дерево выбранной ветки и файл из неё.
+  await evaluate(`(() => { document.getElementById('files-btn').click(); return true; })()`);
+  await waitFor(`!document.getElementById('files-view')?.hidden`, 5000);
+  check(
+    'файлы проекта: в шапке текущая ветка',
+    await waitFor(
+      `document.getElementById('files-branch')?.textContent === 'master'`,
+      10000,
+    ),
+    await evaluate(`document.getElementById('files-branch')?.textContent || ''`),
+  );
+  await evaluate(`(() => { document.getElementById('files-branch').click(); return true; })()`);
+  check(
+    'файлы проекта: список веток открылся',
+    await waitFor(
+      `[...document.querySelectorAll('#files-branch-menu .branch-item')]
+        .some((b) => b.textContent.trim() === 'other')`,
+      5000,
+    ),
+  );
+  await evaluate(`(() => {
+    [...document.querySelectorAll('#files-branch-menu .branch-item')]
+      .find((b) => b.textContent.trim() === 'other').click();
+    return true;
+  })()`);
+  check(
+    'файлы проекта: дерево переключилось на ветку',
+    await waitFor(
+      `[...document.querySelectorAll('#files-tree .tree-row')]
+        .some((r) => r.dataset.path === 'branch-note.txt')`,
+      10000,
+    ),
+  );
+  await evaluate(`(() => {
+    [...document.querySelectorAll('#files-tree .tree-row')]
+      .find((r) => r.dataset.path === 'branch-note.txt').click();
+    return true;
+  })()`);
+  check(
+    'файлы проекта: файл открылся версией ветки',
+    await waitFor(
+      `(() => {
+         const tab = document.querySelector('#file-tabs .file-tab.active');
+         const text = document.getElementById('file-body')?.innerText || '';
+         return !!tab && tab.textContent.trim() === 'branch-note.txt · other'
+           && text.includes('файл из ветки e2e');
+       })()`,
+      15000,
+    ),
+    await evaluate(`document.querySelector('#file-tabs .file-tab.active')?.textContent || ''`),
+  );
+  // Возврат к рабочей копии.
+  await evaluate(`(() => {
+    document.querySelector('#file-tabs .file-tab.active .file-tab-x')?.click();
+    return true;
+  })()`);
+  await sleep(150);
+  await evaluate(`(() => { document.getElementById('files-btn').click(); return true; })()`);
+  await sleep(200);
+  await evaluate(`(() => { document.getElementById('files-branch').click(); return true; })()`);
+  await sleep(150);
+  await evaluate(`(() => {
+    [...document.querySelectorAll('#files-branch-menu .branch-item')]
+      .find((b) => b.textContent.trim() === 'Рабочая копия').click();
+    return true;
+  })()`);
+  check(
+    'файлы проекта: возврат к рабочей копии',
+    await waitFor(
+      `document.getElementById('files-branch')?.textContent === 'master'
+        && [...document.querySelectorAll('#files-tree .tree-row')]
+          .some((r) => r.dataset.path === 'e2e-note.txt')`,
+      10000,
+    ),
+  );
+  await evaluate(`(() => { document.getElementById('files-close').click(); return true; })()`);
+
   // Нижняя панель Git: историю читает агент настоящим `git log` в каталоге
   // сессии, а открытость панели запоминает в git.json.
   if (hasGit) {
@@ -859,7 +943,7 @@ enabled = false
              && !box.querySelector('.git-signature')
              && !box.querySelector('.git-tags')
              && box.querySelector('.git-branch-name')?.textContent === 'master'
-             && box.querySelector('.git-branches-label')?.textContent === 'Ветка'
+             && box.querySelector('.git-branches-label')?.textContent?.startsWith('Ветк')
              && box.querySelector('.git-file-name.tone-new')
              && box.querySelector('.git-file-path .git-type-icon')
              && box.querySelector('.git-file-status') === null;

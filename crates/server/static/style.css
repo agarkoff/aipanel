@@ -1111,6 +1111,21 @@ input, textarea, select {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Ветка в шапке панели: dashed-подчёркивание говорит, что по ней можно нажать. */
+.files-branch {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-decoration: underline dashed;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.files-branch:hover { color: var(--accent); }
+.files-branch[hidden] { display: none; }
+.files-remote { color: var(--muted); }
+.files-remote:not(:empty)::before { content: " · "; }
 .files-back,
 .files-pin,
 .files-refresh,

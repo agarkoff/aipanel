@@ -357,6 +357,8 @@ function onMessage(msg) {
     onDirsResult(msg);
   } else if (msg.t === 'files') {
     onFilesResult(msg);
+  } else if (msg.t === 'branches') {
+    onBranches(msg);
   } else if (msg.t === 'file_text') {
     onFileText(msg);
   } else if (msg.t === 'file_icons') {
@@ -398,12 +400,14 @@ function onMessage(msg) {
     // показываем — раньше здесь стояло «Доставлено агенту.», и на телефоне
     // оно всплывало внизу списка сессий при старте.
     else if (!onFileTextError(msg.id, msg.error) && !onFilesError(msg.id, msg.error)) {
-      if (!onFileIconsError(msg.id)) {
-        if (!onCommitsError(msg.id, msg.error)) {
-          if (!onCommitError(msg.id, msg.error)) {
-            if (!onCommitDiffError(msg.id, msg.error)) {
-              if (!onCommitFileError(msg.id, msg.error)) {
-                if (!onDefinitionError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+      if (!onBranchesError(msg.id)) {
+        if (!onFileIconsError(msg.id)) {
+          if (!onCommitsError(msg.id, msg.error)) {
+            if (!onCommitError(msg.id, msg.error)) {
+              if (!onCommitDiffError(msg.id, msg.error)) {
+                if (!onCommitFileError(msg.id, msg.error)) {
+                  if (!onDefinitionError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+                }
               }
             }
           }

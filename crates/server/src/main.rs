@@ -1307,6 +1307,117 @@ mod tests {
     }
 
     #[test]
+    fn branches_go_to_the_browser_that_asked() {
+        let (btx, mut brx) = mpsc::channel::<String>(4);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Branches {
+                id: "branches:1".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+            },
+        );
+        let cmd = match arx.try_recv().unwrap() {
+            ServerMsg::Branches { id, session } => {
+                assert_eq!(session, "claude:s1");
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Branches {
+                id: cmd,
+                remote: "git@example.com:demo.git".into(),
+                branches: vec![aipanel_proto::BranchInfo {
+                    name: "feature".into(),
+                    hash: "9f442cd".into(),
+                    current: false,
+                    remote: false,
+                }],
+                error: None,
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("\"t\":\"branches\""));
+        assert!(out.contains("feature"));
+        assert!(out.contains("git@example.com"));
+        assert!(app.lock().pending.is_empty());
+    }
+
+    #[test]
+    fn files_rev_is_validated() {
+        let (btx, mut brx) = mpsc::channel::<String>(4);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Files {
+                id: "files:rev".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                path: String::new(),
+                rev: "a..b".into(),
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("некорректная ветка"));
+        assert!(arx.try_recv().is_err());
+    }
+
+    #[test]
     fn files_tree_goes_to_the_browser_that_asked() {
         let (btx, mut brx) = mpsc::channel::<String>(4);
         let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
@@ -1342,12 +1453,19 @@ mod tests {
                 agent: "pc".into(),
                 session: "opencode:s1".into(),
                 path: "src".into(),
+                rev: String::new(),
             },
         );
         let cmd = match arx.try_recv().unwrap() {
-            ServerMsg::Files { id, session, path } => {
+            ServerMsg::Files {
+                id,
+                session,
+                path,
+                rev,
+            } => {
                 assert_eq!(session, "opencode:s1");
                 assert_eq!(path, "src");
+                assert!(rev.is_empty());
                 id
             }
             other => panic!("{other:?}"),
