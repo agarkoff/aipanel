@@ -7,9 +7,10 @@ use std::{
 };
 
 use aipanel_proto::{
-    AgentMsg, PushSub, ServerMsg, IMAGE_MIMES, MAX_CLOSED_PROJECTS, MAX_FAVORITES, MAX_FILE_BYTES,
-    MAX_FILE_ENTRIES, MAX_IMAGE_BYTES, MAX_ITEM_ID, MAX_MODEL_RECENTS, MAX_PINS, MAX_PUSH_SUBS,
-    MAX_SCREENS, MAX_SCREEN_BYTES, MAX_SEARCH_HITS, MAX_SEARCH_TEXT,
+    AgentMsg, PushSub, ServerMsg, IMAGE_MIMES, MAX_CLOSED_PROJECTS, MAX_COLLAPSED_SESSIONS,
+    MAX_FAVORITES, MAX_FILE_BYTES, MAX_FILE_ENTRIES, MAX_IMAGE_BYTES, MAX_ITEM_ID,
+    MAX_MODEL_RECENTS, MAX_PINS, MAX_PUSH_SUBS, MAX_SCREENS, MAX_SCREEN_BYTES, MAX_SEARCH_HITS,
+    MAX_SEARCH_TEXT,
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
@@ -128,6 +129,7 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
                 limits,
                 pins: Vec::new(),
                 closed: Vec::new(),
+                collapsed: Vec::new(),
                 files: aipanel_proto::FilesState::default(),
                 git: aipanel_proto::GitState::default(),
             },
@@ -221,12 +223,15 @@ pub(crate) fn on_agent_msg(
         AgentMsg::SessionList {
             mut pins,
             mut closed,
+            mut collapsed,
         } => {
             pins.truncate(MAX_PINS);
             closed.truncate(MAX_CLOSED_PROJECTS);
+            collapsed.truncate(MAX_COLLAPSED_SESSIONS);
             if let Some(a) = inner.agents.get_mut(&(owner.to_owned(), agent.to_owned())) {
                 a.pins = pins;
                 a.closed = closed;
+                a.collapsed = collapsed;
             }
             inner.broadcast_agents();
         }

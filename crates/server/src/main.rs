@@ -51,6 +51,8 @@ struct AgentEntry {
     /// агента, сервер только передаёт его браузерам.
     pins: Vec<String>,
     closed: Vec<String>,
+    /// Сессии-родители, копии которых свёрнуты в списке.
+    collapsed: Vec<String>,
     /// Открыта ли правая панель файлов и закреплена ли она: тоже состояние
     /// агента, сервер только передаёт его браузерам.
     files: aipanel_proto::FilesState,
@@ -150,6 +152,7 @@ impl Inner {
                     "limits": a.limits,
                     "pins": a.pins,
                     "closed": a.closed,
+                    "collapsed": a.collapsed,
                     "files": a.files,
                     "git": a.git,
                 })
@@ -647,6 +650,7 @@ mod tests {
             limits: Vec::new(),
             pins: Vec::new(),
             closed: Vec::new(),
+            collapsed: Vec::new(),
             files: aipanel_proto::FilesState::default(),
             git: aipanel_proto::GitState::default(),
         }
@@ -681,12 +685,14 @@ mod tests {
             AgentMsg::SessionList {
                 pins: vec!["claude:a".into()],
                 closed: vec!["dir:c:\\api".into()],
+                collapsed: vec!["claude:p".into()],
             },
         );
         let json: serde_json::Value =
             serde_json::from_str(&app.lock().agents_json("alice")).unwrap();
         assert_eq!(json["agents"][0]["pins"][0], "claude:a");
         assert_eq!(json["agents"][0]["closed"][0], "dir:c:\\api");
+        assert_eq!(json["agents"][0]["collapsed"][0], "claude:p");
     }
 
     #[test]
@@ -1650,6 +1656,27 @@ mod tests {
             },
         );
         assert!(app.lock().agents[&key].closed.is_empty());
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::CollapseSession {
+                agent: "pc".into(),
+                session: "claude:p".into(),
+                on: true,
+            },
+        );
+        assert_eq!(app.lock().agents[&key].collapsed, ["claude:p"]);
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::CollapseSession {
+                agent: "pc".into(),
+                session: "claude:p".into(),
+                on: false,
+            },
+        );
+        assert!(app.lock().agents[&key].collapsed.is_empty());
     }
 
     #[test]

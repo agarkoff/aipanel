@@ -2856,3 +2856,38 @@ button .icon { display: none; }
 @media (max-width: 760px) and (hover: hover) and (pointer: fine) {
   .session { padding-right: 96px; }
 }
+
+/* Дерево копий: строка-копия отступает вправо, у родителя — стрелка. */
+.session-toggle {
+  display: none;
+  position: absolute;
+  top: 50%;
+  left: calc(4px + var(--tree-depth, 0) * 14px);
+  z-index: 2;
+  transform: translateY(-50%);
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+}
+.session-toggle svg { transition: transform .15s ease; }
+.session-toggle.open svg { transform: rotate(90deg); }
+.session-toggle:hover { color: var(--text); background: var(--tool); }
+.session-row.tree .session-toggle { display: flex; }
+/* У листа стрелки нет, но место под неё остаётся: строки одного уровня
+   выровнены, а не прыгают на ширину стрелки. */
+.session-row.tree.leaf .session-toggle { visibility: hidden; pointer-events: none; }
+.session-row.tree .session {
+  padding-left: calc(24px + var(--tree-depth, 0) * 14px + 16px);
+}
+@media (max-width: 760px) {
+  .session-row.tree .session {
+    padding-left: calc(26px + var(--tree-depth, 0) * 14px + 16px);
+  }
+  .session-toggle { height: 32px; }
+}

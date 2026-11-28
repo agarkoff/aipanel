@@ -274,6 +274,12 @@ pub(crate) enum BrowserMsg {
         project: String,
         on: bool,
     },
+    /// Свернуть копии сессии (`on`) или раскрыть их.
+    CollapseSession {
+        agent: String,
+        session: String,
+        on: bool,
+    },
     /// Распознать голосовую запись `audio` (base64). Распознаёт агент на машине,
     /// где идёт сессия: сервер только передаёт запись, ничего не считая.
     Transcribe {
@@ -1560,6 +1566,34 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             }
             inner.broadcast_agents();
             inner.to_agent(&owner, &agent, ServerMsg::CollapseProject { project, on });
+        }
+        BrowserMsg::CollapseSession { agent, session, on } => {
+            if !inner.browser_owns(browser, &agent) {
+                return;
+            }
+            if session.is_empty() {
+                return;
+            }
+            let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
+                return;
+            };
+            // Свёрнутость применяем сразу — по той же причине, что и закреп:
+            // следующий скан агента иначе откатил бы нажатие.
+            {
+                let key = (owner.clone(), agent.clone());
+                if let Some(entry) = inner.agents.get_mut(&key) {
+                    let at = entry.collapsed.iter().position(|s| s == &session);
+                    if on {
+                        if at.is_none() {
+                            entry.collapsed.push(session.clone());
+                        }
+                    } else if let Some(i) = at {
+                        entry.collapsed.remove(i);
+                    }
+                }
+            }
+            inner.broadcast_agents();
+            inner.to_agent(&owner, &agent, ServerMsg::CollapseSession { session, on });
         }
         BrowserMsg::PromptReply {
             id,

@@ -10,6 +10,7 @@ mod dirs;
 mod drafts;
 mod favorites;
 mod files;
+mod forks;
 mod git;
 mod handoff;
 mod icons;
@@ -90,6 +91,9 @@ struct Agent {
     /// Недописанные сообщения сессий: файл `drafts.json` в общем каталоге памяти
     /// панели. Хранятся у агента, поэтому черновик общий для всех устройств.
     drafts: Mutex<drafts::Store>,
+    /// Родство копий сессий: файл `forks.json` в общем каталоге памяти. По нему
+    /// панель строит дерево — копия под исходной сессией.
+    forks: Mutex<forks::Store>,
     /// Параметры окна «Новая сессия» — последний инструмент, модель каждого и
     /// недавние модели: файл `launch.json` в общем каталоге памяти панели. Тоже
     /// общие для всех устройств.
@@ -142,6 +146,18 @@ fn safe_id(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Состояние списка сессий для панели: закрепы, свёрнутые проекты и копии.
+fn list_msg(store: &Mutex<liststate::Store>) -> AgentMsg {
+    let store = store.lock().unwrap();
+    let (pins, closed) = store.list();
+    let collapsed = store.collapsed();
+    AgentMsg::SessionList {
+        pins,
+        closed,
+        collapsed,
+    }
 }
 
 /// Что можно положить в избранное: сообщение человека или ответ агента и его
@@ -350,8 +366,7 @@ impl Agent {
                 }
             }
             ServerMsg::SessionList => {
-                let (pins, closed) = self.liststate.lock().unwrap().list();
-                let _ = self.out.send(AgentMsg::SessionList { pins, closed });
+                let _ = self.out.send(list_msg(&self.liststate));
             }
             ServerMsg::PinSession { session, on } => {
                 // Ключ сессии попадает в файл состояния: принимаются только
@@ -365,8 +380,7 @@ impl Agent {
                 }
                 // Состояние уходит сразу: в памяти оно уже изменено, и
                 // расходиться с тем, что нажали в панели, ему нельзя.
-                let (pins, closed) = self.liststate.lock().unwrap().list();
-                let _ = self.out.send(AgentMsg::SessionList { pins, closed });
+                let _ = self.out.send(list_msg(&self.liststate));
             }
             ServerMsg::CollapseProject { project, on } => {
                 let bad = project.is_empty()
@@ -379,8 +393,24 @@ impl Agent {
                 if let Err(e) = self.liststate.lock().unwrap().collapse(&project, on) {
                     util::log(&format!("collapse: {e}"));
                 }
-                let (pins, closed) = self.liststate.lock().unwrap().list();
-                let _ = self.out.send(AgentMsg::SessionList { pins, closed });
+                let _ = self.out.send(list_msg(&self.liststate));
+            }
+            ServerMsg::CollapseSession { session, on } => {
+                // Ключ сессии попадает в файл состояния: принимаются только
+                // известные инструменты и безопасные идентификаторы.
+                if split_key(&session).is_err() {
+                    util::log(&format!("collapse: некорректный ключ сессии {session}"));
+                    return;
+                }
+                if let Err(e) = self
+                    .liststate
+                    .lock()
+                    .unwrap()
+                    .collapse_session(&session, on)
+                {
+                    util::log(&format!("collapse: {e}"));
+                }
+                let _ = self.out.send(list_msg(&self.liststate));
             }
             ServerMsg::Send { id, session, text } => {
                 let me = Arc::clone(self);
@@ -920,6 +950,7 @@ impl Agent {
                         // Сессии больше нет: её избранное и черновик не к чему относить.
                         me.favorites.lock().unwrap().remove_session(&session);
                         me.drafts.lock().unwrap().remove_session(&session);
+                        me.forks.lock().unwrap().remove_session(&session);
                         me.scroll.lock().unwrap().remove_session(&session);
                         // И открытая панель Git к удалённой сессии не относится.
                         let _ = me.git.lock().unwrap().remove_session(&session);
@@ -1239,6 +1270,10 @@ impl Agent {
         let (backend, id) = self.session(session)?;
         let key = backend.spawn(id).await?;
         if let Some(key) = &key {
+            // Родство копии: панель вложит её в список под исходной сессией.
+            if let Err(e) = self.forks.lock().unwrap().set(key, session) {
+                util::log(&format!("spawn: родство копии не сохранено: {e}"));
+            }
             let text: String = text.chars().take(MAX_DRAFT_TEXT).collect();
             if let Err(e) = self
                 .drafts
@@ -1385,6 +1420,17 @@ async fn scanner(agent: Arc<Agent>) {
                     list.extend(backend.scan().await);
                 }
             }
+            // Родство копий: у Claude Code его знает только агент, у opencode —
+            // ещё и API форка. Пустое поле заполняем сохранённым.
+            let parents = {
+                let store = agent.forks.lock().unwrap();
+                store.all()
+            };
+            for s in &mut list {
+                if s.parent.is_none() {
+                    s.parent = parents.get(&s.key).cloned();
+                }
+            }
             // Репозитории читаются с диска (`.git` каждого каталога сессии):
             // такая работа уходит в отдельный поток, чтобы медленный диск не
             // останавливал ни пинги серверу, ни файл состояния.
@@ -1419,8 +1465,7 @@ async fn scanner(agent: Arc<Agent>) {
                 changed
             };
             if changed {
-                let (pins, closed) = agent.liststate.lock().unwrap().list();
-                let _ = agent.out.send(AgentMsg::SessionList { pins, closed });
+                let _ = agent.out.send(list_msg(&agent.liststate));
             }
         }
         tokio::select! {
@@ -1590,9 +1635,8 @@ async fn session(agent: &Arc<Agent>, ws: Ws, rx: &mut mpsc::UnboundedReceiver<Ag
     }
     // Состояние списка сессий (закреплённые и свёрнутые проекты) тоже живёт
     // у агента: так его видят все браузеры и устройства.
-    let (pins, closed) = agent.liststate.lock().unwrap().list();
     if sink
-        .send(text_msg(&AgentMsg::SessionList { pins, closed }))
+        .send(text_msg(&list_msg(&agent.liststate)))
         .await
         .is_err()
     {
@@ -1810,6 +1854,7 @@ async fn run(cfg: Config) {
         uploads: Mutex::new(HashMap::new()),
         favorites: Mutex::new(favorites::Store::open()),
         drafts: Mutex::new(drafts::Store::open()),
+        forks: Mutex::new(forks::Store::open()),
         launch: Mutex::new(launch::Store::open()),
         liststate: Mutex::new(liststate::Store::open()),
         list_stamp: Mutex::new(util::Stamp::of(&liststate::path())),

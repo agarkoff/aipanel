@@ -816,6 +816,10 @@ impl OpenCode {
                 turn,
                 total: total_from_session(s),
                 repo: None,
+                parent: s["fork"]["sessionID"]
+                    .as_str()
+                    .filter(|p| !p.is_empty())
+                    .map(|p| format!("opencode:{p}")),
             });
         }
         out

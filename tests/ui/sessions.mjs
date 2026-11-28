@@ -65,7 +65,10 @@ const stub = `
   // Заглушка агента хранит состояние списка (закреплённые и свёрнутые проекты)
   // за панель: в жизни это файл list.json на машине агента, здесь sessionStorage,
   // чтобы состояние переживало перезагрузку страницы.
-  const state = JSON.parse(sessionStorage.getItem('aipanel-test-list') || '{"pins":[],"closed":[]}');
+  const state = JSON.parse(sessionStorage.getItem('aipanel-test-list') || '{"pins":[],"closed":[],"collapsed":[]}');
+  state.pins = state.pins || [];
+  state.closed = state.closed || [];
+  state.collapsed = state.collapsed || [];
   const save = () => sessionStorage.setItem('aipanel-test-list', JSON.stringify(state));
   let sessions = [];
   class FakeSocket {
@@ -88,6 +91,10 @@ const stub = `
         state.closed = msg.on
           ? [...state.closed.filter((k) => k !== msg.project), msg.project]
           : state.closed.filter((k) => k !== msg.project);
+      } else if (msg.t === 'collapse_session') {
+        state.collapsed = msg.on
+          ? [...state.collapsed.filter((k) => k !== msg.session), msg.session]
+          : state.collapsed.filter((k) => k !== msg.session);
       } else if (msg.t === 'move') {
         // Переезд сессии в другой каталог: у настоящего opencode меняется её
         // location.directory, и следующий список приходит уже с новым местом.
@@ -110,7 +117,7 @@ const stub = `
       this.emit({
         t: 'agents',
         agents: [
-          { name: 'pc', online: true, os: 'win', version: window.__agentVersion || '17.4.0', limits: window.__limits, sessions, pins: state.pins, closed: state.closed },
+          { name: 'pc', online: true, os: 'win', version: window.__agentVersion || '17.4.0', limits: window.__limits, sessions, pins: state.pins, closed: state.closed, collapsed: state.collapsed },
         ],
       });
     }
@@ -948,6 +955,87 @@ try {
     'фоновая команда: точка зелёная',
     shellDots.some(([name, cls]) => name === 'Бегунок' && cls === 'dot idle'),
     shellDots,
+  );
+
+  // Дерево копий: копия стоит под исходной сессией, копия копии — глубже,
+  // даже если по статусу она стояла бы выше; стрелка сворачивает ветку.
+  await evaluate(
+    `window.__state.pins = []; window.__state.closed = []; window.__state.collapsed = []`,
+  );
+  const treeList = [
+    { key: 'claude:p', tool: 'claude', title: 'Родитель', cwd: DOCS, status: 'stopped', live: false, updated_at: now, delivery: 'none' },
+    { key: 'claude:c', tool: 'claude', title: 'Копия', cwd: DOCS, status: 'idle', live: true, updated_at: now - 1000, delivery: 'console', parent: 'claude:p' },
+    { key: 'claude:g', tool: 'claude', title: 'Копия копии', cwd: DOCS, status: 'busy', live: true, updated_at: now - 2000, delivery: 'console', parent: 'claude:c' },
+  ];
+  await sendList(treeList);
+  await sleep(150);
+  const tree = await evaluate(`(() => {
+    const rows = [...document.querySelectorAll('#sessions .session-row')];
+    const info = (name) => {
+      const row = rows.find((r) => r.querySelector('.name')?.textContent === name);
+      if (!row) return null;
+      const toggle = row.querySelector('.session-toggle');
+      return {
+        order: rows.indexOf(row),
+        depth: row.style.getPropertyValue('--tree-depth'),
+        tree: row.classList.contains('tree'),
+        leaf: row.classList.contains('leaf'),
+        open: toggle.classList.contains('open'),
+        shown: getComputedStyle(toggle).visibility,
+      };
+    };
+    return {
+      names: rows.map((r) => r.querySelector('.name').textContent),
+      parent: info('Родитель'),
+      child: info('Копия'),
+      grand: info('Копия копии'),
+    };
+  })()`);
+  check(
+    'копия стоит под исходной сессией, копия копии — глубже',
+    JSON.stringify(tree.names) === JSON.stringify(['Родитель', 'Копия', 'Копия копии']) &&
+      tree.parent.depth === '0' &&
+      tree.child.depth === '1' &&
+      tree.grand.depth === '2',
+    tree,
+  );
+  check(
+    'у родителя стрелка, у листа она не видна, но место оставлено',
+    tree.parent.tree && !tree.parent.leaf && tree.parent.shown === 'visible' &&
+      tree.child.tree && !tree.child.leaf && tree.child.shown === 'visible' &&
+      tree.grand.tree && tree.grand.leaf && tree.grand.shown === 'hidden',
+    tree,
+  );
+
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('#sessions .session-row')]
+      .find((r) => r.querySelector('.name')?.textContent === 'Родитель');
+    row.querySelector('.session-toggle').click();
+  })()`);
+  await sleep(120);
+  const folded = await evaluate(
+    `[...document.querySelectorAll('#sessions .session-row .name')].map((n) => n.textContent)`,
+  );
+  check(
+    'стрелка сворачивает копии и сохраняет это у агента',
+    JSON.stringify(folded) === JSON.stringify(['Родитель']) &&
+      (await evaluate(`window.__state.collapsed.includes('claude:p')`)),
+    folded,
+  );
+
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('#sessions .session-row')]
+      .find((r) => r.querySelector('.name')?.textContent === 'Родитель');
+    row.querySelector('.session-toggle').click();
+  })()`);
+  await sleep(120);
+  const unfolded = await evaluate(
+    `[...document.querySelectorAll('#sessions .session-row .name')].map((n) => n.textContent)`,
+  );
+  check(
+    'повторная стрелка возвращает копии',
+    JSON.stringify(unfolded) === JSON.stringify(['Родитель', 'Копия', 'Копия копии']),
+    unfolded,
   );
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);

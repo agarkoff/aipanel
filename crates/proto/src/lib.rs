@@ -33,6 +33,9 @@ pub struct SessionInfo {
     /// Git-репозиторий, в котором лежит `cwd`; нет — обычный каталог.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<RepoInfo>,
+    /// Сессия, из которой сделана эта копия (`tool:id`); нет — обычная сессия.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 /// Репозиторий каталога сессии. Панель показывает его вместо пути: worktree
@@ -667,6 +670,9 @@ pub enum AgentMsg {
         pins: Vec<String>,
         #[serde(default)]
         closed: Vec<String>,
+        /// Сессии-родители, копии которых свёрнуты в списке.
+        #[serde(default)]
+        collapsed: Vec<String>,
     },
     /// Подписки устройств пользователя на push-уведомления, сохранённые у
     /// агента. Приходит после `Hello`: у сервера нет диска, и после перезапуска
@@ -1116,6 +1122,10 @@ pub const MAX_PINS: usize = 50;
 
 /// Сколько свёрнутых проектов хранит агент.
 pub const MAX_CLOSED_PROJECTS: usize = 200;
+
+/// Сколько свёрнутых сессий-родителей помнит агент. Как и свёрнутые проекты,
+/// это состояние списка, а не история: давние вытесняются.
+pub const MAX_COLLAPSED_SESSIONS: usize = 200;
 
 /// Сколько недавних моделей каждого инструмента помнит агент: это подсказка в
 /// окне «Новая сессия», а не история. Свежие впереди.
@@ -2048,6 +2058,12 @@ pub enum ServerMsg {
     /// `AgentMsg::SessionList` с обновлённым состоянием.
     CollapseProject {
         project: String,
+        on: bool,
+    },
+    /// Свернуть копии сессии `session` (`on`) или раскрыть их. Ответ —
+    /// `AgentMsg::SessionList` с обновлённым состоянием.
+    CollapseSession {
+        session: String,
         on: bool,
     },
     /// Прислать черновик сессии `session`: он хранится у агента, чтобы быть

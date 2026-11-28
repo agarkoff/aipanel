@@ -393,6 +393,7 @@ impl Claude {
                     turn,
                     total: None,
                     repo: None,
+                    parent: None,
                 });
                 paths.push(transcript.clone());
                 known.insert(
@@ -463,6 +464,7 @@ impl Claude {
                 turn,
                 total: None,
                 repo: None,
+                parent: None,
             });
             known.insert(
                 sid,

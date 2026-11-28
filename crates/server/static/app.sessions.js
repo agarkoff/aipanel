@@ -144,6 +144,43 @@ function agentClosed(agent) {
   return agent && Array.isArray(agent.closed) ? agent.closed : [];
 }
 
+// Сессии-родители, копии которых свёрнуты в списке.
+function agentCollapsed(agent) {
+  return agent && Array.isArray(agent.collapsed) ? agent.collapsed : [];
+}
+
+// Свернуть копии сессии или раскрыть их. Список меняем сразу: нажатие должно
+// отзываться мгновенно, а подтверждение придёт следующим списком агента.
+function setSessionCollapsed(agentName, key, on) {
+  const agent = agentByName(agentName);
+  if (!agent) return;
+  agent.collapsed = on
+    ? [...agentCollapsed(agent).filter((k) => k !== key), key]
+    : agentCollapsed(agent).filter((k) => k !== key);
+  if (!send({ t: 'collapse_session', agent: agentName, session: key, on })) {
+    setHint('Нет соединения с сервером.', true);
+  }
+  renderSessions();
+}
+
+// Раскрывает свёрнутых родителей сессии, чтобы её строка была видна. Ничего не
+// перерисовывает: вызывается из построения списка, где состояние читается следом.
+function unfoldSession(agent, key) {
+  const byKey = new Map(agent.sessions.map((s) => [s.key, s]));
+  const seen = new Set([key]);
+  let cur = byKey.get(key);
+  while (cur && cur.parent) {
+    const parent = byKey.get(cur.parent);
+    if (!parent || seen.has(parent.key)) break;
+    seen.add(parent.key);
+    if (agentCollapsed(agent).includes(parent.key)) {
+      agent.collapsed = agentCollapsed(agent).filter((k) => k !== parent.key);
+      send({ t: 'collapse_session', agent: agent.name, session: parent.key, on: false });
+    }
+    cur = parent;
+  }
+}
+
 // Ключ состояния: у агента свой список, поэтому имя агента в него не входит.
 function sessionTag(agent, key) {
   return `${agent}\n${key}`;
@@ -211,7 +248,11 @@ function revealWaiting() {
   }
   if (waitingKnown) {
     for (const w of waiting) {
-      if (!lastWaiting.has(w.tag)) openProject(w.agent, w.session);
+      if (!lastWaiting.has(w.tag)) {
+        openProject(w.agent, w.session);
+        const agent = agentByName(w.agent);
+        if (agent) unfoldSession(agent, w.session.key);
+      }
     }
   }
   waitingKnown = true;
@@ -274,12 +315,57 @@ function orderedList(agent, list) {
 
   // Названия каталогов без репозитория: конец пути, при совпадении — длиннее.
   const labels = projectLabels(projects.filter((p) => !p.name));
+  const itemOrder = (a, b) =>
+    STATUS_GROUPS.indexOf(a.group) - STATUS_GROUPS.indexOf(b.group) ||
+    rankOf(agent.name, b.s, b.group) - rankOf(agent.name, a.s, a.group);
   for (const p of projects) {
-    p.items.sort(
-      (a, b) =>
-        STATUS_GROUPS.indexOf(a.group) - STATUS_GROUPS.indexOf(b.group) ||
-        rankOf(agent.name, b.s, b.group) - rankOf(agent.name, a.s, a.group),
+    p.items.sort(itemOrder);
+    // Копии — дерево: ребёнок стоит под родителем, если оба в этом проекте и не
+    // закреплены. Глубина любая: копия копии вкладывается дальше. Закреплённые
+    // живут отдельным блоком сверху, поэтому корнями среди них не считаются.
+    const byKey = new Map(
+      p.items.filter((i) => !i.pinned).map((i) => [i.s.key, i]),
     );
+    for (const i of p.items) {
+      const parent = i.pinned ? null : byKey.get(i.s.parent || '');
+      i.parentItem = parent && parent !== i ? parent : null;
+    }
+    // Порченое родство (цикл) не должно спрятать сессии: рвём связь у одного
+    // из участников, и он становится корнем.
+    for (const i of p.items) {
+      if (!i.parentItem) continue;
+      const seen = new Set([i.s.key]);
+      let cur = i.parentItem;
+      while (cur) {
+        if (seen.has(cur.s.key)) {
+          i.parentItem = null;
+          break;
+        }
+        seen.add(cur.s.key);
+        cur = cur.parentItem;
+      }
+    }
+    p.byKey = byKey;
+    p.children = new Map();
+    for (const i of p.items) {
+      if (!i.parentItem) continue;
+      let kids = p.children.get(i.parentItem.s.key);
+      if (!kids) p.children.set(i.parentItem.s.key, (kids = []));
+      kids.push(i);
+    }
+    for (const kids of p.children.values()) kids.sort(itemOrder);
+    p.roots = p.items.filter((i) => !i.pinned && !i.parentItem).sort(itemOrder);
+    p.rootOf = new Map();
+    p.size = new Map();
+    const count = (item, rootKey) => {
+      p.rootOf.set(item.s.key, rootKey);
+      let n = 1;
+      for (const kid of p.children.get(item.s.key) || []) {
+        n += count(kid, rootKey);
+      }
+      return n;
+    };
+    for (const root of p.roots) p.size.set(root.s.key, count(root, root.s.key));
     p.label = p.name || labels.get(p.key);
     p.waiting = p.items.some((i) => i.group === 'wait');
     p.dot = projectDot(p.items, agent.online);
@@ -452,8 +538,11 @@ function projectRows(agent, project, q) {
   let limit = PROJECT_ROWS + (projectShown.get(project.id) || 0);
   // Видимая строка нужна и открытой сессии, и месту списка, которое ещё не
   // применено: список открывается на сохранённой строке, а её «Ещё» спрятал бы.
+  // Считаются корни дерева: копии едут вместе с родителем.
+  const roots = project.roots || project.items;
   const show = (session) => {
-    const at = project.items.filter((i) => !i.pinned).findIndex((i) => i.s.key === session);
+    const root = project.rootOf ? project.rootOf.get(session) : session;
+    const at = roots.findIndex((r) => r.s.key === root);
     if (at >= limit) limit = at + 1;
   };
   const mark = selected || lastViewed;
@@ -497,9 +586,12 @@ function loadProjectMore(id) {
   renderSessions();
 }
 
-function rowEntry(agent, session, inProject) {
+function rowEntry(agent, session, inProject, tree) {
   const agentName = agent.name;
   const key = session.key;
+  const depth = tree ? tree.depth : 0;
+  const hasChildren = !!(tree && tree.hasChildren);
+  const open = tree ? tree.open : true;
   return {
     id: `row:${agentName}\n${key}`,
     init(entry) {
@@ -515,6 +607,21 @@ function rowEntry(agent, session, inProject) {
       entry.when = el('span', 'when');
       entry.meta = el('span', 'meta');
       entry.btn.append(entry.dot, entry.name, entry.when, entry.meta);
+
+      // Стрелка дерева копий: сворачивает и раскрывает вложенные сессии.
+      // Она вне кнопки сессии: вложенная кнопка в кнопке — недопустимая разметка.
+      entry.toggle = el('button', 'session-toggle');
+      entry.toggle.type = 'button';
+      entry.toggle.append(icon(['M6 4 10 8 6 12']));
+      // Палец, попавший по стрелке, не должен заодно тянуть свайп закрытия.
+      for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+        entry.toggle.addEventListener(type, (e) => e.stopPropagation());
+      }
+      entry.toggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setSessionCollapsed(entry.agentName, entry.key, entry.open);
+      });
+
       entry.btn.addEventListener('click', () => {
         select(entry.agentName, entry.key);
         // Открыли сессию — курсор сразу в поле: человек кликнул по строке, чтобы писать.
@@ -571,7 +678,7 @@ function rowEntry(agent, session, inProject) {
         togglePin(entry.agentName, entry.key);
       });
 
-      entry.node.append(entry.action, entry.btn, entry.del, entry.stop, entry.pin);
+      entry.node.append(entry.action, entry.toggle, entry.btn, entry.del, entry.stop, entry.pin);
       attachSwipe(entry.node, entry.btn, entry.action, {
         get closable() {
           return !!entry.session && entry.session.live;
@@ -584,6 +691,16 @@ function rowEntry(agent, session, inProject) {
     update(entry) {
       entry.session = session;
       entry.agent = agent;
+      entry.open = open;
+      entry.node.classList.toggle('tree', !!tree);
+      entry.node.classList.toggle('leaf', !hasChildren);
+      entry.node.style.setProperty('--tree-depth', String(depth));
+      entry.toggle.classList.toggle('open', open);
+      entry.toggle.tabIndex = hasChildren ? 0 : -1;
+      entry.toggle.setAttribute('aria-expanded', String(hasChildren && open));
+      const toggleTitle = hasChildren ? (open ? 'Свернуть копии' : 'Показать копии') : '';
+      entry.toggle.title = toggleTitle;
+      entry.toggle.setAttribute('aria-label', toggleTitle);
       const pinned = isPinned(agentName, key);
       entry.dot.className = dotClass(agent, session);
       entry.name.textContent = session.title || key;
@@ -698,12 +815,38 @@ function renderSessions() {
       for (const project of projects) {
         plan.push(projectEntry(a, project, opened.get(project.key)));
         if (!opened.get(project.key)) continue;
-        // Закреплённые уже стоят сверху, внутри проекта их нет. Из остальных
-        // видно не больше пяти: под ними строка «Ещё» догружает следующую пятёрку.
-        const rows = project.items.filter((i) => !i.pinned);
+        // Закреплённые уже стоят сверху, внутри проекта их нет.
         const limit = projectRows(a, project, q);
-        for (const item of rows.slice(0, limit)) plan.push(rowEntry(a, item.s, true));
-        const hidden = rows.length - Math.min(limit, rows.length);
+        if (q) {
+          // При поиске дерево не строим: нужен сам найденный результат, а не
+          // его место среди копий.
+          const rows = project.items.filter((i) => !i.pinned).slice(0, limit);
+          for (const item of rows) plan.push(rowEntry(a, item.s, true));
+          continue;
+        }
+        // Открытая (или восстановленная) сессия должна быть видна: свёрнутые
+        // родители раскрываются до того, как строятся их строки.
+        const mark = selected || lastViewed;
+        if (mark && mark.agent === a.name) unfoldSession(a, mark.session);
+        const wanted = listRestoreKey(a.name);
+        if (wanted) unfoldSession(a, wanted);
+        const collapsed = agentCollapsed(a);
+        const walk = (item, depth) => {
+          const kids = project.children.get(item.s.key) || [];
+          const open = !collapsed.includes(item.s.key);
+          plan.push(
+            rowEntry(a, item.s, true, { depth, hasChildren: kids.length > 0, open }),
+          );
+          if (!open) return;
+          for (const kid of kids) walk(kid, depth + 1);
+        };
+        // Из корней видно не больше пяти: под ними строка «Ещё» догружает
+        // следующую пятёрку. Копии едут вместе со своим родителем.
+        const roots = project.roots || project.items.filter((i) => !i.pinned);
+        for (const root of roots.slice(0, limit)) walk(root, 0);
+        const hidden = roots
+          .slice(limit)
+          .reduce((n, root) => n + (project.size.get(root.s.key) || 1), 0);
         if (hidden > 0) plan.push(moreEntry(project, hidden));
       }
     }

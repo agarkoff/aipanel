@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use aipanel_proto::{MAX_CLOSED_PROJECTS, MAX_PINS};
+use aipanel_proto::{MAX_CLOSED_PROJECTS, MAX_COLLAPSED_SESSIONS, MAX_PINS};
 use serde::{Deserialize, Serialize};
 
 /// Файл состояния списка в общем каталоге памяти панели: он один на машину,
@@ -22,6 +22,9 @@ struct File {
     /// Ключи свёрнутых проектов: `repo:<адрес>` или `dir:<путь>`.
     #[serde(default)]
     closed: Vec<String>,
+    /// Ключи свёрнутых сессий-родителей: их копии в списке не показаны.
+    #[serde(default)]
+    collapsed: Vec<String>,
 }
 
 pub struct Store {
@@ -72,6 +75,11 @@ impl Store {
         (file.pins, file.closed)
     }
 
+    /// Свёрнутые сессии-родители: их копии в списке не показаны.
+    pub fn collapsed(&self) -> Vec<String> {
+        self.load().collapsed
+    }
+
     /// Закрепляет сессию или открепляет её. Свежий закреп встаёт в начало:
     /// порядок закреплённых — порядок закрепления.
     pub fn pin(&mut self, session: &str, on: bool) -> Result<(), String> {
@@ -117,6 +125,26 @@ impl Store {
         self.save(&file)
     }
 
+    /// Сворачивает копии сессии или раскрывает их.
+    pub fn collapse_session(&mut self, session: &str, on: bool) -> Result<(), String> {
+        let mut file = self.load();
+        let at = file.collapsed.iter().position(|s| s == session);
+        match (on, at) {
+            // Уже в нужном состоянии — файл не трогаем.
+            (true, Some(_)) | (false, None) => return Ok(()),
+            (true, None) => {
+                if file.collapsed.len() >= MAX_COLLAPSED_SESSIONS {
+                    file.collapsed.remove(0);
+                }
+                file.collapsed.push(session.to_owned());
+            }
+            (false, Some(i)) => {
+                file.collapsed.remove(i);
+            }
+        }
+        self.save(&file)
+    }
+
     fn save(&self, file: &File) -> Result<(), String> {
         Self::save_to(&self.path, file)
     }
@@ -147,8 +175,14 @@ fn merge(file: &mut File, theirs: File) {
             file.closed.push(project);
         }
     }
+    for session in theirs.collapsed {
+        if !file.collapsed.contains(&session) {
+            file.collapsed.push(session);
+        }
+    }
     file.pins.truncate(MAX_PINS);
     file.closed.truncate(MAX_CLOSED_PROJECTS);
+    file.collapsed.truncate(MAX_COLLAPSED_SESSIONS);
 }
 
 #[cfg(test)]
@@ -204,6 +238,7 @@ mod tests {
             File {
                 pins: vec!["opencode:b".into(), "claude:a".into()],
                 closed: vec!["dir:d:\\work".into()],
+                collapsed: vec!["claude:p".into()],
             },
         );
         store.save(&file).unwrap();
@@ -265,6 +300,28 @@ mod tests {
             Store::at(path.clone()).list().1,
             vec!["repo:git.example.ru/root/ai-panel".to_string()]
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn collapses_session_copies_without_duplicates() {
+        let path = tmp("collapsed");
+        let mut store = Store::at(path.clone());
+        store.collapse_session("claude:p", true).unwrap();
+        store.collapse_session("claude:p", true).unwrap();
+        store.collapse_session("opencode:q", true).unwrap();
+        assert_eq!(
+            Store::at(path.clone()).collapsed(),
+            vec!["claude:p".to_string(), "opencode:q".to_string()]
+        );
+        store.collapse_session("claude:p", false).unwrap();
+        assert_eq!(store.collapsed(), vec!["opencode:q".to_string()]);
+        for i in 0..MAX_COLLAPSED_SESSIONS + 5 {
+            store
+                .collapse_session(&format!("claude:{i}"), true)
+                .unwrap();
+        }
+        assert_eq!(store.collapsed().len(), MAX_COLLAPSED_SESSIONS);
         let _ = std::fs::remove_file(&path);
     }
 
