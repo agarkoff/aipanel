@@ -28,6 +28,9 @@ use crate::{
     AgentEntry, App, DEAD_AFTER, PING_EVERY,
 };
 
+/// Сколько объявлений отдавать браузеру: больше человек всё равно не выберет.
+const MAX_DEFINITIONS: usize = 30;
+
 pub(crate) const MAX_SESSIONS_PER_AGENT: usize = 500;
 /// Предел длины распознанного текста: диктовка в поле ввода не бывает длиннее,
 /// а разросшийся ответ агента не должен занимать сообщение WebSocket целиком.
@@ -814,6 +817,45 @@ pub(crate) fn on_agent_msg(
                             json!({
                                 "t": "commit_diff", "id": p.id,
                                 "text": text, "truncated": truncated, "error": error,
+                            })
+                            .to_string(),
+                        );
+                    }
+                }
+            }
+        }
+        AgentMsg::Definition {
+            id,
+            name,
+            definitions,
+            error,
+        } => {
+            // Объявления символа — только тому браузеру, который нажал на имя.
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if allowed {
+                if let Some(p) = inner.pending.remove(&id) {
+                    let definitions: Vec<serde_json::Value> = definitions
+                        .into_iter()
+                        .take(MAX_DEFINITIONS)
+                        .map(|d| {
+                            json!({
+                                "path": truncate(d.path, 4096),
+                                "line": d.line,
+                                "column": d.column,
+                                "name": truncate(d.name, 200),
+                                "kind": truncate(d.kind, 40),
+                            })
+                        })
+                        .collect();
+                    if let Some(b) = inner.browsers.get(&p.browser) {
+                        let _ = b.tx.try_send(
+                            json!({
+                                "t": "definition", "id": p.id,
+                                "name": truncate(name, 200),
+                                "definitions": definitions, "error": error,
                             })
                             .to_string(),
                         );

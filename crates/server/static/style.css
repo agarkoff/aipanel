@@ -1290,6 +1290,73 @@ input, textarea, select {
 .code-text { white-space: pre; padding-right: 18px; }
 .file-cut { padding: 8px 12px; color: var(--muted); font-size: 12px; }
 
+/* Переход к определению: список найденных объявлений и замечание, если его нет. */
+.def-menu {
+  position: fixed;
+  z-index: 30;
+  min-width: 240px;
+  max-width: min(460px, calc(100vw - 16px));
+  max-height: 320px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .18);
+}
+.def-head {
+  padding: 4px 8px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.def-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.def-item:hover,
+.def-item:focus-visible { background: var(--bg); outline: none; }
+.def-kind { color: var(--muted); font-size: 11px; }
+.def-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.def-where {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.def-note {
+  position: fixed;
+  z-index: 30;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, .14);
+  pointer-events: none;
+}
+/* Строка, к которой перешли: короткая подсветка, чтобы глаз её нашёл. */
+.code-line.goto-flash { animation: goto-flash 1.6s ease-out; }
+@keyframes goto-flash {
+  from { background: var(--tool); }
+  to { background: transparent; }
+}
+
 /* Дифф коммита: строки с номерами старого и нового файла. Вид
    (unified / side-by-side) переключается в полосе вкладок. */
 .diff-mode-btn {

@@ -889,6 +889,7 @@ try {
       added: body.querySelectorAll('.diff-add').length,
       removed: body.querySelectorAll('.diff-del').length,
       numbers: [...body.querySelectorAll('.code-line .code-num')].map((n) => n.textContent),
+      diffLines: [...body.querySelectorAll('.code-line')].map((l) => l.dataset.line || ''),
       modes: [...document.querySelectorAll('#file-modes .diff-mode-btn')].map(
         (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
       ),
@@ -912,6 +913,11 @@ try {
     diff,
   );
   check(
+    'у строк диффа есть номер в новом файле — по нему ищется определение',
+    diff.diffLines.includes('2'),
+    diff.diffLines,
+  );
+  check(
     'переключатель вида стоит в правой части полосы вкладок',
     diff.modesInHead && diff.modes.join(',') === 'Unified:on,Side-by-side:',
     diff.modes,
@@ -924,6 +930,7 @@ try {
     return {
       pairs: body.querySelectorAll('.diff-pair').length,
       sides: body.querySelectorAll('.diff-side').length,
+      lines: [...body.querySelectorAll('.diff-side')].map((s) => s.dataset.line || ''),
       split: body.querySelector('.diff-code')?.classList.contains('diff-split'),
       modes: [...document.querySelectorAll('#file-modes .diff-mode-btn')].map(
         (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
@@ -934,6 +941,11 @@ try {
     'side-by-side: две колонки с парами строк',
     splitView.pairs >= 1 && splitView.sides >= 2 && splitView.split,
     splitView,
+  );
+  check(
+    'у колонок side-by-side тоже есть номер строки',
+    splitView.lines.some((line) => line !== ''),
+    splitView.lines,
   );
   check(
     'переключатель отметил side-by-side',

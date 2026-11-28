@@ -110,6 +110,16 @@ const stub = `
         this.emit(text === undefined
           ? { t: 'file_text', id: msg.id, path: msg.path, text: '', size: 0, truncated: false, error: 'не найдено: ' + msg.path }
           : { t: 'file_text', id: msg.id, path: msg.path, text, size: text.length, truncated: false, error: null });
+      } else if (msg.t === 'definition') {
+        const defs = msg.name === 'main'
+          ? [{ path: 'src/lib.rs', line: 1, column: 8, name: 'main', kind: 'function' }]
+          : msg.name === 'println'
+            ? [
+                { path: 'src/main.rs', line: 1, column: 1, name: 'println', kind: 'function' },
+                { path: 'src/lib.rs', line: 3, column: 5, name: 'println', kind: 'macro' },
+              ]
+            : [];
+        this.emit({ t: 'definition', id: msg.id, name: msg.name, definitions: defs, error: null });
       } else if (msg.t === 'files_state_set') {
         state.open = msg.open;
         state.pinned = msg.pinned;
@@ -295,6 +305,30 @@ const clickRow = (selector, text) =>
     return true;
   })()`);
 
+// Клик по слову в тексте файла: координаты берутся из диапазона вокруг слова,
+// как будто человек нажал мышью на букву.
+const clickWord = (word) =>
+  evaluate(`(() => {
+    const body = document.getElementById('file-body');
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const at = node.data.indexOf(${JSON.stringify(word)});
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + ${JSON.stringify(word)}.length);
+      const rect = range.getBoundingClientRect();
+      node.parentElement.dispatchEvent(new MouseEvent('click', {
+        bubbles: true,
+        clientX: rect.left + 2,
+        clientY: rect.top + rect.height / 2,
+      }));
+      return true;
+    }
+    return false;
+  })()`);
+
 try {
   await send('Page.enable');
   await send('Runtime.enable');
@@ -446,6 +480,77 @@ try {
       document.getElementById('composer').hidden === false &&
       getComputedStyle(document.getElementById('feed')).display !== 'none'`),
   );
+
+  // Клик по имени в тексте ищет определение: одно — сразу открывает файл и
+  // подсвечивает строку, несколько — показывает список.
+  await evaluate(`document.getElementById('files-btn').click()`);
+  await sleep(100);
+  await clickRow('#files-tree .tree-row', 'main.rs');
+  await sleep(250);
+  await clickWord('main');
+  await sleep(250);
+  const single = await evaluate(`(() => ({
+    asked: window.__sent.filter((m) => m.t === 'definition').map((m) => [m.path, m.name, m.line]),
+    active: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
+    flash: !!document.querySelector('#file-body .code-line.goto-flash'),
+    lines: [...document.querySelectorAll('#file-body .code-line')].length,
+  }))()`);
+  check(
+    'клик по имени спросил у агента путь, имя и строку',
+    JSON.stringify(single.asked[0]) === JSON.stringify(['src/main.rs', 'main', 1]),
+    single.asked,
+  );
+  check(
+    'одно определение открыло другой файл',
+    single.active === 'lib.rs' && single.lines === 4,
+    single,
+  );
+  check('строка определения подсвечена', single.flash, single);
+
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(150);
+  await clickWord('println');
+  await sleep(200);
+  const menu = await evaluate(`(() => {
+    const box = document.getElementById('def-menu');
+    return {
+      shown: Boolean(box),
+      items: box ? [...box.querySelectorAll('.def-item')].length : 0,
+      kinds: box ? [...box.querySelectorAll('.def-kind')].map((k) => k.textContent) : [],
+      places: box ? [...box.querySelectorAll('.def-where')].map((w) => w.textContent) : [],
+    };
+  })()`);
+  check('несколько определений показаны списком', menu.shown && menu.items === 2, menu);
+  check(
+    'в списке род объявления и место',
+    menu.kinds.join(',') === 'функция,макрос' &&
+      menu.places[0] === 'src/main.rs:1' &&
+      menu.places[1] === 'src/lib.rs:3',
+    menu,
+  );
+  await evaluate(`document.querySelectorAll('#def-menu .def-item')[1].click()`);
+  await sleep(250);
+  const chosen = await evaluate(`(() => {
+    const lines = [...document.querySelectorAll('#file-body .code-line')];
+    const flash = document.querySelector('#file-body .code-line.goto-flash');
+    return {
+      active: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
+      line: flash ? lines.indexOf(flash) + 1 : 0,
+      menu: Boolean(document.getElementById('def-menu')),
+    };
+  })()`);
+  check(
+    'выбор из списка открыл файл на нужной строке',
+    chosen.active === 'lib.rs' && chosen.line === 3 && !chosen.menu,
+    chosen,
+  );
+
+  // Убираем вкладки: дальше тест проверяет закреп.
+  await evaluate(`(() => {
+    for (const x of document.querySelectorAll('#file-tabs .file-tab .file-tab-x')) x.click();
+    return true;
+  })()`);
+  await sleep(150);
 
   // Закреп: панель становится колонкой и состояние уходит агенту.
   await evaluate(`document.getElementById('files-btn').click()`);

@@ -36,7 +36,10 @@ const fileTabs = [];
 let fileTab = ''; // id активной вкладки, '' — ничего не открыто
 const fileReqs = new Map(); // id команды -> { path, agent, session, tab, timer }
 const diffReqs = new Map(); // то же для патчей коммита
+const defReqs = new Map(); // id команды -> { tab, word, line, x, y, timer }
 let diffMode = 'unified'; // 'unified' | 'split'
+let defMenu = null; // открытый список объявлений
+let defNoteTimer = null;
 
 // Путь активного файла (для отметок в дереве): у диффа своего места в дереве нет.
 function activeFilePath() {
@@ -844,6 +847,9 @@ function clearFileRequests() {
   fileReqs.clear();
   for (const req of diffReqs.values()) clearTimeout(req.timer);
   diffReqs.clear();
+  for (const req of defReqs.values()) clearTimeout(req.timer);
+  defReqs.clear();
+  closeDefMenu();
 }
 
 // Вкладку закрыли: соседняя становится активной, а последняя возвращает к
@@ -861,6 +867,11 @@ function closeFileTab(id) {
     if (req.tab !== closing) continue;
     clearTimeout(req.timer);
     diffReqs.delete(reqId);
+  }
+  for (const [reqId, req] of defReqs) {
+    if (req.tab !== closing) continue;
+    clearTimeout(req.timer);
+    defReqs.delete(reqId);
   }
   fileTabs.splice(at, 1);
   if (fileTab === id) {
@@ -1019,6 +1030,10 @@ function renderFileBody() {
   }
   body.replaceChildren(tab.box);
   tab.box.scrollTop = tab.scroll || 0;
+  if (tab.gotoLine) {
+    scrollTabToLine(tab, tab.gotoLine);
+    tab.gotoLine = 0;
+  }
 }
 
 // Разметка файла: строка за строкой, с номерами и подсветкой по расширению.
@@ -1116,6 +1131,9 @@ function diffUnifiedRow(row, lang) {
   if (row.kind === 'hunk') return el('div', 'diff-hunk', row.text);
   if (row.kind === 'meta') return el('div', 'diff-meta', row.text);
   const line = el('div', `code-line diff-${row.kind}`);
+  // Номер строки в новом файле: по нему клик по имени ищет определение в
+  // текущей рабочей копии, а не в патче.
+  line.dataset.line = String(row.newNo || row.oldNo || '');
   line.append(el('span', 'code-num', row.oldNo ? String(row.oldNo) : ''));
   line.append(el('span', 'code-num', row.newNo ? String(row.newNo) : ''));
   line.append(el('span', 'diff-sign', row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' '));
@@ -1159,6 +1177,7 @@ function diffPairs(rows) {
 
 function diffSide(line, lang) {
   const side = el('div', line ? `diff-side diff-${line.kind}` : 'diff-side');
+  if (line) side.dataset.line = String(line.newNo || line.oldNo || '');
   side.append(el('span', 'code-num', line ? String(line.oldNo || line.newNo || '') : ''));
   const text = el('span', 'code-text');
   if (line) text.append(diffToken(line.text, lang));
@@ -1205,6 +1224,247 @@ function diffBox(tab) {
   return box;
 }
 
+// ------------------------------------------------------------ переход к определению
+
+const DEF_TIMEOUT = 30000;
+// Род объявления для человека: агент присылает стабильные английские ключи.
+const DEF_KINDS = {
+  function: 'функция',
+  method: 'метод',
+  class: 'класс',
+  interface: 'интерфейс',
+  enum: 'перечисление',
+  record: 'запись',
+  struct: 'структура',
+  trait: 'трейт',
+  union: 'объединение',
+  type: 'тип',
+  constant: 'константа',
+  variable: 'переменная',
+  field: 'поле',
+  parameter: 'параметр',
+  module: 'модуль',
+  macro: 'макрос',
+  variant: 'вариант',
+  object: 'объект',
+  property: 'свойство',
+};
+
+function isWordChar(ch) {
+  return Boolean(ch) && /[\p{L}\p{N}_$]/u.test(ch);
+}
+
+// Слово под указателем в тексте открытого файла: каретка даёт узел и смещение,
+// смещение переводится в позицию в строке, оттуда расширяемся до границ слова.
+function fileWordAt(tab, x, y) {
+  let node = null;
+  let offset = 0;
+  if (document.caretPositionFromPoint) {
+    const pos = document.caretPositionFromPoint(x, y);
+    if (pos) {
+      node = pos.offsetNode;
+      offset = pos.offset;
+    }
+  } else if (document.caretRangeFromPoint) {
+    const range = document.caretRangeFromPoint(x, y);
+    if (range) {
+      node = range.startContainer;
+      offset = range.startOffset;
+    }
+  }
+  if (!node || node.nodeType !== Node.TEXT_NODE || !tab.box) return null;
+  const textEl = node.parentElement && node.parentElement.closest('.code-text');
+  if (!textEl || !tab.box.contains(textEl)) return null;
+  // В диффе у строки свой номер в новом файле (data-line), в файле — порядок.
+  const lineEl = textEl.closest('[data-line]') || textEl.closest('.code-line');
+  if (!lineEl) return null;
+  const range = document.createRange();
+  range.selectNodeContents(textEl);
+  try {
+    range.setEnd(node, offset);
+  } catch {
+    return null;
+  }
+  const text = textEl.textContent || '';
+  let start = range.toString().length;
+  if (!isWordChar(text[start])) start -= 1;
+  if (start < 0 || !isWordChar(text[start])) return null;
+  let end = start + 1;
+  while (start > 0 && isWordChar(text[start - 1])) start -= 1;
+  while (end < text.length && isWordChar(text[end])) end += 1;
+  const word = text.slice(start, end);
+  if (!/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(word)) return null;
+  const line = Number(lineEl.dataset && lineEl.dataset.line) || 0;
+  if (line) return { word, line };
+  const lines = [...tab.box.querySelectorAll('.code-line')];
+  const index = lines.indexOf(lineEl) + 1;
+  return index > 0 ? { word, line: index } : null;
+}
+
+function requestDefinition(tab, word, line, x, y) {
+  closeDefMenu();
+  const id = String(++cmdSeq);
+  const req = { tab, word, line, x, y, slow: 0, timer: 0 };
+  req.slow = setTimeout(() => {
+    if (defReqs.has(id)) showDefNote(x, y, 'Ищем определение…', 60000);
+  }, 250);
+  req.timer = setTimeout(() => {
+    if (!defReqs.has(id)) return;
+    defReqs.delete(id);
+    closeDefNote();
+    showDefNote(x, y, 'Агент не ответил.');
+  }, DEF_TIMEOUT);
+  defReqs.set(id, req);
+  if (
+    !send({
+      t: 'definition',
+      id,
+      agent: tab.agent,
+      session: tab.session,
+      path: tab.path,
+      name: word,
+      line,
+    })
+  ) {
+    defReqs.delete(id);
+    clearTimeout(req.slow);
+    clearTimeout(req.timer);
+    showDefNote(x, y, 'Нет соединения с панелью.');
+  }
+}
+
+function finishDefRequest(req) {
+  clearTimeout(req.slow);
+  clearTimeout(req.timer);
+  closeDefNote();
+}
+
+function onDefinition(msg) {
+  const req = defReqs.get(msg.id);
+  if (!req) return false;
+  defReqs.delete(msg.id);
+  finishDefRequest(req);
+  if (msg.error) {
+    showDefNote(req.x, req.y, msg.error);
+    return true;
+  }
+  const defs = Array.isArray(msg.definitions) ? msg.definitions : [];
+  if (!defs.length) {
+    showDefNote(req.x, req.y, 'Определение не найдено.');
+  } else if (defs.length === 1) {
+    gotoDefinition(defs[0]);
+  } else {
+    showDefMenu(defs, req);
+  }
+  return true;
+}
+
+function onDefinitionError(id, error) {
+  const req = defReqs.get(id);
+  if (!req) return false;
+  defReqs.delete(id);
+  finishDefRequest(req);
+  showDefNote(req.x, req.y, error || 'Не удалось найти определение.');
+  return true;
+}
+
+// Переход: файл открывается вкладкой (или берётся уже открытая) и прокручивается
+// к строке объявления с короткой подсветкой.
+function gotoDefinition(def) {
+  closeDefMenu();
+  if (!def || !def.path) return;
+  const path = String(def.path);
+  openFile(path);
+  const tab = findFileTab(path);
+  if (!tab) return;
+  const line = Number(def.line) || 0;
+  tab.gotoLine = line;
+  if (tab.loaded) scrollTabToLine(tab, line);
+}
+
+function scrollTabToLine(tab, line) {
+  if (!tab.box || !line) return;
+  const lineEl = tab.box.children[line - 1];
+  if (!lineEl || !lineEl.classList || !lineEl.classList.contains('code-line')) return;
+  lineEl.scrollIntoView({ block: 'center' });
+  lineEl.classList.remove('goto-flash');
+  void lineEl.offsetWidth;
+  lineEl.classList.add('goto-flash');
+  setTimeout(() => lineEl.classList.remove('goto-flash'), 1600);
+}
+
+function placeDefPopup(node, x, y) {
+  const rect = node.getBoundingClientRect();
+  const pad = 8;
+  const top = y + 12 + rect.height > window.innerHeight - pad
+    ? Math.max(pad, y - rect.height - 8)
+    : y + 12;
+  node.style.left = `${Math.max(pad, Math.min(x, window.innerWidth - rect.width - pad))}px`;
+  node.style.top = `${top}px`;
+}
+
+function showDefMenu(defs, req) {
+  closeDefMenu();
+  const menu = el('div', 'def-menu');
+  menu.id = 'def-menu';
+  menu.setAttribute('role', 'menu');
+  menu.append(el('div', 'def-head', `Определение · ${req.word}`));
+  for (const def of defs) {
+    const item = el('button', 'def-item');
+    item.type = 'button';
+    item.setAttribute('role', 'menuitem');
+    const where = `${def.path || ''}:${def.line || 0}`;
+    item.append(
+      el('span', 'def-kind', DEF_KINDS[def.kind] || def.kind || ''),
+      el('span', 'def-name', def.name || req.word),
+      el('span', 'def-where', where),
+    );
+    item.title = where;
+    item.addEventListener('click', () => gotoDefinition(def));
+    menu.append(item);
+  }
+  menu.addEventListener('keydown', (e) => {
+    const items = [...menu.querySelectorAll('.def-item')];
+    const at = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length];
+      next?.focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeDefMenu();
+    }
+  });
+  document.body.append(menu);
+  placeDefPopup(menu, req.x, req.y);
+  defMenu = menu;
+  menu.querySelector('.def-item')?.focus();
+}
+
+function closeDefMenu() {
+  if (!defMenu) return false;
+  defMenu.remove();
+  defMenu = null;
+  return true;
+}
+
+function showDefNote(x, y, text, ms = 2600) {
+  closeDefNote();
+  const note = el('div', 'def-note', text);
+  document.body.append(note);
+  placeDefPopup(note, x, y);
+  defNoteTimer = setTimeout(() => closeDefNote(), ms);
+}
+
+function closeDefNote() {
+  if (defNoteTimer) {
+    clearTimeout(defNoteTimer);
+    defNoteTimer = null;
+  }
+  for (const note of document.querySelectorAll('.def-note')) note.remove();
+}
+
 // ------------------------------------------------------------ события
 
 $('files-btn').addEventListener('click', toggleFilesPanel);
@@ -1225,6 +1485,22 @@ $('feed').addEventListener('pointerdown', () => {
   if (filesPanel.shown && !filesColumn()) hideFilesPanel(true);
 });
 
+// Клик по имени в тексте файла или диффа ищет объявление: у локальной переменной
+// — в том же файле, у чужой функции — по всему проекту.
+$('file-body').addEventListener('click', (e) => {
+  const tab = findFileTab(fileTab);
+  if (!tab || !tab.loaded) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed) return;
+  const at = fileWordAt(tab, e.clientX, e.clientY);
+  if (at) requestDefinition(tab, at.word, at.line, e.clientX, e.clientY);
+});
+
+// Клик мимо списка объявлений его закрывает.
+document.addEventListener('pointerdown', (e) => {
+  if (defMenu && !defMenu.contains(e.target)) closeDefMenu();
+});
+
 // Переключение вкладок с клавиатуры: ← и → по полосе, сессия — первая.
 $('file-tabs').addEventListener('keydown', (e) => {
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -1241,6 +1517,7 @@ $('file-tabs').addEventListener('keydown', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  if (closeDefMenu()) return;
   // Диалог и меню закрываются сами: не закрываем за ними ещё и панель.
   if (document.querySelector('dialog[open]')) return;
   if (!$('favorites-menu').hidden || !$('session-menu').hidden) return;

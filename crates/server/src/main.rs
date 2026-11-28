@@ -1113,6 +1113,103 @@ mod tests {
     }
 
     #[test]
+    fn definition_goes_to_the_browser_that_asked() {
+        let (btx, mut brx) = mpsc::channel::<String>(4);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Definition {
+                id: "def:1".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                path: "src/main.rs".into(),
+                name: "compute".into(),
+                line: 12,
+            },
+        );
+        let cmd = match arx.try_recv().unwrap() {
+            ServerMsg::Definition {
+                id,
+                session,
+                path,
+                name,
+                line,
+            } => {
+                assert_eq!(session, "claude:s1");
+                assert_eq!(path, "src/main.rs");
+                assert_eq!(name, "compute");
+                assert_eq!(line, 12);
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Definition {
+                id: cmd,
+                name: "compute".into(),
+                definitions: vec![aipanel_proto::DefinitionInfo {
+                    path: "src/lib.rs".into(),
+                    line: 3,
+                    column: 8,
+                    name: "compute".into(),
+                    kind: "function".into(),
+                }],
+                error: None,
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("\"t\":\"definition\""));
+        assert!(out.contains("src/lib.rs"));
+        assert!(out.contains("function"));
+        assert!(app.lock().pending.is_empty());
+
+        // Имя с пробелом до агента не доходит.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Definition {
+                id: "def:2".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                path: "src/main.rs".into(),
+                name: "a b".into(),
+                line: 1,
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("некорректное имя"));
+        assert!(arx.try_recv().is_err());
+    }
+
+    #[test]
     fn files_tree_goes_to_the_browser_that_asked() {
         let (btx, mut brx) = mpsc::channel::<String>(4);
         let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);

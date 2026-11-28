@@ -1,0 +1,1218 @@
+//! Объявления символов в коде: агент разбирает файлы tree-sitter, чтобы панель
+//! могла перейти от имени к его определению — в том же файле или в другом.
+//!
+//! Разбор настоящий (AST), а не поиск по тексту: грамматики языков — готовые
+//! крейты tree-sitter (`tree-sitter-rust`, `tree-sitter-kotlin-ng`,
+//! `tree-sitter-java`, `tree-sitter-javascript`, `tree-sitter-typescript`),
+//! здесь только таблица «узел → род объявления». Версии грамматик закреплены
+//! в `Cargo.lock`: новые конструкции языка, которых грамматика ещё не знает,
+//! дают узел ERROR, но остальной файл разбирается, поэтому определения в нём
+//! всё равно находятся.
+//!
+//! Импорты файла собираются вместе с объявлениями: найденное объявление из
+//! файла, который этот файл импортирует, стоит выше одноимённого из чужого.
+//! Разобранное кэшируется в памяти и в `symbols.json` каталога агента, поэтому
+//! перезапуск агента не заставляет разбирать проект заново.
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+};
+
+use serde::{Deserialize, Serialize};
+use tree_sitter::{Language, Node, Parser};
+
+/// Длиннее этого — уже не идентификатор, а мусор из буфера обмена.
+const MAX_NAME: usize = 200;
+/// Сколько файлов проекта разбирать за один поиск.
+const MAX_FILES: usize = 4000;
+/// Файлы больше этого не разбираем: объявления в них искать бессмысленно долго.
+const MAX_FILE_BYTES: u64 = 1 << 20;
+/// Сколько подходящих объявлений собирать до сортировки и обрезки.
+const MAX_HITS: usize = 200;
+/// Сколько объявлений отдавать панели.
+pub const MAX_DEFINITIONS: usize = 30;
+/// Версия файла кэша: при несовпадении старый кэш просто отбрасывается.
+const STORE_VERSION: u8 = 1;
+/// Больше файлов в кэше не держим.
+const STORE_FILES: usize = 20_000;
+
+/// Объявление, найденное в коде. Путь относительный, с прямыми слешами.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Definition {
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+    pub name: String,
+    pub kind: &'static str,
+}
+
+#[derive(Debug)]
+struct RawDef {
+    line: u32,
+    column: u32,
+    name: String,
+    kind: &'static str,
+}
+
+/// Что файл импортирует: имена и пути, к которым они относятся. По этому
+/// списку объявления из импортированных файлов идут первыми.
+#[derive(Default, Clone, Debug)]
+struct Imports {
+    files: HashSet<String>,
+    names: HashSet<String>,
+}
+
+#[derive(Default, Debug)]
+struct FileData {
+    defs: Vec<RawDef>,
+    imports: Imports,
+}
+
+struct Cached {
+    mtime: i64,
+    size: u64,
+    data: Arc<FileData>,
+}
+
+/// Кэш разобранных файлов: повторный клик не разбирает проект заново, а
+/// изменившийся файл (другой размер или время) разбирается снова. Если задан
+/// `store`, кэш переживает перезапуск агента.
+pub struct Index {
+    files: Mutex<HashMap<PathBuf, Cached>>,
+    store: Option<PathBuf>,
+    dirty: AtomicBool,
+}
+
+impl Default for Index {
+    fn default() -> Self {
+        Self {
+            files: Mutex::new(HashMap::new()),
+            store: None,
+            dirty: AtomicBool::new(false),
+        }
+    }
+}
+
+impl Index {
+    /// Кэш с сохранением в файл: при старте читает `symbols.json`, после
+    /// разбора дописывает его (`flush`).
+    pub fn open(store: &Path) -> Self {
+        let index = Self {
+            files: Mutex::new(HashMap::new()),
+            store: Some(store.to_path_buf()),
+            dirty: AtomicBool::new(false),
+        };
+        index.load(store);
+        index
+    }
+
+    fn load(&self, path: &Path) {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
+        let Ok(store) = serde_json::from_str::<StoreFile>(&text) else {
+            return;
+        };
+        if store.version != STORE_VERSION {
+            return;
+        }
+        let mut files = self.files.lock().unwrap();
+        for entry in store.files {
+            let data = FileData {
+                defs: entry
+                    .defs
+                    .into_iter()
+                    .map(|d| RawDef {
+                        line: d.line,
+                        column: d.column,
+                        name: d.name,
+                        kind: kind_static(&d.kind),
+                    })
+                    .collect(),
+                imports: Imports {
+                    files: entry.imports.files.into_iter().collect(),
+                    names: entry.imports.names.into_iter().collect(),
+                },
+            };
+            files.insert(
+                PathBuf::from(entry.path),
+                Cached {
+                    mtime: entry.mtime,
+                    size: entry.size,
+                    data: Arc::new(data),
+                },
+            );
+        }
+    }
+
+    /// Записывает кэш, если с прошлой записи что-то разобралось.
+    pub fn flush(&self) {
+        let Some(path) = &self.store else { return };
+        if !self.dirty.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        let files = {
+            let cache = self.files.lock().unwrap();
+            let mut out = Vec::with_capacity(cache.len().min(STORE_FILES));
+            for (file, cached) in cache.iter() {
+                if out.len() >= STORE_FILES {
+                    break;
+                }
+                out.push(StoredFile {
+                    path: file.to_string_lossy().into_owned(),
+                    mtime: cached.mtime,
+                    size: cached.size,
+                    defs: cached
+                        .data
+                        .defs
+                        .iter()
+                        .map(|d| StoredDef {
+                            line: d.line,
+                            column: d.column,
+                            name: d.name.clone(),
+                            kind: d.kind.to_owned(),
+                        })
+                        .collect(),
+                    imports: StoredImports {
+                        files: cached.data.imports.files.iter().cloned().collect(),
+                        names: cached.data.imports.names.iter().cloned().collect(),
+                    },
+                });
+            }
+            out
+        };
+        let store = StoreFile {
+            version: STORE_VERSION,
+            files,
+        };
+        let Ok(text) = serde_json::to_string(&store) else {
+            return;
+        };
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+
+    fn data_for(&self, file: &Path, rel: &str) -> Arc<FileData> {
+        let meta = std::fs::metadata(file).ok();
+        let mtime = meta.as_ref().map_or(0, mtime_ms);
+        let size = meta.as_ref().map_or(0, std::fs::Metadata::len);
+        {
+            let files = self.files.lock().unwrap();
+            if let Some(cached) = files.get(file) {
+                if cached.mtime == mtime && cached.size == size {
+                    return Arc::clone(&cached.data);
+                }
+            }
+        }
+        let data = Arc::new(parse_file(file, rel));
+        let mut files = self.files.lock().unwrap();
+        if files.len() > STORE_FILES {
+            files.clear();
+        }
+        files.insert(
+            file.to_path_buf(),
+            Cached {
+                mtime,
+                size,
+                data: Arc::clone(&data),
+            },
+        );
+        self.dirty.store(true, Ordering::Relaxed);
+        data
+    }
+
+    /// Определения символа `name`, на который нажали в файле `path` на строке
+    /// `line`. Сначала ищем в самом файле: так локальная переменная находится
+    /// мгновенно. Если там объявления нет — обходим проект и разбираем
+    /// поддерживаемые файлы (кэш не даёт делать это на каждый клик).
+    pub fn find(
+        &self,
+        cwd: &str,
+        path: &str,
+        name: &str,
+        line: u32,
+    ) -> Result<Vec<Definition>, String> {
+        let name = name.trim();
+        if !is_ident(name) {
+            return Err("некорректное имя символа".into());
+        }
+        if cwd.trim().is_empty() {
+            return Err("у сессии нет каталога".into());
+        }
+        let root = Path::new(cwd)
+            .canonicalize()
+            .map_err(|_| "каталог сессии недоступен".to_string())?;
+        let rel = path.trim_start_matches(['/', '\\']);
+        let file = root
+            .join(rel)
+            .canonicalize()
+            .map_err(|_| "файл не найден".to_string())?;
+        if !file.starts_with(&root) {
+            return Err("файл вне проекта".into());
+        }
+        let Some((_, _)) = lang_of(&file) else {
+            return Err("язык файла не поддерживается".into());
+        };
+        let rel = rel_path(&root, &file);
+        let data = self.data_for(&file, &rel);
+
+        // Своё объявление в том же файле важнее любого другого: это локальная
+        // переменная или функция рядом.
+        let mut local: Vec<Definition> = data
+            .defs
+            .iter()
+            .filter(|d| d.name == name)
+            .map(|d| Definition {
+                path: rel.clone(),
+                line: d.line,
+                column: d.column,
+                name: d.name.clone(),
+                kind: d.kind,
+            })
+            .collect();
+        if !local.is_empty() {
+            local.sort_by_key(|d| (d.line > line && line > 0, d.line.abs_diff(line)));
+            local.truncate(MAX_DEFINITIONS);
+            return Ok(local);
+        }
+
+        let mut hits = Vec::new();
+        let mut budget = MAX_FILES;
+        self.walk(&root, &root, name, &mut hits, &mut budget);
+        // Сначала объявления из импортированных файлов, потом из файлов с
+        // именем импортированного класса/модуля, потом остальные.
+        let imports = &data.imports;
+        hits.sort_by(|a, b| {
+            rank(&a.path, imports)
+                .cmp(&rank(&b.path, imports))
+                .then_with(|| a.path.cmp(&b.path))
+                .then_with(|| a.line.cmp(&b.line))
+        });
+        hits.dedup_by(|a, b| a.path == b.path && a.line == b.line);
+        hits.truncate(MAX_DEFINITIONS);
+        Ok(hits)
+    }
+
+    fn walk(
+        &self,
+        root: &Path,
+        dir: &Path,
+        name: &str,
+        out: &mut Vec<Definition>,
+        budget: &mut usize,
+    ) {
+        if *budget == 0 || out.len() >= MAX_HITS {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            if *budget == 0 || out.len() >= MAX_HITS {
+                return;
+            }
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                let dir_name = entry.file_name().to_string_lossy().into_owned();
+                if !skipped_dir(&dir_name) {
+                    self.walk(root, &path, name, out, budget);
+                }
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
+            let Some((_, _)) = lang_of(&path) else { continue };
+            let size = entry.metadata().map_or(0, |m| m.len());
+            if size == 0 || size > MAX_FILE_BYTES {
+                continue;
+            }
+            *budget = budget.saturating_sub(1);
+            let rel = rel_path(root, &path);
+            let data = self.data_for(&path, &rel);
+            for def in data.defs.iter().filter(|d| d.name == name) {
+                out.push(Definition {
+                    path: rel.clone(),
+                    line: def.line,
+                    column: def.column,
+                    name: def.name.clone(),
+                    kind: def.kind,
+                });
+                if out.len() >= MAX_HITS {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Lang {
+    Rust,
+    Kotlin,
+    Java,
+    Js,
+    Ts,
+    Tsx,
+}
+
+fn lang_of(path: &Path) -> Option<(Lang, Language)> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let pair = match ext.as_str() {
+        "rs" => (Lang::Rust, tree_sitter_rust::LANGUAGE.into()),
+        "kt" | "kts" => (Lang::Kotlin, tree_sitter_kotlin_ng::LANGUAGE.into()),
+        "java" => (Lang::Java, tree_sitter_java::LANGUAGE.into()),
+        "js" | "mjs" | "cjs" | "jsx" => (Lang::Js, tree_sitter_javascript::LANGUAGE.into()),
+        "ts" | "mts" | "cts" => (Lang::Ts, tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()),
+        "tsx" => (Lang::Tsx, tree_sitter_typescript::LANGUAGE_TSX.into()),
+        _ => return None,
+    };
+    Some(pair)
+}
+
+/// Идентификатор: буква (в том числе кириллица), `_` или `$`, дальше цифры.
+fn is_ident(text: &str) -> bool {
+    if text.is_empty() || text.chars().count() > MAX_NAME {
+        return false;
+    }
+    let mut chars = text.chars();
+    let first = chars.next().unwrap_or(' ');
+    if !(first.is_alphabetic() || first == '_' || first == '$') {
+        return false;
+    }
+    chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+}
+
+fn is_ident_node(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "identifier"
+            | "type_identifier"
+            | "field_identifier"
+            | "property_identifier"
+            | "simple_identifier"
+            | "constant"
+    )
+}
+
+fn name_node(node: Node) -> Option<Node> {
+    node.child_by_field_name("name")
+}
+
+fn first_ident(node: Node) -> Option<Node> {
+    let mut cursor = node.walk();
+    let found = node
+        .named_children(&mut cursor)
+        .find(|child| is_ident_node(*child));
+    found
+}
+
+/// Объявление одного имени в узле, если узел — объявление.
+fn definition_of(node: Node, lang: Lang) -> Option<(Node, &'static str)> {
+    let kind = node.kind();
+    match lang {
+        Lang::Rust => match kind {
+            "function_item" | "function_signature_item" => name_node(node).map(|n| (n, "function")),
+            "struct_item" => name_node(node).map(|n| (n, "struct")),
+            "union_item" => name_node(node).map(|n| (n, "union")),
+            "enum_item" => name_node(node).map(|n| (n, "enum")),
+            "trait_item" => name_node(node).map(|n| (n, "trait")),
+            "type_item" => name_node(node).map(|n| (n, "type")),
+            "const_item" | "static_item" => name_node(node).map(|n| (n, "constant")),
+            "mod_item" => name_node(node).map(|n| (n, "module")),
+            "macro_definition" => name_node(node).map(|n| (n, "macro")),
+            "enum_variant" => name_node(node).map(|n| (n, "variant")),
+            "field_declaration" => name_node(node).map(|n| (n, "field")),
+            "parameter" => node
+                .child_by_field_name("pattern")
+                .filter(|n| is_ident_node(*n))
+                .map(|n| (n, "parameter")),
+            "let_declaration" => node
+                .child_by_field_name("pattern")
+                .filter(|n| is_ident_node(*n))
+                .map(|n| (n, "variable")),
+            _ => None,
+        },
+        Lang::Kotlin => match kind {
+            "function_declaration" => name_node(node).map(|n| (n, "function")),
+            "class_declaration" => name_node(node).map(|n| (n, "class")),
+            "object_declaration" => name_node(node).map(|n| (n, "object")),
+            "type_alias" => node.child_by_field_name("type").map(|n| (n, "type")),
+            "enum_entry" => first_ident(node).map(|n| (n, "variant")),
+            "parameter" | "class_parameter" => first_ident(node).map(|n| (n, "parameter")),
+            // `val x = …` и `var x = …`: имя лежит во вложенном variable_declaration.
+            "property_declaration" => {
+                let mut cursor = node.walk();
+                let declaration = node
+                    .named_children(&mut cursor)
+                    .find(|child| child.kind() == "variable_declaration");
+                declaration.and_then(first_ident).map(|n| (n, "variable"))
+            }
+            _ => None,
+        },
+        Lang::Java => match kind {
+            "class_declaration" => name_node(node).map(|n| (n, "class")),
+            "interface_declaration" | "annotation_type_declaration" => {
+                name_node(node).map(|n| (n, "interface"))
+            }
+            "enum_declaration" => name_node(node).map(|n| (n, "enum")),
+            "record_declaration" => name_node(node).map(|n| (n, "record")),
+            "method_declaration" | "constructor_declaration" => {
+                name_node(node).map(|n| (n, "method"))
+            }
+            "variable_declarator" => {
+                let field = node
+                    .parent()
+                    .is_some_and(|p| p.kind() == "field_declaration");
+                name_node(node).map(|n| (n, if field { "field" } else { "variable" }))
+            }
+            "formal_parameter" => name_node(node).map(|n| (n, "parameter")),
+            "enum_constant" => name_node(node).map(|n| (n, "variant")),
+            _ => None,
+        },
+        Lang::Js | Lang::Ts | Lang::Tsx => match kind {
+            "function_declaration" | "generator_function_declaration" => {
+                name_node(node).map(|n| (n, "function"))
+            }
+            "class_declaration" => name_node(node).map(|n| (n, "class")),
+            "method_definition" => name_node(node).map(|n| (n, "method")),
+            "method_signature" => name_node(node).map(|n| (n, "method")),
+            "variable_declarator" => name_node(node).map(|n| (n, "variable")),
+            "interface_declaration" => name_node(node).map(|n| (n, "interface")),
+            "type_alias_declaration" => name_node(node).map(|n| (n, "type")),
+            "enum_declaration" => name_node(node).map(|n| (n, "enum")),
+            "public_field_definition" | "field_definition" | "property_signature" => {
+                name_node(node).map(|n| (n, "field"))
+            }
+            "required_parameter" | "optional_parameter" => node
+                .child_by_field_name("pattern")
+                .filter(|n| is_ident_node(*n))
+                .map(|n| (n, "parameter")),
+            _ => None,
+        },
+    }
+}
+
+fn push_def(out: &mut Vec<RawDef>, node: Node, src: &[u8], kind: &'static str) {
+    let Ok(text) = node.utf8_text(src) else {
+        return;
+    };
+    let text = text.trim();
+    if !is_ident(text) {
+        return;
+    }
+    let pos = node.start_position();
+    out.push(RawDef {
+        line: u32::try_from(pos.row).unwrap_or(u32::MAX).saturating_add(1),
+        column: u32::try_from(pos.column).unwrap_or(u32::MAX).saturating_add(1),
+        name: text.to_owned(),
+        kind,
+    });
+}
+
+fn collect(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut FileData) {
+    if let Some((name, kind)) = definition_of(node, lang) {
+        push_def(&mut out.defs, name, src, kind);
+    }
+    // Параметры JS/TS: в `formal_parameters` имена — обычные identifier, узел
+    // объявления у них общий, поэтому их разбираем здесь.
+    if matches!(lang, Lang::Js | Lang::Ts | Lang::Tsx) && node.kind() == "formal_parameters" {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            let name = match child.kind() {
+                "identifier" => Some(child),
+                "assignment_pattern" => child
+                    .child_by_field_name("left")
+                    .filter(|n| n.kind() == "identifier"),
+                _ => None,
+            };
+            if let Some(name) = name {
+                push_def(&mut out.defs, name, src, "parameter");
+            }
+        }
+    }
+    collect_imports(node, lang, src, rel, &mut out.imports);
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        collect(child, lang, src, rel, out);
+    }
+}
+
+// ------------------------------------------------------------ импорты
+
+fn collect_imports(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut Imports) {
+    let kind = node.kind();
+    let is_import = match lang {
+        Lang::Rust => kind == "use_declaration",
+        Lang::Kotlin => kind == "import_header",
+        Lang::Java => kind == "import_declaration",
+        Lang::Js | Lang::Ts | Lang::Tsx => kind == "import_statement",
+    };
+    if !is_import {
+        return;
+    }
+    let Ok(text) = node.utf8_text(src) else {
+        return;
+    };
+    match lang {
+        Lang::Rust => rust_use(text, rel, out),
+        Lang::Kotlin | Lang::Java => dotted_import(text, out),
+        Lang::Js | Lang::Ts | Lang::Tsx => js_import(node, src, rel, out),
+    }
+}
+
+/// `use crate::git::{self, diff as d};` → имена `git`, `diff`, `d` и файл
+/// `src/git.rs` (или `src/git/mod.rs`).
+fn rust_use(text: &str, rel: &str, out: &mut Imports) {
+    let text = text
+        .trim()
+        .trim_end_matches(';')
+        .strip_prefix("use ")
+        .unwrap_or(text)
+        .trim();
+    if text.is_empty() {
+        return;
+    }
+    let dir = rel.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let mut segments = Vec::new();
+    for part in text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')) {
+        if part.is_empty() || part == "use" || part == "as" || part == "pub" {
+            continue;
+        }
+        segments.push(part.to_owned());
+    }
+    for segment in &segments {
+        if segment != "crate" && segment != "super" && segment != "self" {
+            out.names.insert(segment.clone());
+        }
+    }
+    if segments.len() >= 2 {
+        for candidate in module_candidates(dir, &segments) {
+            out.files.insert(candidate);
+        }
+    }
+}
+
+/// `import com.demo.Foo` / `import com.demo.Foo as Bar`: имя класса или псевдоним.
+fn dotted_import(text: &str, out: &mut Imports) {
+    let cleaned = text
+        .trim()
+        .trim_end_matches(';')
+        .strip_prefix("import ")
+        .unwrap_or(text)
+        .trim()
+        .strip_prefix("static ")
+        .unwrap_or(text)
+        .trim();
+    let mut parts = cleaned.split(" as ");
+    let path = parts.next().unwrap_or("").trim();
+    for segment in path.split('.') {
+        let segment = segment.trim();
+        if !segment.is_empty() && segment != "static" {
+            // В имена идут все сегменты: так находятся и класс `Foo`, и
+            // функция `compute` из `import static com.x.Util.compute`.
+            out.names.insert(segment.to_owned());
+        }
+    }
+    if let Some(alias) = parts.next() {
+        let alias = alias.trim();
+        if is_ident(alias) {
+            out.names.insert(alias.to_owned());
+        }
+    }
+}
+
+/// `import { compute } from './lib'`: имена и путь модуля относительно файла.
+fn js_import(node: Node, src: &[u8], rel: &str, out: &mut Imports) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        match child.kind() {
+            "import_clause" => collect_js_names(child, src, out),
+            "string" => {
+                let Ok(text) = child.utf8_text(src) else {
+                    continue;
+                };
+                let spec = text.trim_matches(|c| c == '\'' || c == '"');
+                for candidate in js_candidates(rel, spec) {
+                    out.files.insert(candidate);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_js_names(node: Node, src: &[u8], out: &mut Imports) {
+    if node.kind() == "identifier" {
+        if let Ok(text) = node.utf8_text(src) {
+            let text = text.trim();
+            if is_ident(text) {
+                out.names.insert(text.to_owned());
+            }
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        collect_js_names(child, src, out);
+    }
+}
+
+/// Кандидаты файла модуля из пути `use`: `crate::a::b` → `src/a/b.rs`,
+/// `src/a/b/mod.rs`; `self::x` и `super::x` считаются от каталога файла.
+fn module_candidates(dir: &str, segments: &[String]) -> Vec<String> {
+    let mut base = String::new();
+    let mut start = 0;
+    while start < segments.len() {
+        match segments[start].as_str() {
+            "crate" => {
+                base.clear();
+                base.push_str("src");
+                start += 1;
+            }
+            "self" => {
+                base.clear();
+                base.push_str(dir);
+                start += 1;
+            }
+            "super" => {
+                if base.is_empty() {
+                    base.clear();
+                    base.push_str(dir);
+                }
+                base = base
+                    .rsplit_once('/')
+                    .map_or(String::new(), |(parent, _)| parent.to_owned());
+                start += 1;
+            }
+            _ => break,
+        }
+    }
+    let rest = &segments[start..];
+    let mut out = Vec::new();
+    for cut in [rest.len(), rest.len().saturating_sub(1)] {
+        let tail = rest[..cut].join("/");
+        let path = match (base.is_empty(), tail.is_empty()) {
+            (true, true) => continue,
+            (true, false) => tail,
+            (false, true) => base.clone(),
+            (false, false) => format!("{base}/{tail}"),
+        };
+        out.push(format!("{path}.rs"));
+        out.push(format!("{path}/mod.rs"));
+    }
+    out
+}
+
+/// `'./lib'` рядом с файлом → `src/lib.ts`, `src/lib.tsx`, …, `src/lib/index.ts`.
+fn js_candidates(rel: &str, spec: &str) -> Vec<String> {
+    if !spec.starts_with('.') {
+        return Vec::new();
+    }
+    let dir = rel.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for segment in spec.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    let base = parts.join("/");
+    if base.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for ext in ["ts", "tsx", "js", "jsx", "mjs", "cjs"] {
+        out.push(format!("{base}.{ext}"));
+        out.push(format!("{base}/index.{ext}"));
+    }
+    out
+}
+
+// ------------------------------------------------------------ проект
+
+fn parse_source(src: &str, lang: Lang, language: &Language, rel: &str) -> FileData {
+    let mut parser = Parser::new();
+    if parser.set_language(language).is_err() {
+        return FileData::default();
+    }
+    let Some(tree) = parser.parse(src, None) else {
+        return FileData::default();
+    };
+    let mut out = FileData::default();
+    collect(tree.root_node(), lang, src.as_bytes(), rel, &mut out);
+    out
+}
+
+fn parse_file(file: &Path, rel: &str) -> FileData {
+    let Some((lang, language)) = lang_of(file) else {
+        return FileData::default();
+    };
+    let Ok(meta) = std::fs::metadata(file) else {
+        return FileData::default();
+    };
+    if meta.len() == 0 || meta.len() > MAX_FILE_BYTES {
+        return FileData::default();
+    }
+    let Ok(bytes) = std::fs::read(file) else {
+        return FileData::default();
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
+        return FileData::default();
+    };
+    parse_source(&text, lang, &language, rel)
+}
+
+/// Каталоги, где объявлений пользовательского кода не бывает.
+fn skipped_dir(name: &str) -> bool {
+    matches!(
+        name,
+        "node_modules"
+            | "target"
+            | "build"
+            | "dist"
+            | "out"
+            | "bin"
+            | "obj"
+            | "vendor"
+            | "coverage"
+            | "venv"
+            | "__pycache__"
+            | ".next"
+    ) || name.starts_with('.')
+}
+
+fn rel_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// Имя файла без каталога и расширения: `src/Foo.java` → `Foo`.
+fn stem(path: &str) -> &str {
+    path.rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .split('.')
+        .next()
+        .unwrap_or("")
+}
+
+/// Чем раньше — тем более вероятное объявление: 0 — импортированный файл,
+/// 1 — файл с именем импортированного класса/модуля, 2 — остальные.
+fn rank(path: &str, imports: &Imports) -> u8 {
+    if imports.files.contains(path) {
+        0
+    } else if imports.names.contains(stem(path)) {
+        1
+    } else {
+        2
+    }
+}
+
+fn mtime_ms(meta: &std::fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// Род объявления из файла кэша: набор строк фиксирован.
+fn kind_static(kind: &str) -> &'static str {
+    match kind {
+        "function" => "function",
+        "method" => "method",
+        "class" => "class",
+        "interface" => "interface",
+        "enum" => "enum",
+        "record" => "record",
+        "struct" => "struct",
+        "trait" => "trait",
+        "union" => "union",
+        "type" => "type",
+        "constant" => "constant",
+        "field" => "field",
+        "parameter" => "parameter",
+        "module" => "module",
+        "macro" => "macro",
+        "variant" => "variant",
+        "object" => "object",
+        "property" => "property",
+        _ => "variable",
+    }
+}
+
+// ------------------------------------------------------------ файл кэша
+
+#[derive(Serialize, Deserialize)]
+struct StoreFile {
+    version: u8,
+    files: Vec<StoredFile>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredFile {
+    path: String,
+    mtime: i64,
+    size: u64,
+    #[serde(default)]
+    defs: Vec<StoredDef>,
+    #[serde(default)]
+    imports: StoredImports,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredDef {
+    line: u32,
+    column: u32,
+    name: String,
+    kind: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct StoredImports {
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    names: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        static SEQ: AtomicU32 = AtomicU32::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "aipanel-sym-{tag}-{}-{n}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn names(defs: &[RawDef]) -> Vec<(String, &'static str, u32)> {
+        defs.iter()
+            .map(|d| (d.name.clone(), d.kind, d.line))
+            .collect()
+    }
+
+    fn parse(lang: Lang, code: &str) -> Vec<RawDef> {
+        let language = match lang {
+            Lang::Rust => tree_sitter_rust::LANGUAGE.into(),
+            Lang::Kotlin => tree_sitter_kotlin_ng::LANGUAGE.into(),
+            Lang::Java => tree_sitter_java::LANGUAGE.into(),
+            Lang::Js => tree_sitter_javascript::LANGUAGE.into(),
+            Lang::Ts => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+            Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+        };
+        let data = parse_source(code, lang, &language, "src/main.rs");
+        data.defs
+    }
+
+    fn assert_clean(lang: Lang, code: &str) {
+        let language = match lang {
+            Lang::Rust => tree_sitter_rust::LANGUAGE.into(),
+            Lang::Kotlin => tree_sitter_kotlin_ng::LANGUAGE.into(),
+            Lang::Java => tree_sitter_java::LANGUAGE.into(),
+            Lang::Js => tree_sitter_javascript::LANGUAGE.into(),
+            Lang::Ts => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+            Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+        };
+        let mut parser = Parser::new();
+        parser.set_language(&language).unwrap();
+        let tree = parser.parse(code, None).unwrap();
+        assert!(
+            !tree.root_node().has_error(),
+            "грамматика не разобрала образец: {}",
+            tree.root_node().to_sexp()
+        );
+        let data = parse_source(code, lang, &language, "src/main.rs");
+        assert!(!data.defs.is_empty(), "объявлений не нашлось");
+    }
+
+    #[test]
+    fn rust_definitions_are_found() {
+        let got = parse(
+            Lang::Rust,
+            "struct Point { x: i32 }\nimpl Point { fn len(&self, extra: i32) { let total = extra; } }\nconst MAX: i32 = 3;\nenum Color { Red }\ntrait Shape { fn area(&self); }\ntype Alias = i32;\n",
+        );
+        let names = names(&got);
+        assert!(names.contains(&("Point".into(), "struct", 1)), "{names:?}");
+        assert!(names.contains(&("len".into(), "function", 2)), "{names:?}");
+        assert!(names.contains(&("extra".into(), "parameter", 2)), "{names:?}");
+        assert!(names.contains(&("total".into(), "variable", 2)), "{names:?}");
+        assert!(names.contains(&("MAX".into(), "constant", 3)), "{names:?}");
+        assert!(names.contains(&("Color".into(), "enum", 4)), "{names:?}");
+        assert!(names.contains(&("Shape".into(), "trait", 5)), "{names:?}");
+        assert!(names.contains(&("area".into(), "function", 5)), "{names:?}");
+        assert!(names.contains(&("Alias".into(), "type", 6)), "{names:?}");
+    }
+
+    #[test]
+    fn kotlin_definitions_are_found() {
+        let got = parse(
+            Lang::Kotlin,
+            "class Foo(val x: Int) {\n  val y = 1\n  fun bar(arg: Int) { val total = arg }\n}\nobject Single\nfun top(a: Int) = a\nval global = 1\ntypealias Alias = Int\nenum class Color { RED }\n",
+        );
+        let names = names(&got);
+        assert!(names.contains(&("Foo".into(), "class", 1)), "{names:?}");
+        assert!(names.contains(&("x".into(), "parameter", 1)), "{names:?}");
+        assert!(names.contains(&("y".into(), "variable", 2)), "{names:?}");
+        assert!(names.contains(&("bar".into(), "function", 3)), "{names:?}");
+        assert!(names.contains(&("arg".into(), "parameter", 3)), "{names:?}");
+        assert!(names.contains(&("total".into(), "variable", 3)), "{names:?}");
+        assert!(names.contains(&("Single".into(), "object", 5)), "{names:?}");
+        assert!(names.contains(&("top".into(), "function", 6)), "{names:?}");
+        assert!(names.contains(&("global".into(), "variable", 7)), "{names:?}");
+        assert!(names.contains(&("Alias".into(), "type", 8)), "{names:?}");
+        assert!(names.contains(&("Color".into(), "class", 9)), "{names:?}");
+        assert!(names.contains(&("RED".into(), "variant", 9)), "{names:?}");
+    }
+
+    #[test]
+    fn java_definitions_are_found() {
+        let got = parse(
+            Lang::Java,
+            "class Foo {\n  private int x = 1;\n  public int bar(int arg) { int total = arg; return total; }\n}\ninterface Shape { int area(); }\nenum Color { RED }\nrecord Point(int x, int y) {}\n",
+        );
+        let names = names(&got);
+        assert!(names.contains(&("Foo".into(), "class", 1)), "{names:?}");
+        assert!(names.contains(&("x".into(), "field", 2)), "{names:?}");
+        assert!(names.contains(&("bar".into(), "method", 3)), "{names:?}");
+        assert!(names.contains(&("arg".into(), "parameter", 3)), "{names:?}");
+        assert!(names.contains(&("total".into(), "variable", 3)), "{names:?}");
+        assert!(names.contains(&("Shape".into(), "interface", 5)), "{names:?}");
+        assert!(names.contains(&("area".into(), "method", 5)), "{names:?}");
+        assert!(names.contains(&("Color".into(), "enum", 6)), "{names:?}");
+        assert!(names.contains(&("RED".into(), "variant", 6)), "{names:?}");
+        assert!(names.contains(&("Point".into(), "record", 7)), "{names:?}");
+    }
+
+    #[test]
+    fn js_and_ts_definitions_are_found() {
+        let js = parse(
+            Lang::Js,
+            "class Foo {\n  bar(arg) { const total = arg; }\n}\nfunction top(a) { return a; }\nconst global = 1;\nlet arrow = (b) => b;\n",
+        );
+        let js_names = names(&js);
+        assert!(js_names.contains(&("Foo".into(), "class", 1)), "{js_names:?}");
+        assert!(js_names.contains(&("bar".into(), "method", 2)), "{js_names:?}");
+        assert!(js_names.contains(&("arg".into(), "parameter", 2)), "{js_names:?}");
+        assert!(js_names.contains(&("total".into(), "variable", 2)), "{js_names:?}");
+        assert!(js_names.contains(&("top".into(), "function", 4)), "{js_names:?}");
+        assert!(js_names.contains(&("a".into(), "parameter", 4)), "{js_names:?}");
+        assert!(js_names.contains(&("global".into(), "variable", 5)), "{js_names:?}");
+        assert!(js_names.contains(&("arrow".into(), "variable", 6)), "{js_names:?}");
+        assert!(js_names.contains(&("b".into(), "parameter", 6)), "{js_names:?}");
+
+        let ts = parse(
+            Lang::Ts,
+            "interface Shape { area(): number; }\ntype Alias = number;\nenum Color { Red }\nclass Foo {\n  x: number = 1;\n  area(): number { return 1; }\n}\nfunction top(a: number): number { return a; }\n",
+        );
+        let ts_names = names(&ts);
+        assert!(ts_names.contains(&("Shape".into(), "interface", 1)), "{ts_names:?}");
+        assert!(ts_names.contains(&("area".into(), "method", 1)), "{ts_names:?}");
+        assert!(ts_names.contains(&("Alias".into(), "type", 2)), "{ts_names:?}");
+        assert!(ts_names.contains(&("Color".into(), "enum", 3)), "{ts_names:?}");
+        assert!(ts_names.contains(&("Foo".into(), "class", 4)), "{ts_names:?}");
+        assert!(ts_names.contains(&("x".into(), "field", 5)), "{ts_names:?}");
+        assert!(ts_names.contains(&("top".into(), "function", 8)), "{ts_names:?}");
+        assert!(ts_names.contains(&("a".into(), "parameter", 8)), "{ts_names:?}");
+    }
+
+    #[test]
+    fn modern_samples_parse_without_errors() {
+        assert_clean(
+            Lang::Rust,
+            "use std::fmt;\n\n#[derive(Debug)]\npub enum Kind { A(u8), B { x: i32 } }\n\npub async fn run<'a>(name: &'a str) -> Result<(), String> {\n    let value = match name { \"a\" => 1, _ => 2 };\n    if value > 0 { Ok(()) } else { Err(format!(\"{value}\")) }\n}\n",
+        );
+        assert_clean(
+            Lang::Kotlin,
+            "import kotlinx.coroutines.*\n\nsuspend fun load(url: String): String {\n    val text = withContext(Dispatchers.IO) { url }\n    return text\n}\n\ndata class User(val id: Int, val name: String = \"\")\n\nfun String.shout(): String = uppercase()\n",
+        );
+        assert_clean(
+            Lang::Java,
+            "import java.util.List;\n\npublic sealed interface Shape permits Circle { double area(); }\n\nrecord Circle(double r) implements Shape {\n    public double area() { return Math.PI * r * r; }\n}\n\nclass Box<T> {\n    private final List<T> items;\n    Box(List<T> items) { this.items = items; }\n    T first() { return items.get(0); }\n}\n",
+        );
+        assert_clean(
+            Lang::Js,
+            "import { compute } from './lib.js';\n\nclass Store {\n  value = 0;\n  async load(url) {\n    const data = await fetch(url)?.json?.() ?? null;\n    this.value = data?.value ?? 0;\n    return compute(this.value);\n  }\n}\n",
+        );
+        assert_clean(
+            Lang::Ts,
+            "import type { Item } from './types';\n\nexport interface Repo<T extends Item> {\n  get(id: string): T | undefined;\n}\n\nexport class MemoryRepo<T extends Item> implements Repo<T> {\n  private items = new Map<string, T>();\n  constructor(private readonly source: T[]) {\n    for (const item of source) this.items.set(item.id, item);\n  }\n  get(id: string): T | undefined { return this.items.get(id); }\n}\n",
+        );
+    }
+
+    #[test]
+    fn finds_definition_in_same_file_and_skips_project() {
+        let dir = temp_dir("same");
+        std::fs::write(
+            dir.join("main.rs"),
+            "fn helper() -> i32 { 1 }\nfn main() { helper(); }\n",
+        )
+        .unwrap();
+        let index = Index::default();
+        let got = index
+            .find(dir.to_str().unwrap(), "main.rs", "helper", 2)
+            .unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].path, "main.rs");
+        assert_eq!(got[0].line, 1);
+        assert_eq!(got[0].kind, "function");
+        assert!(index
+            .find(dir.to_str().unwrap(), "main.rs", "missing", 2)
+            .unwrap()
+            .is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finds_definition_in_another_file() {
+        let dir = temp_dir("cross");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "pub fn compute() -> i32 { 42 }\n").unwrap();
+        std::fs::write(
+            dir.join("src/main.rs"),
+            "fn main() { let value = compute(); }\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("README.md"), "compute\n").unwrap();
+        let index = Index::default();
+        let got = index
+            .find(dir.to_str().unwrap(), "src/main.rs", "compute", 1)
+            .unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].path, "src/lib.rs");
+        assert_eq!(got[0].line, 1);
+        assert_eq!(got[0].kind, "function");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn imported_file_goes_first() {
+        let dir = temp_dir("imports");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "pub fn compute() -> i32 { 1 }\n").unwrap();
+        std::fs::write(dir.join("src/other.rs"), "pub fn compute() -> i32 { 2 }\n").unwrap();
+        std::fs::write(
+            dir.join("src/main.rs"),
+            "use crate::lib::compute;\nfn main() { compute(); }\n",
+        )
+        .unwrap();
+        let index = Index::default();
+        let got = index
+            .find(dir.to_str().unwrap(), "src/main.rs", "compute", 2)
+            .unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].path, "src/lib.rs", "импортированный файл первым: {got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn js_relative_import_goes_first() {
+        let dir = temp_dir("jsimports");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/lib.ts"),
+            "export function compute(): number { return 1; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/other.ts"),
+            "export function compute(): number { return 2; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/main.ts"),
+            "import { compute } from './lib';\nconsole.log(compute());\n",
+        )
+        .unwrap();
+        let index = Index::default();
+        let got = index
+            .find(dir.to_str().unwrap(), "src/main.ts", "compute", 2)
+            .unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].path, "src/lib.ts", "импорт первым: {got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cache_survives_restart_and_notices_changes() {
+        let dir = temp_dir("cache");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "pub fn compute() -> i32 { 1 }\n").unwrap();
+        std::fs::write(
+            dir.join("src/main.rs"),
+            "fn main() { compute(); }\n",
+        )
+        .unwrap();
+        let store = dir.join("symbols.json");
+        let index = Index::open(&store);
+        assert_eq!(
+            index
+                .find(dir.to_str().unwrap(), "src/main.rs", "compute", 1)
+                .unwrap()
+                .len(),
+            1
+        );
+        index.flush();
+        assert!(store.exists(), "кэш записан");
+        assert!(
+            std::fs::read_to_string(&store)
+                .unwrap()
+                .contains("compute"),
+            "в кэше есть имя"
+        );
+
+        // Новый агент читает кэш с диска; файл не изменился — ответ тот же.
+        let reopened = Index::open(&store);
+        assert_eq!(
+            reopened
+                .find(dir.to_str().unwrap(), "src/main.rs", "compute", 1)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // Файл изменился — кэш не должен отдавать старое объявление.
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn compute() -> i32 { 1 }\npub fn added() -> i32 { 2 }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            reopened
+                .find(dir.to_str().unwrap(), "src/main.rs", "added", 1)
+                .unwrap()
+                .len(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_garbage_and_missing_files() {
+        let dir = temp_dir("bad");
+        std::fs::write(dir.join("a.rs"), "fn a() {}\n").unwrap();
+        let index = Index::default();
+        assert!(index.find(dir.to_str().unwrap(), "a.rs", "", 1).is_err());
+        assert!(index.find(dir.to_str().unwrap(), "a.rs", "a b", 1).is_err());
+        assert!(index.find(dir.to_str().unwrap(), "../x.rs", "a", 1).is_err());
+        assert!(index.find(dir.to_str().unwrap(), "a.txt", "a", 1).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

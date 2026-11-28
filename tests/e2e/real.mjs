@@ -105,6 +105,11 @@ fs.writeFileSync(path.join(CWD, 'e2e-note.txt'), 'файл из e2e\nвтора�
 // Вложенный файл: подробности коммита показывают файлы деревом.
 fs.mkdirSync(path.join(CWD, 'src'), { recursive: true });
 fs.writeFileSync(path.join(CWD, 'src', 'inner.txt'), 'внутри\n');
+// Объявление и вызов в одном файле: клик по имени должен привести к объявлению.
+fs.writeFileSync(
+  path.join(CWD, 'src', 'defs.rs'),
+  'fn target() -> i32 { 7 }\nfn caller() -> i32 { target() + 1 }\n',
+);
 
 // Каталог сессии — настоящий git-репозиторий с одним коммитом: панель Git
 // спрашивает историю у агента, и в ней должен быть этот коммит. Без git
@@ -388,6 +393,30 @@ enabled = false
     return r.result.value;
   };
   const evaluate = async (expression) => evaluateIn(undefined, expression);
+  // Клик по слову в тексте файла: координаты берутся из диапазона вокруг него.
+  const clickWord = async (word, occurrence = 0) =>
+    evaluate(`(() => {
+      const body = document.getElementById('file-body');
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      let node;
+      let seen = 0;
+      while ((node = walker.nextNode())) {
+        const at = node.data.indexOf(${JSON.stringify(word)});
+        if (at < 0) continue;
+        if (seen++ < ${occurrence}) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + ${JSON.stringify(word)}.length);
+        const rect = range.getBoundingClientRect();
+        node.parentElement.dispatchEvent(new MouseEvent('click', {
+          bubbles: true,
+          clientX: rect.left + 2,
+          clientY: rect.top + rect.height / 2,
+        }));
+        return true;
+      }
+      return false;
+    })()`);
   const waitFor = async (expression, ms = 10000, sessionId) => {
     const until = Date.now() + ms;
     while (Date.now() < until) {
@@ -709,6 +738,62 @@ enabled = false
     'файлы проекта: полоса вкладок прячется без файлов',
     await waitFor(`document.getElementById('file-head').hidden === true`, 5000),
   );
+
+  // Клик по имени в файле ведёт к объявлению: настоящий агент разбирает файл
+  // tree-sitter, находит `target` и панель подсвечивает его строку.
+  await evaluate(`(() => { document.getElementById('files-btn').click(); return true; })()`);
+  await waitFor(`!document.getElementById('files-view')?.hidden`, 5000);
+  await evaluate(`(() => {
+    const dir = [...document.querySelectorAll('#files-tree .tree-row')]
+      .find((r) => r.dataset.path === 'src');
+    if (dir) dir.click();
+    return true;
+  })()`);
+  check(
+    'файлы проекта: папка src раскрылась',
+    await waitFor(
+      `[...document.querySelectorAll('#files-tree .tree-row')].some((r) => r.dataset.path === 'src/defs.rs')`,
+      5000,
+    ),
+  );
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('#files-tree .tree-row')]
+      .find((r) => r.dataset.path === 'src/defs.rs');
+    if (row) row.click();
+    return true;
+  })()`);
+  check(
+    'файлы проекта: defs.rs открылся вкладкой',
+    await waitFor(
+      `(() => {
+         const tab = document.querySelector('#file-tabs .file-tab.active');
+         const text = document.getElementById('file-body')?.innerText || '';
+         return tab && tab.textContent.trim() === 'defs.rs' && text.includes('target');
+       })()`,
+      10000,
+    ),
+  );
+  // Второе вхождение `target` — вызов в `caller`, а не объявление.
+  await clickWord('target', 1);
+  check(
+    'переход к определению: строка объявления подсвечена',
+    await waitFor(
+      `(() => {
+         const lines = [...document.querySelectorAll('#file-body .code-line')];
+         const flash = document.querySelector('#file-body .code-line.goto-flash');
+         return !!flash && lines.indexOf(flash) === 0;
+       })()`,
+      15000,
+    ),
+    await evaluate(`document.getElementById('file-meta')?.textContent || ''`),
+  );
+  // Убираем вкладку, чтобы дальше не мешала остальным проверкам.
+  await evaluate(`(() => {
+    for (const x of document.querySelectorAll('#file-tabs .file-tab .file-tab-x')) x.click();
+    return true;
+  })()`);
+  await waitFor(`document.getElementById('file-head').hidden === true`, 5000);
+
   await evaluate(`(() => { document.getElementById('files-btn').click(); return true; })()`);
   await waitFor(`!document.getElementById('files-view')?.hidden`, 5000);
   await evaluate(`(() => { document.getElementById('files-pin').click(); return true; })()`);

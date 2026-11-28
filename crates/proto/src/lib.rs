@@ -270,6 +270,20 @@ pub struct CommitInfo {
     pub parents: Vec<String>,
 }
 
+/// Объявление символа в коде — куда ведёт клик по имени: файл, строка и род
+/// (функция, класс, переменная…). Путь относительный, с прямыми слешами.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DefinitionInfo {
+    pub path: String,
+    /// Строка объявления, с единицы.
+    pub line: u32,
+    /// Столбец имени, с единицы.
+    pub column: u32,
+    pub name: String,
+    /// Род объявления: `function`, `class`, `variable`, `parameter`, …
+    pub kind: String,
+}
+
 /// Изменённый файл коммита — строка списка файлов в панели информации о коммите.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CommitFile {
@@ -768,6 +782,18 @@ pub enum AgentMsg {
         text: String,
         #[serde(default, skip_serializing_if = "is_false")]
         truncated: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Определения символа `name` из файла `path` — для перехода по клику.
+    /// `line` — строка, где стоит имя (с единицы): по ней выбирается ближайшее
+    /// объявление в том же файле.
+    Definition {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        definitions: Vec<DefinitionInfo>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
@@ -1873,6 +1899,16 @@ pub enum ServerMsg {
         path: String,
         #[serde(default)]
         orig: String,
+    },
+    /// Найти определение символа `name`, на который нажали в файле `path`
+    /// (строка `line`) — для перехода к объявлению. Ответ — `AgentMsg::Definition`.
+    Definition {
+        id: String,
+        session: String,
+        path: String,
+        name: String,
+        #[serde(default)]
+        line: u32,
     },
     /// Переключить сессию `session` на модель `provider`/`model`.
     SetModel {

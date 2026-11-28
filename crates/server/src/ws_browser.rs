@@ -358,6 +358,17 @@ pub(crate) enum BrowserMsg {
         #[serde(default)]
         orig: String,
     },
+    /// Найти определение символа `name`, на который нажали в файле `path` —
+    /// для перехода к объявлению. Ответ — `definition`.
+    Definition {
+        id: String,
+        agent: String,
+        session: String,
+        path: String,
+        name: String,
+        #[serde(default)]
+        line: u32,
+    },
     /// Открыть (`open`) или закрыть нижнюю панель Git у сессии `session` и
     /// задать ширину панели подробностей (`width`, 0 — по умолчанию). Состояние
     /// хранится у агента, поэтому у каждой сессии своя панель во всех браузерах.
@@ -995,6 +1006,39 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     hash,
                     path,
                     orig,
+                },
+            );
+        }
+        BrowserMsg::Definition {
+            id,
+            agent,
+            session,
+            path,
+            name,
+            line,
+        } => {
+            if !valid_session(&session) {
+                reply(&inner, browser, &id, "некорректная сессия");
+                return;
+            }
+            // Путь и имя уходят агенту, который читает файл с диска.
+            if !valid_file_path(&path) || !valid_symbol_name(&name) {
+                reply(&inner, browser, &id, "некорректное имя или путь");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Definition {
+                    id: cmd,
+                    session,
+                    path,
+                    name,
+                    line,
                 },
             );
         }
@@ -1698,6 +1742,14 @@ pub(crate) fn valid_file_path(path: &str) -> bool {
 /// Путь файла из коммита для диффа: пустой путь git понял бы как «весь коммит».
 fn valid_diff_path(path: &str) -> bool {
     !path.is_empty() && valid_file_path(path)
+}
+
+/// Имя символа для перехода к определению: одно слово без пробелов и мусора.
+fn valid_symbol_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= 200
+        && !name.chars().any(char::is_control)
+        && !name.chars().any(char::is_whitespace)
 }
 
 fn reply_ok(inner: &Inner, browser: u64, id: &str) {

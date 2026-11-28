@@ -27,6 +27,7 @@ mod screen;
 mod scroll;
 mod search;
 mod status;
+mod symbols;
 mod tasks;
 mod util;
 mod voice;
@@ -76,6 +77,10 @@ struct Agent {
     sub_watchers: Mutex<HashMap<(String, String), JoinHandle<()>>>,
     /// Каталог каждой известной сессии: от него считаются относительные пути картинок.
     cwds: Mutex<HashMap<String, String>>,
+    /// Объявления символов в файлах проектов: по ним панель переходит к
+    /// определению по клику. Кэш общий на агента, поэтому повторный клик
+    /// не разбирает проект заново.
+    symbols: Arc<symbols::Index>,
     /// Идущие вложения: id команды -> очередь писателю. Части пишет отдельная
     /// задача, поэтому порядок сохраняется, а диск не задерживает сообщения.
     uploads: Mutex<HashMap<String, mpsc::Sender<attach::Job>>>,
@@ -649,6 +654,55 @@ impl Agent {
                         },
                     };
                     let _ = out.send(msg);
+                });
+            }
+            ServerMsg::Definition {
+                id,
+                session,
+                path,
+                name,
+                line,
+            } => {
+                // Разбор файлов — на диске и в дереве, поэтому в отдельной
+                // задаче: цикл сообщений агента не должен ждать.
+                let cwd = self.cwds.lock().unwrap().get(&session).cloned();
+                let out = self.out.clone();
+                let index = Arc::clone(&self.symbols);
+                tokio::task::spawn_blocking(move || {
+                    let msg = match cwd.as_deref() {
+                        Some(cwd) => match index.find(cwd, &path, &name, line) {
+                            Ok(definitions) => AgentMsg::Definition {
+                                id,
+                                name,
+                                definitions: definitions
+                                    .into_iter()
+                                    .map(|d| aipanel_proto::DefinitionInfo {
+                                        path: d.path,
+                                        line: d.line,
+                                        column: d.column,
+                                        name: d.name,
+                                        kind: d.kind.to_owned(),
+                                    })
+                                    .collect(),
+                                error: None,
+                            },
+                            Err(e) => AgentMsg::Definition {
+                                id,
+                                name,
+                                definitions: Vec::new(),
+                                error: Some(e),
+                            },
+                        },
+                        None => AgentMsg::Definition {
+                            id,
+                            name,
+                            definitions: Vec::new(),
+                            error: Some("каталог сессии неизвестен".into()),
+                        },
+                    };
+                    let _ = out.send(msg);
+                    // Кэш разбора — на диск, но уже после ответа панели.
+                    index.flush();
                 });
             }
             ServerMsg::Files { id, session, path } => {
@@ -1623,6 +1677,7 @@ async fn run(cfg: Config) {
         watchers: Mutex::new(HashMap::new()),
         sub_watchers: Mutex::new(HashMap::new()),
         cwds: Mutex::new(HashMap::new()),
+        symbols: Arc::new(symbols::Index::open(&util::aipanel_dir().join("symbols.json"))),
         uploads: Mutex::new(HashMap::new()),
         favorites: Mutex::new(favorites::Store::open()),
         drafts: Mutex::new(drafts::Store::open()),
