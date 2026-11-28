@@ -37,7 +37,7 @@ const MAX_HITS: usize = 200;
 /// Сколько объявлений отдавать панели.
 pub const MAX_DEFINITIONS: usize = 30;
 /// Версия файла кэша: при несовпадении старый кэш просто отбрасывается.
-const STORE_VERSION: u8 = 2;
+const STORE_VERSION: u8 = 3;
 /// Больше файлов в кэше не держим.
 const STORE_FILES: usize = 20_000;
 
@@ -71,6 +71,9 @@ struct RawDef {
 struct Imports {
     files: HashSet<String>,
     names: HashSet<String>,
+    /// Каталоги импортированных пакетов (Go, Python): объявление из любого
+    /// файла внутри такого каталога — своё.
+    dirs: HashSet<String>,
 }
 
 #[derive(Default, Debug)]
@@ -152,6 +155,7 @@ impl Index {
                 imports: Imports {
                     files: entry.imports.files.into_iter().collect(),
                     names: entry.imports.names.into_iter().collect(),
+                    dirs: entry.imports.dirs.into_iter().collect(),
                 },
             };
             files.insert(
@@ -200,6 +204,7 @@ impl Index {
                     imports: StoredImports {
                         files: cached.data.imports.files.iter().cloned().collect(),
                         names: cached.data.imports.names.iter().cloned().collect(),
+                        dirs: cached.data.imports.dirs.iter().cloned().collect(),
                     },
                 });
             }
@@ -502,6 +507,8 @@ enum Lang {
     Js,
     Ts,
     Tsx,
+    Go,
+    Python,
 }
 
 fn lang_of(path: &Path) -> Option<(Lang, Language)> {
@@ -513,6 +520,8 @@ fn lang_of(path: &Path) -> Option<(Lang, Language)> {
         "js" | "mjs" | "cjs" | "jsx" => (Lang::Js, tree_sitter_javascript::LANGUAGE.into()),
         "ts" | "mts" | "cts" => (Lang::Ts, tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()),
         "tsx" => (Lang::Tsx, tree_sitter_typescript::LANGUAGE_TSX.into()),
+        "go" => (Lang::Go, tree_sitter_go::LANGUAGE.into()),
+        "py" | "pyi" => (Lang::Python, tree_sitter_python::LANGUAGE.into()),
         _ => return None,
     };
     Some(pair)
@@ -636,6 +645,27 @@ fn definition_of(node: Node, lang: Lang) -> Option<(Node, &'static str)> {
                 .child_by_field_name("pattern")
                 .filter(|n| is_ident_node(*n))
                 .map(|n| (n, "parameter")),
+            _ => None,
+        },
+        Lang::Go => match kind {
+            "function_declaration" => name_node(node).map(|n| (n, "function")),
+            "method_declaration" => name_node(node).map(|n| (n, "method")),
+            "type_spec" => {
+                let is_struct = node
+                    .child_by_field_name("type")
+                    .is_some_and(|t| t.kind() == "struct_type");
+                name_node(node).map(|n| (n, if is_struct { "struct" } else { "type" }))
+            }
+            "type_alias" => name_node(node).map(|n| (n, "type")),
+            "const_spec" => name_node(node).map(|n| (n, "constant")),
+            "var_spec" => name_node(node).map(|n| (n, "variable")),
+            "parameter_declaration" => name_node(node).map(|n| (n, "parameter")),
+            "field_declaration" => name_node(node).map(|n| (n, "field")),
+            _ => None,
+        },
+        Lang::Python => match kind {
+            "function_definition" => name_node(node).map(|n| (n, "function")),
+            "class_definition" => name_node(node).map(|n| (n, "class")),
             _ => None,
         },
     }
@@ -784,6 +814,36 @@ fn collect(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut FileData) {
             push_def(&mut out.defs, name, node, src, "variable");
         }
     }
+    if lang == Lang::Go {
+        match node.kind() {
+            // `total := a + 1` и `for i, v := range items`.
+            "short_var_declaration" | "range_clause" => {
+                if let Some(left) = node.child_by_field_name("left") {
+                    go_bindings(left, node, src, &mut out.defs);
+                }
+            }
+            _ => {}
+        }
+    }
+    if lang == Lang::Python {
+        match node.kind() {
+            "assignment" | "for_statement" => {
+                if let Some(left) = node.child_by_field_name("left") {
+                    python_bindings(left, node, src, &mut out.defs, "variable");
+                }
+            }
+            // `with open(...) as fh`.
+            "as_pattern" => {
+                if let Some(alias) = node.child_by_field_name("alias") {
+                    python_bindings(alias, node, src, &mut out.defs, "variable");
+                }
+            }
+            "parameters" | "lambda_parameters" => {
+                python_parameters(node, src, &mut out.defs);
+            }
+            _ => {}
+        }
+    }
     collect_imports(node, lang, src, rel, &mut out.imports);
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
@@ -820,6 +880,65 @@ fn js_bindings(node: Node, decl: Node, src: &[u8], kind: &'static str, out: &mut
     }
 }
 
+/// Имена из `:=` и `for … := range`: список слева — либо identifier, либо
+/// expression_list/blank_identifier.
+fn go_bindings(node: Node, decl: Node, src: &[u8], out: &mut Vec<RawDef>) {
+    match node.kind() {
+        "identifier" => push_def(out, node, decl, src, "variable"),
+        "expression_list" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                go_bindings(child, decl, src, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Привязки Python: `x = …`, `a, b = …`, `with … as f`, `for x in …`.
+fn python_bindings(
+    node: Node,
+    decl: Node,
+    src: &[u8],
+    out: &mut Vec<RawDef>,
+    kind: &'static str,
+) {
+    match node.kind() {
+        "identifier" => push_def(out, node, decl, src, kind),
+        "pattern_list"
+        | "tuple_pattern"
+        | "list_pattern"
+        | "list_splat_pattern"
+        | "dictionary_splat_pattern"
+        | "as_pattern_target"
+        | "parenthesized_expression" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                python_bindings(child, decl, src, out, kind);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Параметры Python: `a`, `b=1`, `c: int`, `*args`, `**kwargs`.
+fn python_parameters(node: Node, src: &[u8], out: &mut Vec<RawDef>) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        let name = match child.kind() {
+            "identifier" => Some(child),
+            "default_parameter" | "typed_default_parameter" => child.child_by_field_name("name"),
+            "typed_parameter" | "list_splat_pattern" | "dictionary_splat_pattern" => {
+                first_ident(child)
+            }
+            _ => None,
+        };
+        if let Some(name) = name {
+            push_def(out, name, node, src, "parameter");
+        }
+    }
+}
+
 // ------------------------------------------------------------ импорты
 
 fn collect_imports(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut Imports) {
@@ -829,9 +948,22 @@ fn collect_imports(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut Impo
         Lang::Kotlin => kind == "import_header",
         Lang::Java => kind == "import_declaration",
         Lang::Js | Lang::Ts | Lang::Tsx => kind == "import_statement",
+        Lang::Go => kind == "import_spec",
+        Lang::Python => matches!(kind, "import_statement" | "import_from_statement"),
     };
     if !is_import {
         return;
+    }
+    match lang {
+        Lang::Go => {
+            go_import(node, src, out);
+            return;
+        }
+        Lang::Python => {
+            python_import(node, src, rel, out);
+            return;
+        }
+        _ => {}
     }
     let Ok(text) = node.utf8_text(src) else {
         return;
@@ -840,7 +972,118 @@ fn collect_imports(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut Impo
         Lang::Rust => rust_use(text, rel, out),
         Lang::Kotlin | Lang::Java => dotted_import(text, out),
         Lang::Js | Lang::Ts | Lang::Tsx => js_import(node, src, rel, out),
+        Lang::Go | Lang::Python => {}
     }
+}
+
+/// `import ("fmt"; util "example.com/x/util")`: имена пакетов и каталоги.
+fn go_import(node: Node, src: &[u8], out: &mut Imports) {
+    if let Some(name) = node.child_by_field_name("name") {
+        if let Ok(text) = name.utf8_text(src) {
+            let text = text.trim();
+            if is_ident(text) {
+                out.names.insert(text.to_owned());
+            }
+        }
+    }
+    let Some(path) = node.child_by_field_name("path") else {
+        return;
+    };
+    let Ok(text) = path.utf8_text(src) else {
+        return;
+    };
+    let path = text.trim_matches(|c| c == '"' || c == '`');
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if let Some(last) = segments.last() {
+        if is_ident(last) {
+            out.names.insert((*last).to_owned());
+        }
+    }
+    // Модуль может называться как угодно: добавляем все хвосты пути, чтобы
+    // каталог `pkg/util` нашёлся и при импорте `example.com/x/pkg/util`.
+    for i in 0..segments.len() {
+        let dir = segments[i..].join("/");
+        if !dir.is_empty() {
+            out.dirs.insert(dir);
+        }
+    }
+}
+
+/// `import os`, `from .utils import compute`, `from pkg.mod import thing`.
+fn python_import(node: Node, src: &[u8], rel: &str, out: &mut Imports) {
+    let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
+    if node.kind() == "import_from_statement" {
+        if let Some(module) = node.child_by_field_name("module_name") {
+            if let Ok(text) = module.utf8_text(src) {
+                let base = python_base_dir(dir, text.trim());
+                if !base.is_empty() {
+                    out.files.insert(format!("{base}.py"));
+                    out.files.insert(format!("{base}/__init__.py"));
+                    out.dirs.insert(base);
+                }
+            }
+        }
+        let mut cursor = node.walk();
+        for child in node.children_by_field_name("name", &mut cursor) {
+            python_import_name(child, src, out);
+        }
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        python_import_name(child, src, out);
+    }
+}
+
+fn python_import_name(node: Node, src: &[u8], out: &mut Imports) {
+    let (name, alias) = if node.kind() == "aliased_import" {
+        (
+            node.child_by_field_name("name"),
+            node.child_by_field_name("alias"),
+        )
+    } else {
+        (Some(node), None)
+    };
+    if let Some(alias) = alias.and_then(|a| a.utf8_text(src).ok()) {
+        let alias = alias.trim();
+        if is_ident(alias) {
+            out.names.insert(alias.to_owned());
+        }
+    }
+    if let Some(name) = name.and_then(|n| n.utf8_text(src).ok()) {
+        let first = name.trim().split('.').next().unwrap_or("");
+        if is_ident(first) {
+            out.names.insert(first.to_owned());
+        }
+    }
+}
+
+/// Каталог модуля Python: `.utils` — рядом с файлом, `..pkg` — на уровень выше,
+/// `pkg.mod` — от корня проекта.
+fn python_base_dir(dir: &str, module: &str) -> String {
+    let mut rest = module;
+    let mut dots = 0;
+    while let Some(stripped) = rest.strip_prefix('.') {
+        dots += 1;
+        rest = stripped;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if dots > 0 {
+        parts = dir
+            .split('/')
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+            .collect();
+        for _ in 1..dots {
+            parts.pop();
+        }
+    }
+    for segment in rest.split('.') {
+        if !segment.is_empty() {
+            parts.push(segment.to_owned());
+        }
+    }
+    parts.join("/")
 }
 
 /// `use crate::git::{self, diff as d};` → имена `git`, `diff`, `d` и файл
@@ -1133,7 +1376,11 @@ fn prefer_imports(hits: &mut Vec<Definition>, imports: &Imports) {
 /// Чем раньше — тем более вероятное объявление: 0 — импортированный файл,
 /// 1 — файл с именем импортированного класса/модуля, 2 — остальные.
 fn rank(path: &str, imports: &Imports) -> u8 {
-    if imports.files.contains(path) {
+    let in_dir = imports
+        .dirs
+        .iter()
+        .any(|dir| path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/')));
+    if imports.files.contains(path) || in_dir {
         0
     } else if imports.names.contains(stem(path)) {
         1
@@ -1211,6 +1458,8 @@ struct StoredImports {
     files: Vec<String>,
     #[serde(default)]
     names: Vec<String>,
+    #[serde(default)]
+    dirs: Vec<String>,
 }
 
 #[cfg(test)]
@@ -1244,6 +1493,8 @@ mod tests {
             Lang::Js => tree_sitter_javascript::LANGUAGE.into(),
             Lang::Ts => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+            Lang::Go => tree_sitter_go::LANGUAGE.into(),
+            Lang::Python => tree_sitter_python::LANGUAGE.into(),
         };
         let data = parse_source(code, lang, &language, "src/main.rs");
         data.defs
@@ -1257,6 +1508,8 @@ mod tests {
             Lang::Js => tree_sitter_javascript::LANGUAGE.into(),
             Lang::Ts => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+            Lang::Go => tree_sitter_go::LANGUAGE.into(),
+            Lang::Python => tree_sitter_python::LANGUAGE.into(),
         };
         let mut parser = Parser::new();
         parser.set_language(&language).unwrap();
@@ -1361,6 +1614,49 @@ mod tests {
     }
 
     #[test]
+    fn go_definitions_are_found() {
+        let got = parse(
+            Lang::Go,
+            "package demo\n\ntype Point struct { X int }\ntype Alias = string\nconst Answer = 42\nvar Global = 1\nfunc (p *Point) Len() int { return p.X }\nfunc Top(a int) int {\n\ttotal := a + 1\n\tfor i := range items { _ = i }\n\treturn total\n}\n",
+        );
+        let names = names(&got);
+        assert!(names.contains(&("Point".into(), "struct", 3)), "{names:?}");
+        assert!(names.contains(&("X".into(), "field", 3)), "{names:?}");
+        assert!(names.contains(&("Alias".into(), "type", 4)), "{names:?}");
+        assert!(names.contains(&("Answer".into(), "constant", 5)), "{names:?}");
+        assert!(names.contains(&("Global".into(), "variable", 6)), "{names:?}");
+        assert!(names.contains(&("Len".into(), "method", 7)), "{names:?}");
+        assert!(names.contains(&("Top".into(), "function", 8)), "{names:?}");
+        assert!(names.contains(&("a".into(), "parameter", 8)), "{names:?}");
+        assert!(names.contains(&("total".into(), "variable", 9)), "{names:?}");
+        assert!(names.contains(&("i".into(), "variable", 10)), "{names:?}");
+    }
+
+    #[test]
+    fn python_definitions_are_found() {
+        let got = parse(
+            Lang::Python,
+            "class Shape:\n    attr = 0\n    def area(self, scale=1):\n        total = scale * 2\n        return total\n\ndef top(a, b: int = 3, *args, **kwargs):\n    local = a\n    for item in items:\n        pass\n    with open(\"f\") as fh:\n        data = fh.read()\n    return local\n",
+        );
+        let names = names(&got);
+        assert!(names.contains(&("Shape".into(), "class", 1)), "{names:?}");
+        assert!(names.contains(&("attr".into(), "variable", 2)), "{names:?}");
+        assert!(names.contains(&("area".into(), "function", 3)), "{names:?}");
+        assert!(names.contains(&("self".into(), "parameter", 3)), "{names:?}");
+        assert!(names.contains(&("scale".into(), "parameter", 3)), "{names:?}");
+        assert!(names.contains(&("total".into(), "variable", 4)), "{names:?}");
+        assert!(names.contains(&("top".into(), "function", 7)), "{names:?}");
+        assert!(names.contains(&("a".into(), "parameter", 7)), "{names:?}");
+        assert!(names.contains(&("b".into(), "parameter", 7)), "{names:?}");
+        assert!(names.contains(&("args".into(), "parameter", 7)), "{names:?}");
+        assert!(names.contains(&("kwargs".into(), "parameter", 7)), "{names:?}");
+        assert!(names.contains(&("local".into(), "variable", 8)), "{names:?}");
+        assert!(names.contains(&("item".into(), "variable", 9)), "{names:?}");
+        assert!(names.contains(&("fh".into(), "variable", 11)), "{names:?}");
+        assert!(names.contains(&("data".into(), "variable", 12)), "{names:?}");
+    }
+
+    #[test]
     fn modern_samples_parse_without_errors() {
         assert_clean(
             Lang::Rust,
@@ -1381,6 +1677,14 @@ mod tests {
         assert_clean(
             Lang::Ts,
             "import type { Item } from './types';\n\nexport interface Repo<T extends Item> {\n  get(id: string): T | undefined;\n}\n\nexport class MemoryRepo<T extends Item> implements Repo<T> {\n  private items = new Map<string, T>();\n  constructor(private readonly source: T[]) {\n    for (const item of source) this.items.set(item.id, item);\n  }\n  get(id: string): T | undefined { return this.items.get(id); }\n}\n",
+        );
+        assert_clean(
+            Lang::Go,
+            "package demo\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\ntype Repo[T any] struct { items []T }\n\nfunc Map[T, U any](src []T, fn func(T) U) []U {\n\tout := make([]U, 0, len(src))\n\tfor _, v := range src { out = append(out, fn(v)) }\n\treturn out\n}\n\nfunc (r *Repo[T]) Run(ctx context.Context) error {\n\tgo func() { fmt.Println(\"x\") }()\n\treturn ctx.Err()\n}\n",
+        );
+        assert_clean(
+            Lang::Python,
+            "import asyncio\nfrom typing import Iterable\n\nclass Repo:\n    def __init__(self, items: Iterable[int]) -> None:\n        self.items = list(items)\n\n    async def load(self) -> list[int]:\n        await asyncio.sleep(0)\n        return [x * 2 for x in self.items]\n\n\ndef top(a: int, b: int = 3, *args, **kwargs) -> int:\n    match a:\n        case 1:\n            return b\n        case _:\n            return 0\n",
         );
     }
 
@@ -1571,6 +1875,56 @@ mod tests {
             .unwrap();
         assert_eq!(destructured.len(), 1, "{destructured:?}");
         assert_eq!(destructured[0].line, 2, "{destructured:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn go_and_python_imports_go_first() {
+        let dir = temp_dir("imports2");
+        std::fs::create_dir_all(dir.join("pkg/util")).unwrap();
+        std::fs::create_dir_all(dir.join("pkg/other")).unwrap();
+        std::fs::write(
+            dir.join("pkg/util/util.go"),
+            "package util\n\nfunc Compute() int { return 1 }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("pkg/other/other.go"),
+            "package other\n\nfunc Compute() int { return 2 }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("main.go"),
+            "package main\n\nimport \"example.com/x/pkg/util\"\n\nfunc main() { util.Compute() }\n",
+        )
+        .unwrap();
+        let index = Index::default();
+        let go = index
+            .find(dir.to_str().unwrap(), "main.go", "Compute", 5, 0)
+            .unwrap();
+        assert_eq!(go.len(), 1, "импортированный пакет первым: {go:?}");
+        assert_eq!(go[0].path, "pkg/util/util.go");
+
+        std::fs::write(
+            dir.join("pkg/utils.py"),
+            "def compute() -> int:\n    return 1\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("pkg/other.py"),
+            "def compute() -> int:\n    return 2\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("pkg/main.py"),
+            "from .utils import compute\n\nprint(compute())\n",
+        )
+        .unwrap();
+        let py = index
+            .find(dir.to_str().unwrap(), "pkg/main.py", "compute", 3, 0)
+            .unwrap();
+        assert_eq!(py.len(), 1, "относительный импорт первым: {py:?}");
+        assert_eq!(py[0].path, "pkg/utils.py");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
