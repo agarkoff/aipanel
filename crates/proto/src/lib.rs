@@ -1921,6 +1921,8 @@ pub enum ServerMsg {
         name: String,
         #[serde(default)]
         line: u32,
+        #[serde(default)]
+        column: u32,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         commit: String,
     },

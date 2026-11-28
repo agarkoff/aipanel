@@ -37,7 +37,7 @@ const MAX_HITS: usize = 200;
 /// Сколько объявлений отдавать панели.
 pub const MAX_DEFINITIONS: usize = 30;
 /// Версия файла кэша: при несовпадении старый кэш просто отбрасывается.
-const STORE_VERSION: u8 = 1;
+const STORE_VERSION: u8 = 2;
 /// Больше файлов в кэше не держим.
 const STORE_FILES: usize = 20_000;
 
@@ -57,6 +57,12 @@ struct RawDef {
     column: u32,
     name: String,
     kind: &'static str,
+    /// Область видимости объявления: от неё зависит, какое из одноимённых
+    /// объявлений относится к нажатому месту.
+    scope_line: u32,
+    scope_column: u32,
+    scope_end_line: u32,
+    scope_end_column: u32,
 }
 
 /// Что файл импортирует: имена и пути, к которым они относятся. По этому
@@ -137,6 +143,10 @@ impl Index {
                         column: d.column,
                         name: d.name,
                         kind: kind_static(&d.kind),
+                        scope_line: d.scope_line,
+                        scope_column: d.scope_column,
+                        scope_end_line: d.scope_end_line,
+                        scope_end_column: d.scope_end_column,
                     })
                     .collect(),
                 imports: Imports {
@@ -181,6 +191,10 @@ impl Index {
                             column: d.column,
                             name: d.name.clone(),
                             kind: d.kind.to_owned(),
+                            scope_line: d.scope_line,
+                            scope_column: d.scope_column,
+                            scope_end_line: d.scope_end_line,
+                            scope_end_column: d.scope_end_column,
                         })
                         .collect(),
                     imports: StoredImports {
@@ -243,6 +257,7 @@ impl Index {
         path: &str,
         name: &str,
         line: u32,
+        column: u32,
     ) -> Result<Vec<Definition>, String> {
         let name = name.trim();
         if !is_ident(name) {
@@ -268,8 +283,19 @@ impl Index {
         let rel = rel_path(&root, &file);
         let data = self.data_for(&file, &rel);
 
-        // Своё объявление в том же файле важнее любого другого: это локальная
-        // переменная или функция рядом.
+        // Конкретное место важнее имени: у переменной в этом блоке своё
+        // объявление, и показывать одноимённые из других файлов незачем.
+        if let Some(def) = best_local(&data, name, line, column) {
+            return Ok(vec![Definition {
+                path: rel.clone(),
+                line: def.line,
+                column: def.column,
+                name: def.name.clone(),
+                kind: def.kind,
+            }]);
+        }
+        // Место не попало в область видимости (например, имя в макросе) —
+        // отдаём все объявления этого имени из файла, ближайшее первым.
         let mut local: Vec<Definition> = data
             .defs
             .iter()
@@ -301,6 +327,7 @@ impl Index {
                 .then_with(|| a.line.cmp(&b.line))
         });
         hits.dedup_by(|a, b| a.path == b.path && a.line == b.line);
+        prefer_imports(&mut hits, imports);
         hits.truncate(MAX_DEFINITIONS);
         Ok(hits)
     }
@@ -314,6 +341,7 @@ impl Index {
         path: &str,
         name: &str,
         line: u32,
+        column: u32,
     ) -> Result<Vec<Definition>, String> {
         let name = name.trim();
         if !is_ident(name) {
@@ -327,6 +355,15 @@ impl Index {
             return Err("некорректный путь файла".into());
         }
         let data = self.blob(cwd, hash, path)?;
+        if let Some(def) = best_local(&data, name, line, column) {
+            return Ok(vec![Definition {
+                path: path.to_owned(),
+                line: def.line,
+                column: def.column,
+                name: def.name.clone(),
+                kind: def.kind,
+            }]);
+        }
         let mut local: Vec<Definition> = data
             .defs
             .iter()
@@ -374,6 +411,7 @@ impl Index {
                 .then_with(|| a.line.cmp(&b.line))
         });
         hits.dedup_by(|a, b| a.path == b.path && a.line == b.line);
+        prefer_imports(&mut hits, imports);
         hits.truncate(MAX_DEFINITIONS);
         Ok(hits)
     }
@@ -603,7 +641,7 @@ fn definition_of(node: Node, lang: Lang) -> Option<(Node, &'static str)> {
     }
 }
 
-fn push_def(out: &mut Vec<RawDef>, node: Node, src: &[u8], kind: &'static str) {
+fn push_def(out: &mut Vec<RawDef>, node: Node, decl: Node, src: &[u8], kind: &'static str) {
     let Ok(text) = node.utf8_text(src) else {
         return;
     };
@@ -612,39 +650,173 @@ fn push_def(out: &mut Vec<RawDef>, node: Node, src: &[u8], kind: &'static str) {
         return;
     }
     let pos = node.start_position();
+    let scope = scope_of(decl);
+    let start = scope.start_position();
+    let end = scope.end_position();
     out.push(RawDef {
         line: u32::try_from(pos.row).unwrap_or(u32::MAX).saturating_add(1),
         column: u32::try_from(pos.column).unwrap_or(u32::MAX).saturating_add(1),
         name: text.to_owned(),
         kind,
+        scope_line: u32::try_from(start.row).unwrap_or(u32::MAX).saturating_add(1),
+        scope_column: u32::try_from(start.column).unwrap_or(u32::MAX).saturating_add(1),
+        scope_end_line: u32::try_from(end.row).unwrap_or(u32::MAX).saturating_add(1),
+        scope_end_column: u32::try_from(end.column).unwrap_or(u32::MAX).saturating_add(1),
     });
+}
+
+/// Область, в которой объявление видно: ближайший блок, тело функции или класса.
+fn scope_of(node: Node) -> Node {
+    let mut cur = node.parent();
+    while let Some(parent) = cur {
+        if is_scope(parent.kind()) {
+            return parent;
+        }
+        cur = parent.parent();
+    }
+    node
+}
+
+fn is_scope(kind: &str) -> bool {
+    matches!(
+        kind,
+        "source_file"
+            | "program"
+            | "block"
+            | "statement_block"
+            | "function_body"
+            | "class_body"
+            | "interface_body"
+            | "enum_body"
+            | "enum_class_body"
+            | "declaration_list"
+            | "field_declaration_list"
+            | "enum_variant_list"
+            | "function_item"
+            | "function_declaration"
+            | "method_declaration"
+            | "constructor_declaration"
+            | "arrow_function"
+            | "closure_expression"
+            | "lambda_expression"
+    )
 }
 
 fn collect(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut FileData) {
     if let Some((name, kind)) = definition_of(node, lang) {
-        push_def(&mut out.defs, name, src, kind);
+        push_def(&mut out.defs, name, node, src, kind);
     }
-    // Параметры JS/TS: в `formal_parameters` имена — обычные identifier, узел
-    // объявления у них общий, поэтому их разбираем здесь.
-    if matches!(lang, Lang::Js | Lang::Ts | Lang::Tsx) && node.kind() == "formal_parameters" {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            let name = match child.kind() {
-                "identifier" => Some(child),
-                "assignment_pattern" => child
-                    .child_by_field_name("left")
-                    .filter(|n| n.kind() == "identifier"),
-                _ => None,
-            };
-            if let Some(name) = name {
-                push_def(&mut out.defs, name, src, "parameter");
+    // Параметры и деструктуризация JS/TS: у них нет отдельного узла-объявления,
+    // имена лежат в шаблоне, поэтому разбираем их здесь.
+    if matches!(lang, Lang::Js | Lang::Ts | Lang::Tsx) {
+        match node.kind() {
+            "formal_parameters" => {
+                let mut cursor = node.walk();
+                for child in node.named_children(&mut cursor) {
+                    match child.kind() {
+                        "identifier" => push_def(&mut out.defs, child, node, src, "parameter"),
+                        "assignment_pattern" => {
+                            if let Some(left) = child
+                                .child_by_field_name("left")
+                                .filter(|n| n.kind() == "identifier")
+                            {
+                                push_def(&mut out.defs, left, node, src, "parameter");
+                            }
+                        }
+                        "object_pattern" | "array_pattern" => {
+                            js_bindings(child, node, src, "parameter", &mut out.defs);
+                        }
+                        _ => {}
+                    }
+                }
             }
+            "variable_declarator" => {
+                if let Some(pattern) = node.child_by_field_name("name") {
+                    if !is_ident_node(pattern) {
+                        js_bindings(pattern, node, src, "variable", &mut out.defs);
+                    }
+                }
+            }
+            "required_parameter" | "optional_parameter" => {
+                if let Some(pattern) = node.child_by_field_name("pattern") {
+                    if !is_ident_node(pattern) {
+                        js_bindings(pattern, node, src, "parameter", &mut out.defs);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if lang == Lang::Java {
+        match node.kind() {
+            // `for (String s : list)` и `catch (Exception e)`.
+            "enhanced_for_statement" => {
+                if let Some(name) = name_node(node) {
+                    push_def(&mut out.defs, name, node, src, "variable");
+                }
+            }
+            "catch_formal_parameter" => {
+                if let Some(name) = name_node(node) {
+                    push_def(&mut out.defs, name, node, src, "parameter");
+                }
+            }
+            // Лямбда без типов: `(a, b) -> …`.
+            "inferred_parameters" => {
+                let mut cursor = node.walk();
+                for child in node.named_children(&mut cursor) {
+                    if child.kind() == "identifier" {
+                        push_def(&mut out.defs, child, node, src, "parameter");
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    // Kotlin: `for (item in list)` и параметры лямбды — variable_declaration
+    // вне объявления свойства.
+    if lang == Lang::Kotlin
+        && node.kind() == "variable_declaration"
+        && node
+            .parent()
+            .is_none_or(|parent| parent.kind() != "property_declaration")
+    {
+        if let Some(name) = first_ident(node) {
+            push_def(&mut out.defs, name, node, src, "variable");
         }
     }
     collect_imports(node, lang, src, rel, &mut out.imports);
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
         collect(child, lang, src, rel, out);
+    }
+}
+
+/// Имена, которые вводятся деструктуризацией: `const { name, age: years } = …`.
+fn js_bindings(node: Node, decl: Node, src: &[u8], kind: &'static str, out: &mut Vec<RawDef>) {
+    match node.kind() {
+        "identifier" | "shorthand_property_identifier_pattern" => {
+            push_def(out, node, decl, src, kind);
+        }
+        "pair" => {
+            if let Some(value) = node.child_by_field_name("value") {
+                js_bindings(value, decl, src, kind, out);
+            }
+        }
+        "assignment_pattern" | "object_assignment_pattern" => {
+            let left = node
+                .child_by_field_name("left")
+                .or_else(|| node.named_child(0));
+            if let Some(left) = left {
+                js_bindings(left, decl, src, kind, out);
+            }
+        }
+        "rest_pattern" | "array_pattern" | "object_pattern" | "parenthesized_pattern" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                js_bindings(child, decl, src, kind, out);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -920,6 +1092,44 @@ fn stem(path: &str) -> &str {
         .unwrap_or("")
 }
 
+/// Самое точное объявление имени для точки (строка, столбец): среди
+/// объявлений, в чью область видимости попадает точка, берём самую узкую,
+/// при равенстве — ближайшее сверху. Столбец 0 — только по строке.
+fn best_local<'a>(data: &'a FileData, name: &str, line: u32, column: u32) -> Option<&'a RawDef> {
+    let mut best: Option<(&RawDef, (u32, u32))> = None;
+    for def in data.defs.iter().filter(|d| d.name == name) {
+        let inside = if column > 0 {
+            (line, column) >= (def.scope_line, def.scope_column)
+                && (line, column) < (def.scope_end_line, def.scope_end_column)
+        } else {
+            line >= def.scope_line && line <= def.scope_end_line
+        };
+        if !inside {
+            continue;
+        }
+        let size = (
+            def.scope_end_line.saturating_sub(def.scope_line),
+            def.scope_end_column.saturating_sub(def.scope_column),
+        );
+        let better = match best {
+            None => true,
+            Some((cur, cur_size)) => size < cur_size || (size == cur_size && def.line > cur.line),
+        };
+        if better {
+            best = Some((def, size));
+        }
+    }
+    best.map(|(def, _)| def)
+}
+
+/// Если имя пришло из импортированного файла, одноимённые из чужих файлов не
+/// показываем: у переменной и класса из импорта адрес один.
+fn prefer_imports(hits: &mut Vec<Definition>, imports: &Imports) {
+    if hits.iter().any(|d| rank(&d.path, imports) <= 1) {
+        hits.retain(|d| rank(&d.path, imports) <= 1);
+    }
+}
+
 /// Чем раньше — тем более вероятное объявление: 0 — импортированный файл,
 /// 1 — файл с именем импортированного класса/модуля, 2 — остальные.
 fn rank(path: &str, imports: &Imports) -> u8 {
@@ -989,6 +1199,10 @@ struct StoredDef {
     column: u32,
     name: String,
     kind: String,
+    scope_line: u32,
+    scope_column: u32,
+    scope_end_line: u32,
+    scope_end_column: u32,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -1180,14 +1394,14 @@ mod tests {
         .unwrap();
         let index = Index::default();
         let got = index
-            .find(dir.to_str().unwrap(), "main.rs", "helper", 2)
+            .find(dir.to_str().unwrap(), "main.rs", "helper", 2, 0)
             .unwrap();
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got[0].path, "main.rs");
         assert_eq!(got[0].line, 1);
         assert_eq!(got[0].kind, "function");
         assert!(index
-            .find(dir.to_str().unwrap(), "main.rs", "missing", 2)
+            .find(dir.to_str().unwrap(), "main.rs", "missing", 2, 0)
             .unwrap()
             .is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1206,7 +1420,7 @@ mod tests {
         std::fs::write(dir.join("README.md"), "compute\n").unwrap();
         let index = Index::default();
         let got = index
-            .find(dir.to_str().unwrap(), "src/main.rs", "compute", 1)
+            .find(dir.to_str().unwrap(), "src/main.rs", "compute", 1, 0)
             .unwrap();
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got[0].path, "src/lib.rs");
@@ -1228,9 +1442,9 @@ mod tests {
         .unwrap();
         let index = Index::default();
         let got = index
-            .find(dir.to_str().unwrap(), "src/main.rs", "compute", 2)
+            .find(dir.to_str().unwrap(), "src/main.rs", "compute", 2, 0)
             .unwrap();
-        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got.len(), 1, "чужое объявление не показываем: {got:?}");
         assert_eq!(got[0].path, "src/lib.rs", "импортированный файл первым: {got:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1256,9 +1470,9 @@ mod tests {
         .unwrap();
         let index = Index::default();
         let got = index
-            .find(dir.to_str().unwrap(), "src/main.ts", "compute", 2)
+            .find(dir.to_str().unwrap(), "src/main.ts", "compute", 2, 0)
             .unwrap();
-        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got.len(), 1, "чужое объявление не показываем: {got:?}");
         assert_eq!(got[0].path, "src/lib.ts", "импорт первым: {got:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1314,15 +1528,49 @@ mod tests {
 
         let index = Index::default();
         let got = index
-            .find_at(dir.to_str().unwrap(), &hash, "src/main.rs", "compute", 1)
+            .find_at(dir.to_str().unwrap(), &hash, "src/main.rs", "compute", 1, 0)
             .unwrap();
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got[0].path, "src/lib.rs");
         assert_eq!(got[0].line, 1);
         assert!(index
-            .find_at(dir.to_str().unwrap(), &hash, "src/main.rs", "other", 1)
+            .find_at(dir.to_str().unwrap(), &hash, "src/main.rs", "other", 1, 0)
             .unwrap()
             .is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_variable_resolves_to_its_own_scope() {
+        let dir = temp_dir("scope");
+        std::fs::write(
+            dir.join("main.rs"),
+            "fn a() {\n    let name = 1;\n    name;\n}\nfn b() {\n    let name = 2;\n    name;\n}\n",
+        )
+        .unwrap();
+        let index = Index::default();
+        let got = index
+            .find(dir.to_str().unwrap(), "main.rs", "name", 7, 5)
+            .unwrap();
+        assert_eq!(got.len(), 1, "одна переменная из своего блока: {got:?}");
+        assert_eq!(got[0].line, 6, "{got:?}");
+        let first = index
+            .find(dir.to_str().unwrap(), "main.rs", "name", 3, 5)
+            .unwrap();
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert_eq!(first[0].line, 2, "{first:?}");
+
+        // Деструктуризация: имя вводится шаблоном, но относится к своей функции.
+        std::fs::write(
+            dir.join("main.js"),
+            "function a(props) {\n  const { name } = props;\n  return name;\n}\n",
+        )
+        .unwrap();
+        let destructured = index
+            .find(dir.to_str().unwrap(), "main.js", "name", 3, 10)
+            .unwrap();
+        assert_eq!(destructured.len(), 1, "{destructured:?}");
+        assert_eq!(destructured[0].line, 2, "{destructured:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1340,7 +1588,7 @@ mod tests {
         let index = Index::open(&store);
         assert_eq!(
             index
-                .find(dir.to_str().unwrap(), "src/main.rs", "compute", 1)
+                .find(dir.to_str().unwrap(), "src/main.rs", "compute", 1, 0)
                 .unwrap()
                 .len(),
             1
@@ -1358,7 +1606,7 @@ mod tests {
         let reopened = Index::open(&store);
         assert_eq!(
             reopened
-                .find(dir.to_str().unwrap(), "src/main.rs", "compute", 1)
+                .find(dir.to_str().unwrap(), "src/main.rs", "compute", 1, 0)
                 .unwrap()
                 .len(),
             1
@@ -1372,7 +1620,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             reopened
-                .find(dir.to_str().unwrap(), "src/main.rs", "added", 1)
+                .find(dir.to_str().unwrap(), "src/main.rs", "added", 1, 0)
                 .unwrap()
                 .len(),
             1
@@ -1385,10 +1633,10 @@ mod tests {
         let dir = temp_dir("bad");
         std::fs::write(dir.join("a.rs"), "fn a() {}\n").unwrap();
         let index = Index::default();
-        assert!(index.find(dir.to_str().unwrap(), "a.rs", "", 1).is_err());
-        assert!(index.find(dir.to_str().unwrap(), "a.rs", "a b", 1).is_err());
-        assert!(index.find(dir.to_str().unwrap(), "../x.rs", "a", 1).is_err());
-        assert!(index.find(dir.to_str().unwrap(), "a.txt", "a", 1).is_err());
+        assert!(index.find(dir.to_str().unwrap(), "a.rs", "", 1, 0).is_err());
+        assert!(index.find(dir.to_str().unwrap(), "a.rs", "a b", 1, 0).is_err());
+        assert!(index.find(dir.to_str().unwrap(), "../x.rs", "a", 1, 0).is_err());
+        assert!(index.find(dir.to_str().unwrap(), "a.txt", "a", 1, 0).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

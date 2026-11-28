@@ -490,14 +490,16 @@ try {
   await clickWord('main');
   await sleep(250);
   const single = await evaluate(`(() => ({
-    asked: window.__sent.filter((m) => m.t === 'definition').map((m) => [m.path, m.name, m.line]),
+    asked: window.__sent.filter((m) => m.t === 'definition')
+      .map((m) => [m.path, m.name, m.line, m.column]),
     active: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
     flash: !!document.querySelector('#file-body .code-line.goto-flash'),
     lines: [...document.querySelectorAll('#file-body .code-line')].length,
   }))()`);
   check(
-    'клик по имени спросил у агента путь, имя и строку',
-    JSON.stringify(single.asked[0]) === JSON.stringify(['src/main.rs', 'main', 1]),
+    'клик по имени спросил у агента путь, имя, строку и столбец',
+    JSON.stringify(single.asked[0].slice(0, 3)) === JSON.stringify(['src/main.rs', 'main', 1]) &&
+      single.asked[0][3] > 0,
     single.asked,
   );
   check(

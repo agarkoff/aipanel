@@ -823,8 +823,13 @@ function onCommitDiffError(id, error) {
 // Файл из коммита — версия той ветки, по которой сделан клик в диффе, а не
 // рабочая копия. Вкладка только для чтения, но по именам в ней тоже можно
 // ходить к определениям — в той же версии.
-function openFileAtCommit(hash, path, line, label) {
+function openFileAtCommit(hash, path, line, label, agent, session) {
   if (!selected || !hash || !path) return;
+  const owner = {
+    agent: agent || filesPanel.agent || (selected && selected.agent) || '',
+    session: session || filesPanel.session || (selected && selected.session) || '',
+  };
+  if (!owner.agent || !owner.session) return;
   if (subDrawer) closeSubDrawer();
   const id = `commit:${hash}:${path}`;
   let tab = findFileTab(id);
@@ -836,8 +841,8 @@ function openFileAtCommit(hash, path, line, label) {
       path,
       label: label || String(hash).slice(0, 7),
       name: baseName(path),
-      agent: filesPanel.agent,
-      session: filesPanel.session,
+      agent: owner.agent,
+      session: owner.session,
       text: '',
       size: 0,
       truncated: false,
@@ -1395,19 +1400,22 @@ function fileWordAt(tab, x, y) {
   while (end < text.length && isWordChar(text[end])) end += 1;
   const word = text.slice(start, end);
   if (!/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(word)) return null;
+  // Столбец — в байтах UTF-8: так его считает tree-sitter, и на кириллице
+  // в комментариях он не разъезжается с символьным.
+  const column = new TextEncoder().encode(text.slice(0, start)).length + 1;
   const line = Number(lineEl.dataset && lineEl.dataset.line) || 0;
-  if (line) return { word, line };
+  if (line) return { word, line, column };
   const lines = [...tab.box.querySelectorAll('.code-line')];
   const index = lines.indexOf(lineEl) + 1;
-  return index > 0 ? { word, line: index } : null;
+  return index > 0 ? { word, line: index, column } : null;
 }
 
-function requestDefinition(tab, word, line, x, y) {
+function requestDefinition(tab, word, line, column, x, y) {
   closeDefMenu();
   const id = String(++cmdSeq);
   const commit = tab.kind === 'file' ? '' : tab.hash || '';
   const label = tab.kind === 'file' ? '' : tab.label || '';
-  const req = { tab, word, line, commit, label, x, y, slow: 0, timer: 0 };
+  const req = { tab, word, line, column, commit, label, agent: tab.agent, session: tab.session, x, y, slow: 0, timer: 0 };
   req.slow = setTimeout(() => {
     if (defReqs.has(id)) showDefNote(x, y, 'Ищем определение…', 60000);
   }, 250);
@@ -1427,6 +1435,7 @@ function requestDefinition(tab, word, line, x, y) {
       path: tab.path,
       name: word,
       line,
+      column,
       commit,
     })
   ) {
@@ -1456,7 +1465,7 @@ function onDefinition(msg) {
   if (!defs.length) {
     showDefNote(req.x, req.y, 'Определение не найдено.');
   } else if (defs.length === 1) {
-    gotoDefinition(defs[0], req.commit, req.label);
+    gotoDefinition(defs[0], req);
   } else {
     showDefMenu(defs, req);
   }
@@ -1475,13 +1484,13 @@ function onDefinitionError(id, error) {
 // Переход: файл открывается вкладкой (или берётся уже открытая) и прокручивается
 // к строке объявления с короткой подсветкой. Из диффа и файла коммита — версия
 // того же коммита, а не рабочая копия.
-function gotoDefinition(def, commit, label) {
+function gotoDefinition(def, req) {
   closeDefMenu();
   if (!def || !def.path) return;
   const path = String(def.path);
   const line = Number(def.line) || 0;
-  if (commit) {
-    openFileAtCommit(String(commit), path, line, String(label || ''));
+  if (req && req.commit) {
+    openFileAtCommit(String(req.commit), path, line, String(req.label || ''), req.agent, req.session);
     return;
   }
   openFile(path);
@@ -1529,7 +1538,7 @@ function showDefMenu(defs, req) {
       el('span', 'def-where', where),
     );
     item.title = where;
-    item.addEventListener('click', () => gotoDefinition(def, req.commit, req.label));
+    item.addEventListener('click', () => gotoDefinition(def, req));
     menu.append(item);
   }
   menu.addEventListener('keydown', (e) => {
@@ -1602,7 +1611,7 @@ $('file-body').addEventListener('click', (e) => {
   const selection = window.getSelection();
   if (selection && !selection.isCollapsed) return;
   const at = fileWordAt(tab, e.clientX, e.clientY);
-  if (at) requestDefinition(tab, at.word, at.line, e.clientX, e.clientY);
+  if (at) requestDefinition(tab, at.word, at.line, at.column, e.clientX, e.clientY);
 });
 
 // Клик мимо списка объявлений его закрывает.

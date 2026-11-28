@@ -1150,6 +1150,7 @@ mod tests {
                 path: "src/main.rs".into(),
                 name: "compute".into(),
                 line: 12,
+                column: 0,
                 commit: String::new(),
             },
         );
@@ -1160,12 +1161,14 @@ mod tests {
                 path,
                 name,
                 line,
+                column,
                 commit,
             } => {
                 assert_eq!(session, "claude:s1");
                 assert_eq!(path, "src/main.rs");
                 assert_eq!(name, "compute");
                 assert_eq!(line, 12);
+                assert_eq!(column, 0);
                 assert!(commit.is_empty());
                 id
             }
@@ -1205,6 +1208,7 @@ mod tests {
                 path: "src/main.rs".into(),
                 name: "a b".into(),
                 line: 1,
+                column: 0,
                 commit: String::new(),
             },
         );

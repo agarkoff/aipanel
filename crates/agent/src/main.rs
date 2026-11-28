@@ -662,6 +662,7 @@ impl Agent {
                 path,
                 name,
                 line,
+                column,
                 commit,
             } => {
                 // Разбор файлов — на диске и в дереве, поэтому в отдельной
@@ -671,8 +672,8 @@ impl Agent {
                 let index = Arc::clone(&self.symbols);
                 tokio::task::spawn_blocking(move || {
                     let found = match cwd.as_deref() {
-                        Some(cwd) if commit.is_empty() => index.find(cwd, &path, &name, line),
-                        Some(cwd) => index.find_at(cwd, &commit, &path, &name, line),
+                        Some(cwd) if commit.is_empty() => index.find(cwd, &path, &name, line, column),
+                        Some(cwd) => index.find_at(cwd, &commit, &path, &name, line, column),
                         None => Err("каталог сессии неизвестен".to_string()),
                     };
                     let msg = match found {
