@@ -1,17 +1,17 @@
 //! Состояние списка сессий: закреплённые сессии и свёрнутые проекты. Хранится на
-//! машине агента (`list.json` в каталоге данных), а не в браузере, поэтому
-//! список выглядит одинаково во всех браузерах и на всех устройствах и
+//! машине агента (`list.json` в общем каталоге памяти панели), а не в браузере,
+//! поэтому список выглядит одинаково во всех браузерах и на всех устройствах и
 //! переживает перезапуск и панели, и агента.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use aipanel_proto::{MAX_CLOSED_PROJECTS, MAX_PINS};
 use serde::{Deserialize, Serialize};
 
-/// Файл состояния списка в каталоге данных агента (`~/.aipanel`; у второго
-/// экземпляра с `--home` — в его каталоге).
+/// Файл состояния списка в общем каталоге памяти панели: он один на машину,
+/// поэтому у копии агента с `--home` закрепы те же, что у основной.
 pub fn path() -> PathBuf {
-    crate::util::aipanel_dir().join("list.json")
+    crate::util::state_dir().join("list.json")
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -26,83 +26,129 @@ struct File {
 
 pub struct Store {
     path: PathBuf,
-    file: File,
 }
 
 impl Store {
-    /// Читает состояние списка. Битый или отсутствующий файл — это пустое
+    /// Готовит состояние списка и, если у копии агента с `--home` остался свой
+    /// файл, сливает его с общим: закрепы, сделанные на телефоне и на
+    /// компьютере, — это один список. Битый или отсутствующий файл — это пустое
     /// состояние: из-за него агент не должен перестать запускаться.
     pub fn open() -> Self {
-        Self::at(path())
+        let path = path();
+        let own = crate::util::aipanel_dir().join("list.json");
+        if own != path {
+            if let Some(theirs) = Self::read(&own) {
+                let mut file = Self::read(&path).unwrap_or_default();
+                merge(&mut file, theirs);
+                if Self::save_to(&path, &file).is_ok() {
+                    crate::util::retire_own(&own);
+                }
+            }
+        }
+        Self { path }
     }
 
+    #[cfg(test)]
     fn at(path: PathBuf) -> Self {
-        let file = std::fs::read_to_string(&path)
+        Self { path }
+    }
+
+    fn read(path: &Path) -> Option<File> {
+        std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str::<File>(&text).ok())
-            .unwrap_or_default();
-        Self { path, file }
+    }
+
+    /// Состояние читается с диска при каждом обращении: файл общий, и его могла
+    /// изменить вторая копия агента, пока эта держала своё в памяти. Файл
+    /// маленький, а это единственный способ не затереть чужой закреп.
+    fn load(&self) -> File {
+        Self::read(&self.path).unwrap_or_default()
     }
 
     /// Закреплённые сессии и свёрнутые проекты — как они лежат в файле.
     pub fn list(&self) -> (Vec<String>, Vec<String>) {
-        (self.file.pins.clone(), self.file.closed.clone())
+        let file = self.load();
+        (file.pins, file.closed)
     }
 
     /// Закрепляет сессию или открепляет её. Свежий закреп встаёт в начало:
     /// порядок закреплённых — порядок закрепления.
     pub fn pin(&mut self, session: &str, on: bool) -> Result<(), String> {
-        let at = self.file.pins.iter().position(|s| s == session);
+        let mut file = self.load();
+        let at = file.pins.iter().position(|s| s == session);
         match (on, at) {
             // Уже закреплена: снимаем со старого места и ставим в начало.
             (true, Some(i)) => {
-                self.file.pins.remove(i);
-                self.file.pins.insert(0, session.to_owned());
+                file.pins.remove(i);
+                file.pins.insert(0, session.to_owned());
             }
             (true, None) => {
-                if self.file.pins.len() >= MAX_PINS {
-                    self.file.pins.pop();
+                if file.pins.len() >= MAX_PINS {
+                    file.pins.pop();
                 }
-                self.file.pins.insert(0, session.to_owned());
+                file.pins.insert(0, session.to_owned());
             }
             (false, Some(i)) => {
-                self.file.pins.remove(i);
+                file.pins.remove(i);
             }
             (false, None) => return Ok(()),
         }
-        self.save()
+        self.save(&file)
     }
 
     /// Сворачивает проект или раскрывает его.
     pub fn collapse(&mut self, project: &str, on: bool) -> Result<(), String> {
-        let at = self.file.closed.iter().position(|p| p == project);
+        let mut file = self.load();
+        let at = file.closed.iter().position(|p| p == project);
         match (on, at) {
             // Уже в нужном состоянии — файл не трогаем.
             (true, Some(_)) | (false, None) => return Ok(()),
             (true, None) => {
-                if self.file.closed.len() >= MAX_CLOSED_PROJECTS {
-                    self.file.closed.remove(0);
+                if file.closed.len() >= MAX_CLOSED_PROJECTS {
+                    file.closed.remove(0);
                 }
-                self.file.closed.push(project.to_owned());
+                file.closed.push(project.to_owned());
             }
             (false, Some(i)) => {
-                self.file.closed.remove(i);
+                file.closed.remove(i);
             }
         }
-        self.save()
+        self.save(&file)
     }
 
-    fn save(&self) -> Result<(), String> {
-        if let Some(dir) = self.path.parent() {
+    fn save(&self, file: &File) -> Result<(), String> {
+        Self::save_to(&self.path, file)
+    }
+
+    fn save_to(path: &Path, file: &File) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
         }
-        let text = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
         // Через временный файл: оборванная запись не оставит половину состояния.
-        let tmp = self.path.with_extension("json.tmp");
+        let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| format!("{}: {e}", self.path.display()))
+        std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
     }
+}
+
+/// Дописывает состояние второй копии агента к общему. Закреп из чужого файла не
+/// теряется; место в списке — сначала общее, потом пришедшее.
+fn merge(file: &mut File, theirs: File) {
+    for pin in theirs.pins {
+        if !file.pins.contains(&pin) {
+            file.pins.push(pin);
+        }
+    }
+    for project in theirs.closed {
+        if !file.closed.contains(&project) {
+            file.closed.push(project);
+        }
+    }
+    file.pins.truncate(MAX_PINS);
+    file.closed.truncate(MAX_CLOSED_PROJECTS);
 }
 
 #[cfg(test)]
@@ -141,6 +187,60 @@ mod tests {
             Store::at(path.clone()).list().0,
             vec!["opencode:b".to_string()]
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn keeps_pins_of_both_agent_copies() {
+        let path = tmp("merge");
+        let mut store = Store::at(path.clone());
+        store.pin("claude:a", true).unwrap();
+        store.pin("opencode:c", true).unwrap();
+        // Файл второй копии агента с `--home`: закрепы общие, но часть из них
+        // сделана там. Слияние не должно потерять ни один.
+        let mut file = store.load();
+        merge(
+            &mut file,
+            File {
+                pins: vec!["opencode:b".into(), "claude:a".into()],
+                closed: vec!["dir:d:\\work".into()],
+            },
+        );
+        store.save(&file).unwrap();
+        assert_eq!(
+            store.list(),
+            (
+                vec![
+                    "opencode:c".to_string(),
+                    "claude:a".to_string(),
+                    "opencode:b".to_string()
+                ],
+                vec!["dir:d:\\work".to_string()]
+            )
+        );
+    }
+
+    #[test]
+    fn two_agent_copies_share_one_list() {
+        let path = tmp("two");
+        // Две копии агента на одной машине: у каждой свой Store, файл общий.
+        let mut first = Store::at(path.clone());
+        let mut second = Store::at(path.clone());
+        first.pin("claude:a", true).unwrap();
+        second.pin("opencode:b", true).unwrap();
+        first.pin("claude:c", true).unwrap();
+        // Ни один закреп не потерян: правка всегда идёт поверх файла, а не
+        // поверх того, что копия прочитала при запуске.
+        assert_eq!(
+            second.list().0,
+            vec![
+                "claude:c".to_string(),
+                "opencode:b".to_string(),
+                "claude:a".to_string()
+            ]
+        );
+        first.collapse("dir:d:\\work", true).unwrap();
+        assert_eq!(second.list().1, vec!["dir:d:\\work".to_string()]);
         let _ = std::fs::remove_file(&path);
     }
 

@@ -84,31 +84,37 @@ struct Agent {
     /// Идущие вложения: id команды -> очередь писателю. Части пишет отдельная
     /// задача, поэтому порядок сохраняется, а диск не задерживает сообщения.
     uploads: Mutex<HashMap<String, mpsc::Sender<attach::Job>>>,
-    /// Избранные сообщения сессий: файл `favorites.json` в каталоге агента.
+    /// Избранные сообщения сессий: файл `favorites.json` в общем каталоге памяти
+    /// панели.
     favorites: Mutex<favorites::Store>,
-    /// Недописанные сообщения сессий: файл `drafts.json` в каталоге агента.
-    /// Хранятся у агента, поэтому черновик общий для всех устройств.
+    /// Недописанные сообщения сессий: файл `drafts.json` в общем каталоге памяти
+    /// панели. Хранятся у агента, поэтому черновик общий для всех устройств.
     drafts: Mutex<drafts::Store>,
     /// Параметры окна «Новая сессия» — последний инструмент, модель каждого и
-    /// недавние модели: файл `launch.json` в каталоге агента. Тоже общие для всех
-    /// устройств.
+    /// недавние модели: файл `launch.json` в общем каталоге памяти панели. Тоже
+    /// общие для всех устройств.
     launch: Mutex<launch::Store>,
-    /// Закреплённые сессии и свёрнутые проекты: файл `list.json` в каталоге
-    /// агента. Тоже общие для всех устройств.
+    /// Закреплённые сессии и свёрнутые проекты: файл `list.json` в общем
+    /// каталоге памяти панели. Тоже общие для всех устройств.
     liststate: Mutex<liststate::Store>,
-    /// Состояние правой панели файлов: файл `files.json` в каталоге агента.
-    /// Тоже общее для всех устройств.
+    /// Отпечаток `list.json` на момент, когда это состояние ушло на сервер: по
+    /// нему видно, что закрепы изменила вторая копия агента с той же памятью.
+    list_stamp: Mutex<util::Stamp>,
+    /// Состояние правой панели файлов: файл `files.json` в общем каталоге памяти
+    /// панели. Тоже общее для всех устройств.
     files: Mutex<files::state::Store>,
-    /// Состояние нижней панели Git: файл `git.json` в каталоге агента. Тоже
-    /// общее для всех устройств.
+    /// Состояние нижней панели Git: файл `git.json` в общем каталоге памяти
+    /// панели. Тоже общее для всех устройств.
     git: Mutex<git::state::Store>,
-    /// Системные значки типов файлов: `icons.json` в каталоге агента. Значок
-    /// зависит от типа, поэтому хранится по ключу и спрашивается один раз.
+    /// Системные значки типов файлов: `icons.json` в общем каталоге памяти
+    /// панели. Значок зависит от типа, поэтому хранится по ключу и спрашивается
+    /// один раз.
     icons: Mutex<icons::Store>,
     /// Подписки устройств на push-уведомления: файл `push.json` в каталоге агента.
     push: Mutex<push::Store>,
     /// Место чтения: положение прокрутки списка сессий и ленты каждой сессии.
-    /// Файл `scroll.json` в каталоге агента. Тоже общее для всех устройств.
+    /// Файл `scroll.json` в общем каталоге памяти панели. Тоже общее для всех
+    /// устройств.
     scroll: Mutex<scroll::Store>,
     /// Голосовой ввод: распознавание записи на этой машине.
     voice: voice::Voice,
@@ -490,13 +496,14 @@ impl Agent {
                 });
             }
             ServerMsg::LaunchState { id } => {
-                // Файл маленький и уже прочитан при запуске: отвечаем сразу.
+                // Файл маленький и читается с диска: его могла обновить вторая
+                // копия агента, поэтому помнить прочитанное в памяти нельзя.
                 let store = self.launch.lock().unwrap();
                 let _ = self.out.send(AgentMsg::LaunchState {
                     id,
-                    tool: store.tool().to_owned(),
-                    claude: store.model("claude").to_owned(),
-                    opencode: store.model("opencode").to_owned(),
+                    tool: store.tool(),
+                    claude: store.model("claude"),
+                    opencode: store.model("opencode"),
                 });
             }
             ServerMsg::Dirs { id, path } => {
@@ -1175,7 +1182,7 @@ impl Agent {
                 .launch
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            store.model_for_new(tool).to_owned()
+            store.model_for_new(tool)
         };
         target
             .start_with_prompt(&cwd, Some(&text), model.as_str())
@@ -1333,6 +1340,20 @@ async fn scanner(agent: Arc<Agent>) {
                     sessions: list.clone(),
                 });
                 last = list;
+            }
+            // Память панели на машине общая, и закрепы могла изменить вторая
+            // копия агента. Заметить это нужно здесь: сервер и браузеры иначе
+            // останутся со старым закрепом до следующего нажатия у нас.
+            let stamp = util::Stamp::of(&liststate::path());
+            let changed = {
+                let mut seen = agent.list_stamp.lock().unwrap();
+                let changed = *seen != stamp;
+                *seen = stamp;
+                changed
+            };
+            if changed {
+                let (pins, closed) = agent.liststate.lock().unwrap().list();
+                let _ = agent.out.send(AgentMsg::SessionList { pins, closed });
             }
         }
         tokio::select! {
@@ -1724,6 +1745,7 @@ async fn run(cfg: Config) {
         drafts: Mutex::new(drafts::Store::open()),
         launch: Mutex::new(launch::Store::open()),
         liststate: Mutex::new(liststate::Store::open()),
+        list_stamp: Mutex::new(util::Stamp::of(&liststate::path())),
         files: Mutex::new(files::state::Store::open()),
         git: Mutex::new(git::state::Store::open()),
         icons: Mutex::new(icons::Store::open()),

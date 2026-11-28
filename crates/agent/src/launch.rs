@@ -1,21 +1,24 @@
 //! Параметры окна «Новая сессия»: последний выбранный инструмент, модель каждого
-//! инструмента и недавние модели для подсказки. Хранятся в каталоге агента
-//! (`launch.json`), а не в браузере: список opencode зависит от машины и
+//! инструмента и недавние модели для подсказки. Хранятся в общем каталоге памяти
+//! панели (`launch.json`), а не в браузере: список opencode зависит от машины и
 //! провайдеров, у Claude Code это алиасы CLI, и на телефоне должно подставляться
 //! то же, что на компьютере, — открытой сессии, от которой можно взять
 //! инструмент, там обычно нет. Модель запуска берёт и продолжение сессии в другом
 //! инструменте: это тот же выбор, что человек видит в окне, а не умолчание
 //! инструмента.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use aipanel_proto::MAX_MODEL_RECENTS;
 use serde::{Deserialize, Serialize};
 
-/// Файл в каталоге данных агента (`~/.aipanel`; у второго экземпляра с
-/// `--home` — в его каталоге).
+/// Файл в общем каталоге памяти панели: он один на машину, поэтому окно запуска
+/// открывается с тем же выбором на телефоне и на компьютере.
 pub fn path() -> PathBuf {
-    crate::util::aipanel_dir().join("launch.json")
+    crate::util::state_dir().join("launch.json")
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -34,38 +37,62 @@ struct File {
 
 pub struct Store {
     path: PathBuf,
-    file: File,
 }
 
 impl Store {
-    /// Читает файл из каталога агента. Битый или отсутствующий — это пустые
-    /// недавние: из-за него агент не должен перестать запускаться, а окно —
-    /// открываться.
+    /// Читает параметры запуска из общего каталога и, если у копии агента с
+    /// `--home` остался свой файл, сливает его с общим. Битый или отсутствующий —
+    /// это пустые недавние: из-за него агент не должен перестать запускаться, а
+    /// окно — открываться.
     pub fn open() -> Self {
-        Self::at(path())
+        let path = path();
+        let own = crate::util::aipanel_dir().join("launch.json");
+        if own != path {
+            if let Some(theirs) = Self::read(&own) {
+                let mut file = Self::read(&path).unwrap_or_default();
+                merge(&mut file, theirs);
+                if Self::save_to(&path, &file).is_ok() {
+                    crate::util::retire_own(&own);
+                }
+            }
+        }
+        Self { path }
     }
 
+    #[cfg(test)]
     fn at(path: PathBuf) -> Self {
-        let file = std::fs::read_to_string(&path)
+        Self { path }
+    }
+
+    fn read(path: &Path) -> Option<File> {
+        std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str::<File>(&text).ok())
-            .unwrap_or_default();
-        Self { path, file }
+    }
+
+    /// Выбор читается с диска при каждом обращении: файл общий, и его могла
+    /// изменить вторая копия агента, пока эта держала своё в памяти.
+    fn load(&self) -> File {
+        Self::read(&self.path).unwrap_or_default()
     }
 
     /// Недавние модели инструмента, свежие впереди.
     pub fn recents(&self, tool: &str) -> Vec<String> {
-        self.file.recents.get(tool).cloned().unwrap_or_default()
+        self.load().recents.get(tool).cloned().unwrap_or_default()
     }
 
     /// Последний выбранный инструмент; пусто — новых сессий ещё не запускали.
-    pub fn tool(&self) -> &str {
-        &self.file.tool
+    pub fn tool(&self) -> String {
+        self.load().tool
     }
 
     /// Модель, которой последний раз запускали сессию `tool`.
-    pub fn model(&self, tool: &str) -> &str {
-        self.file.models.get(tool).map_or("", String::as_str)
+    pub fn model(&self, tool: &str) -> String {
+        self.load()
+            .models
+            .get(tool)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Модель для новой сессии `tool`: последняя, которой запускали сессию этого
@@ -75,16 +102,16 @@ impl Store {
     ///
     /// Модели хранятся по инструменту, поэтому последняя модель Claude никогда не
     /// уйдёт в opencode: у каждого свой ключ, и подстановка из другого не берётся.
-    pub fn model_for_new(&self, tool: &str) -> &str {
-        let launched = self.model(tool);
-        if !launched.is_empty() {
-            return launched;
+    pub fn model_for_new(&self, tool: &str) -> String {
+        let file = self.load();
+        if let Some(model) = file.models.get(tool) {
+            return model.clone();
         }
-        self.file
-            .recents
+        file.recents
             .get(tool)
             .and_then(|list| list.first())
-            .map_or("", String::as_str)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Запоминает, чем запустили новую сессию: инструмент, его модель и место
@@ -94,12 +121,13 @@ impl Store {
         if tool.is_empty() {
             return Ok(());
         }
-        tool.clone_into(&mut self.file.tool);
+        let mut file = self.load();
+        tool.clone_into(&mut file.tool);
         if !model.is_empty() {
-            self.file.models.insert(tool.to_owned(), model.to_owned());
-            self.note_recent(tool, model);
+            file.models.insert(tool.to_owned(), model.to_owned());
+            note_recent(&mut file, tool, model);
         }
-        self.save()
+        self.save(&file)
     }
 
     /// Модель использовали, но сессию не запускали — переключили у открытой.
@@ -108,30 +136,55 @@ impl Store {
         if tool.is_empty() || model.is_empty() {
             return Ok(());
         }
-        self.note_recent(tool, model);
-        self.save()
+        let mut file = self.load();
+        note_recent(&mut file, tool, model);
+        self.save(&file)
     }
 
-    /// Свежая модель встаёт в начало, повтор не дублируется, хвост обрезается:
-    /// это подсказка, а не история.
-    fn note_recent(&mut self, tool: &str, model: &str) {
-        let list = self.file.recents.entry(tool.to_owned()).or_default();
-        list.retain(|v| v != model);
-        list.insert(0, model.to_owned());
-        list.truncate(MAX_MODEL_RECENTS);
+    fn save(&self, file: &File) -> Result<(), String> {
+        Self::save_to(&self.path, file)
     }
 
-    fn save(&self) -> Result<(), String> {
-        if let Some(dir) = self.path.parent() {
+    fn save_to(path: &Path, file: &File) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
         }
-        let text = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
         // Через временный файл: оборванная запись не оставит половину файла.
-        let tmp = self.path.with_extension("json.tmp");
+        let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| format!("{}: {e}", self.path.display()))
+        std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
     }
+}
+
+/// Дописывает выбор второй копии агента: модели и недавние обеих копий — один
+/// список, а инструмент остаётся тем, что выбран в общем файле.
+fn merge(file: &mut File, theirs: File) {
+    if file.tool.is_empty() {
+        file.tool = theirs.tool;
+    }
+    for (tool, model) in theirs.models {
+        file.models.entry(tool).or_insert(model);
+    }
+    for (tool, recents) in theirs.recents {
+        let list = file.recents.entry(tool).or_default();
+        for model in recents {
+            if !list.contains(&model) {
+                list.push(model);
+            }
+        }
+        list.truncate(MAX_MODEL_RECENTS);
+    }
+}
+
+/// Свежая модель встаёт в начало, повтор не дублируется, хвост обрезается:
+/// это подсказка, а не история.
+fn note_recent(file: &mut File, tool: &str, model: &str) {
+    let list = file.recents.entry(tool.to_owned()).or_default();
+    list.retain(|v| v != model);
+    list.insert(0, model.to_owned());
+    list.truncate(MAX_MODEL_RECENTS);
 }
 
 #[cfg(test)]
@@ -172,7 +225,7 @@ mod tests {
         let again = Store::at(path.clone());
         assert_eq!(
             (again.tool(), again.model("opencode")),
-            ("claude", "openai/gpt-6")
+            ("claude".to_string(), "openai/gpt-6".to_string())
         );
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"openai/gpt-6\""), "{text}");
@@ -188,7 +241,10 @@ mod tests {
         assert_eq!(store.model("claude"), "opus");
         // Пустой инструмент ничего не меняет.
         store.remember("", "haiku").unwrap();
-        assert_eq!((store.tool(), store.model("claude")), ("claude", "opus"));
+        assert_eq!(
+            (store.tool(), store.model("claude")),
+            ("claude".to_string(), "opus".to_string())
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -270,6 +326,32 @@ mod tests {
         store.note("", "openai/gpt-5").unwrap();
         store.note("opencode", "").unwrap();
         assert_eq!(store.recents("opencode"), vec!["openai/gpt-6"]);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn merge_keeps_models_of_both_copies() {
+        let path = tmp("merge");
+        let mut store = Store::at(path.clone());
+        store.note("claude", "model-a").unwrap();
+        // У копии с `--home` свой выбор инструмента и свои недавние модели:
+        // общий выбор сильнее, а недавние складываются.
+        let mut file = store.load();
+        merge(
+            &mut file,
+            File {
+                tool: "opencode".into(),
+                models: [("opencode".to_string(), "openai/gpt-6".to_string())].into(),
+                recents: [(
+                    "claude".to_string(),
+                    vec!["model-a".to_string(), "model-b".to_string()],
+                )]
+                .into(),
+            },
+        );
+        store.save(&file).unwrap();
+        assert_eq!(store.recents("claude"), vec!["model-a", "model-b"]);
+        assert_eq!(store.model("opencode"), "openai/gpt-6");
         let _ = std::fs::remove_file(&path);
     }
 }

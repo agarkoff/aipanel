@@ -1,17 +1,20 @@
 //! Место чтения: где остановилась прокрутка списка сессий и ленты каждой
-//! сессии. Хранится в каталоге агента (`scroll.json`), а не в браузере: тогда
-//! сессия открывается там, где её читали, и по ссылке, и после перезапуска
-//! панели, и с другого устройства.
+//! сессии. Хранится в общем каталоге памяти панели (`scroll.json`), а не в
+//! браузере: тогда сессия открывается там, где её читали, и по ссылке, и после
+//! перезапуска панели, и с другого устройства.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use aipanel_proto::{ScrollPos, MAX_SCROLLS};
 use serde::{Deserialize, Serialize};
 
-/// Файл в каталоге данных агента (`~/.aipanel`; у второго экземпляра с
-/// `--home` — в его каталоге).
+/// Файл в общем каталоге памяти панели: он один на машину, поэтому место чтения
+/// одинаково на телефоне и на компьютере.
 pub fn path() -> PathBuf {
-    crate::util::aipanel_dir().join("scroll.json")
+    crate::util::state_dir().join("scroll.json")
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -35,55 +38,75 @@ struct Saved {
 
 pub struct Store {
     path: PathBuf,
-    file: File,
 }
 
 impl Store {
+    /// Готовит место чтения и, если у копии агента с `--home` остался свой файл,
+    /// сливает его с общим по времени: где читали позже, там и остановились.
     /// Битый или отсутствующий файл — это пустое место чтения: из-за него агент
     /// не должен перестать запускаться, а сессия — открываться.
     pub fn open() -> Self {
-        Self::at(path())
+        let path = path();
+        let own = crate::util::aipanel_dir().join("scroll.json");
+        if own != path {
+            if let Some(theirs) = Self::read(&own) {
+                let mut file = Self::read(&path).unwrap_or_default();
+                merge(&mut file, theirs);
+                if Self::save_to(&path, &file).is_ok() {
+                    crate::util::retire_own(&own);
+                }
+            }
+        }
+        Self { path }
     }
 
+    #[cfg(test)]
     fn at(path: PathBuf) -> Self {
-        let file = std::fs::read_to_string(&path)
+        Self { path }
+    }
+
+    fn read(path: &Path) -> Option<File> {
+        std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str::<File>(&text).ok())
-            .unwrap_or_default();
-        Self { path, file }
+    }
+
+    /// Место чтения читается с диска при каждом обращении: файл общий, и его
+    /// могла изменить вторая копия агента, пока эта держала своё в памяти.
+    fn load(&self) -> File {
+        Self::read(&self.path).unwrap_or_default()
     }
 
     /// Место в списке сессий и время его записи.
     pub fn list(&self) -> Option<(ScrollPos, i64)> {
-        self.file.list.as_ref().map(|s| (s.pos.clone(), s.ts))
+        self.load().list.map(|s| (s.pos, s.ts))
     }
 
     /// Место чтения ленты сессии; `None` — сессию ещё не читали.
     pub fn session(&self, session: &str) -> Option<ScrollPos> {
-        self.file.sessions.get(session).map(|s| s.pos.clone())
+        self.load().sessions.get(session).map(|s| s.pos.clone())
     }
 
     /// Запоминает место в списке и сохраняет файл. Более старое место
     /// игнорируется: его мог прислать агент, который был не в сети, пока список
     /// прокручивали на другом устройстве.
     pub fn set_list(&mut self, pos: ScrollPos, ts: i64) -> Result<(), String> {
-        if self.file.list.as_ref().is_some_and(|s| s.ts > ts) {
+        let mut file = self.load();
+        if file.list.as_ref().is_some_and(|s| s.ts > ts) {
             return Ok(());
         }
-        self.file.list = Some(Saved { pos, ts });
-        self.save()
+        file.list = Some(Saved { pos, ts });
+        self.save(&file)
     }
 
     /// Запоминает место чтения ленты сессии и сохраняет файл.
     pub fn set_session(&mut self, session: &str, pos: ScrollPos, ts: i64) -> Result<(), String> {
-        self.file
-            .sessions
-            .insert(session.to_owned(), Saved { pos, ts });
+        let mut file = self.load();
+        file.sessions.insert(session.to_owned(), Saved { pos, ts });
         // Давно не тронутые места вытесняются: панель открывает всё новые
         // сессии, а файл не должен расти бесконечно.
-        while self.file.sessions.len() > MAX_SCROLLS {
-            let Some(oldest) = self
-                .file
+        while file.sessions.len() > MAX_SCROLLS {
+            let Some(oldest) = file
                 .sessions
                 .iter()
                 .min_by_key(|(_, s)| s.ts)
@@ -91,28 +114,51 @@ impl Store {
             else {
                 break;
             };
-            self.file.sessions.remove(&oldest);
+            file.sessions.remove(&oldest);
         }
-        self.save()
+        self.save(&file)
     }
 
     /// Сессию удалили: её место чтения больше некуда возвращать.
     pub fn remove_session(&mut self, session: &str) {
-        if self.file.sessions.remove(session).is_some() {
-            let _ = self.save();
+        let mut file = self.load();
+        if file.sessions.remove(session).is_some() {
+            let _ = self.save(&file);
         }
     }
 
-    fn save(&self) -> Result<(), String> {
-        if let Some(dir) = self.path.parent() {
+    fn save(&self, file: &File) -> Result<(), String> {
+        Self::save_to(&self.path, file)
+    }
+
+    fn save_to(path: &Path, file: &File) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
         }
-        let text = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
         // Через временный файл: оборванная запись не оставит половину состояния.
-        let tmp = self.path.with_extension("json.tmp");
+        let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| format!("{}: {e}", self.path.display()))
+        std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+/// Оставляет более позднее место чтения — и у списка, и у каждой сессии.
+fn merge(file: &mut File, theirs: File) {
+    if let Some(saved) = theirs.list {
+        if file.list.as_ref().is_none_or(|own| own.ts <= saved.ts) {
+            file.list = Some(saved);
+        }
+    }
+    for (session, saved) in theirs.sessions {
+        if file
+            .sessions
+            .get(&session)
+            .is_none_or(|own| own.ts <= saved.ts)
+        {
+            file.sessions.insert(session, saved);
+        }
     }
 }
 
@@ -204,6 +250,49 @@ mod tests {
         assert!(Store::at(path.clone())
             .session(&format!("claude:{}", MAX_SCROLLS + 4))
             .is_some());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn merge_keeps_the_place_read_later() {
+        let path = tmp("merge");
+        let mut store = Store::at(path.clone());
+        store
+            .set_session("claude:a", pos("own-a", 0.0, 10.0), 100)
+            .unwrap();
+        let mut file = store.load();
+        merge(
+            &mut file,
+            File {
+                list: Some(Saved {
+                    pos: pos("list-copy", 0.0, 5.0),
+                    ts: 50,
+                }),
+                sessions: [
+                    (
+                        "claude:a".into(),
+                        Saved {
+                            pos: pos("their-a", 0.0, 99.0),
+                            ts: 60,
+                        },
+                    ),
+                    (
+                        "claude:b".into(),
+                        Saved {
+                            pos: pos("their-b", 0.0, 7.0),
+                            ts: 60,
+                        },
+                    ),
+                ]
+                .into(),
+            },
+        );
+        store.save(&file).unwrap();
+        // У списка общего места не было — берём место копии; у сессии `a`
+        // позднее место уже в общем файле, и оно остаётся.
+        assert_eq!(store.list().unwrap().0.id, "list-copy");
+        assert_eq!(store.session("claude:a").unwrap().id, "own-a");
+        assert_eq!(store.session("claude:b").unwrap().id, "their-b");
         let _ = std::fs::remove_file(&path);
     }
 }

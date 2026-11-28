@@ -31,8 +31,8 @@ pub fn valid_key(key: &str) -> bool {
     aipanel_proto::valid_file_icon_key(key)
 }
 
-/// Значки, которые уже добыли: в памяти и в `icons.json` каталога агента.
-/// На диске — чтобы после перезапуска не спрашивать оболочку заново.
+/// Значки, которые уже добыли: в памяти и в `icons.json` общего каталога памяти
+/// панели. На диске — чтобы после перезапуска не спрашивать оболочку заново.
 pub struct Store {
     path: PathBuf,
     icons: HashMap<String, String>,
@@ -46,7 +46,7 @@ struct File {
 
 impl Store {
     pub fn open() -> Self {
-        Self::at(crate::util::aipanel_dir().join("icons.json"))
+        Self::at(crate::util::state_file("icons.json"))
     }
 
     fn at(path: PathBuf) -> Self {

@@ -85,8 +85,69 @@ pub fn window_reports_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// Каталог памяти панели (`~/.aipanel`): закрепы и свёрнутые проекты, избранное,
+/// черновики, место чтения, параметры запуска, состояние панелей файлов и Git.
+///
+/// Он один на пользователя и машину и не зависит от `--home`: вторая копия
+/// агента видит те же сессии того же компьютера, и телефон с компьютером должны
+/// показывать одно и то же. Своими у копии остаются конфиг, лог, pid и модель
+/// голоса — то, что относится к её собственной работе, а не к панели.
+pub fn state_dir() -> PathBuf {
+    // Отдельный каталог памяти панели — для проверок и для второй копии, которой
+    // нужна своя память: `AIPANEL_STATE`.
+    if let Some(dir) = std::env::var_os("AIPANEL_STATE") {
+        return PathBuf::from(dir);
+    }
+    let home = home_dir();
+    if home.as_os_str().is_empty() {
+        // Домашнего каталога не знаем — общего места нет, живём в своём.
+        return aipanel_dir();
+    }
+    home.join(".aipanel")
+}
+
+/// Файл памяти панели в общем каталоге. Если в общем его ещё нет, а у копии с
+/// `--home` он есть, файл переезжает туда: при первом запуске после обновления
+/// память остаётся прежней, а копии больше не расходятся.
+pub fn state_file(name: &str) -> PathBuf {
+    let shared = state_dir().join(name);
+    let own = aipanel_dir().join(name);
+    if own != shared && !shared.exists() && own.exists() {
+        // Каталог общего файла может быть ещё не создан: `rename` через границу
+        // томов не работает, тогда копируем.
+        if let Some(dir) = shared.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::rename(&own, &shared).or_else(|_| std::fs::copy(&own, &shared).map(|_| ()));
+    }
+    shared
+}
+
+/// Откладывает файл копии, содержимое которого уже слито с общим: повторно он
+/// читаться не должен, но и терять его незачем — рядом остаётся `.old`.
+pub fn retire_own(path: &std::path::Path) {
+    let _ = std::fs::rename(path, path.with_extension("json.old"));
+}
+
+/// Отпечаток файла: время изменения и размер. По нему видно, что файл переписали
+/// снаружи, не читая его целиком: память панели на машине общая, и её меняет не
+/// только этот агент.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stamp(Option<(SystemTime, u64)>);
+
+impl Stamp {
+    /// Отпечаток файла; у отсутствующего он пустой.
+    pub fn of(path: &Path) -> Self {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return Self(None);
+        };
+        Self(meta.modified().ok().map(|time| (time, meta.len())))
+    }
+}
+
 /// Переопределяет каталог данных (флаг `--home`). Нужен второму экземпляру
-/// агента, чтобы его состояние, лог и pid не пересекались с основным.
+/// агента, чтобы его конфиг, лог и pid не пересекались с основным; память
+/// панели у копий общая (см. `state_dir`).
 pub fn set_aipanel_dir(dir: PathBuf) {
     let _ = HOME_OVERRIDE.set(dir);
 }

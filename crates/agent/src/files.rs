@@ -147,14 +147,14 @@ fn join(rel: &str, name: &str) -> String {
     }
 }
 
-/// Состояние правой панели файлов. Хранится у агента (`files.json` в каталоге
-/// данных), а не в браузере, поэтому панель выглядит одинаково во всех
-/// браузерах и на всех устройствах и переживает перезапуск.
+/// Состояние правой панели файлов. Хранится у агента (`files.json` в общем
+/// каталоге памяти панели), а не в браузере, поэтому панель выглядит одинаково
+/// во всех браузерах и на всех устройствах и переживает перезапуск.
 pub mod state {
     use super::{Deserialize, FilesState, PathBuf, Serialize};
 
     pub fn path() -> PathBuf {
-        crate::util::aipanel_dir().join("files.json")
+        crate::util::state_file("files.json")
     }
 
     #[derive(Default, Deserialize, Serialize)]
@@ -167,7 +167,6 @@ pub mod state {
 
     pub struct Store {
         path: PathBuf,
-        file: File,
     }
 
     impl Store {
@@ -178,38 +177,45 @@ pub mod state {
         }
 
         pub(crate) fn at(path: PathBuf) -> Self {
-            let file = std::fs::read_to_string(&path)
+            Self { path }
+        }
+
+        /// Состояние читается с диска при каждом обращении: файл общий, и его
+        /// могла изменить вторая копия агента, пока эта держала своё в памяти.
+        fn read(&self) -> File {
+            std::fs::read_to_string(&self.path)
                 .ok()
                 .and_then(|text| serde_json::from_str::<File>(&text).ok())
-                .unwrap_or_default();
-            Self { path, file }
+                .unwrap_or_default()
         }
 
         pub fn state(&self) -> FilesState {
+            let file = self.read();
             FilesState {
-                open: self.file.open,
-                pinned: self.file.pinned,
+                open: file.open,
+                pinned: file.pinned,
             }
         }
 
         /// Сохраняет состояние. Неизменённое не пишется: панель шлёт состояние
         /// на каждое нажатие, а диск должен отдыхать.
         pub fn set(&mut self, state: FilesState) -> Result<bool, String> {
-            if state.open == self.file.open && state.pinned == self.file.pinned {
+            let mut file = self.read();
+            if state.open == file.open && state.pinned == file.pinned {
                 return Ok(false);
             }
-            self.file.open = state.open;
-            self.file.pinned = state.pinned;
-            self.save()?;
+            file.open = state.open;
+            file.pinned = state.pinned;
+            self.save(&file)?;
             Ok(true)
         }
 
-        fn save(&self) -> Result<(), String> {
+        fn save(&self, file: &File) -> Result<(), String> {
             if let Some(dir) = self.path.parent() {
                 std::fs::create_dir_all(dir)
                     .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
             }
-            let text = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
+            let text = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
             let tmp = self.path.with_extension("json.tmp");
             std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
             std::fs::rename(&tmp, &self.path).map_err(|e| format!("{}: {e}", self.path.display()))

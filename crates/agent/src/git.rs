@@ -572,13 +572,13 @@ fn detail_error(stderr: &str, cwd: &str) -> String {
     friendly(stderr, cwd)
 }
 
-/// Состояние нижней панели Git. Хранится у агента (`git.json` в каталоге
-/// данных), а не в браузере: панель стоит одинаково на всех устройствах.
+/// Состояние нижней панели Git. Хранится у агента (`git.json` в общем каталоге
+/// памяти панели), а не в браузере: панель стоит одинаково на всех устройствах.
 pub mod state {
     use super::{Deserialize, GitState, PathBuf, Serialize};
 
     pub fn path() -> PathBuf {
-        crate::util::aipanel_dir().join("git.json")
+        crate::util::state_file("git.json")
     }
 
     #[derive(Default, Deserialize, Serialize)]
@@ -595,7 +595,6 @@ pub mod state {
 
     pub struct Store {
         path: PathBuf,
-        file: File,
     }
 
     impl Store {
@@ -606,17 +605,23 @@ pub mod state {
         }
 
         pub(crate) fn at(path: PathBuf) -> Self {
-            let file = std::fs::read_to_string(&path)
+            Self { path }
+        }
+
+        /// Состояние читается с диска при каждом обращении: файл общий, и его
+        /// могла изменить вторая копия агента, пока эта держала своё в памяти.
+        fn read(&self) -> File {
+            std::fs::read_to_string(&self.path)
                 .ok()
                 .and_then(|text| serde_json::from_str::<File>(&text).ok())
-                .unwrap_or_default();
-            Self { path, file }
+                .unwrap_or_default()
         }
 
         pub fn state(&self) -> GitState {
+            let file = self.read();
             GitState {
-                width: self.file.width,
-                sessions: self.file.sessions.clone(),
+                width: file.width,
+                sessions: file.sessions,
             }
         }
 
@@ -625,7 +630,8 @@ pub mod state {
         /// нажатие, а диск должен отдыхать.
         pub fn set(&mut self, session: &str, open: bool, width: u32) -> Result<bool, String> {
             let width = width.min(aipanel_proto::MAX_GIT_WIDTH);
-            let mut sessions = self.file.sessions.clone();
+            let mut file = self.read();
+            let mut sessions = file.sessions.clone();
             sessions.retain(|s| s != session);
             if open && !session.is_empty() {
                 sessions.push(session.to_owned());
@@ -635,31 +641,32 @@ pub mod state {
                 let extra = sessions.len() - aipanel_proto::MAX_GIT_SESSIONS;
                 sessions.drain(0..extra);
             }
-            if sessions == self.file.sessions && width == self.file.width {
+            if sessions == file.sessions && width == file.width {
                 return Ok(false);
             }
-            self.file.sessions = sessions;
-            self.file.width = width;
-            self.save()?;
+            file.sessions = sessions;
+            file.width = width;
+            self.save(&file)?;
             Ok(true)
         }
 
         /// Удалённая сессия не должна оставаться в состоянии открытой.
         pub fn remove_session(&mut self, session: &str) -> Result<bool, String> {
-            if !self.file.sessions.iter().any(|s| s == session) {
+            let mut file = self.read();
+            if !file.sessions.iter().any(|s| s == session) {
                 return Ok(false);
             }
-            self.file.sessions.retain(|s| s != session);
-            self.save()?;
+            file.sessions.retain(|s| s != session);
+            self.save(&file)?;
             Ok(true)
         }
 
-        fn save(&self) -> Result<(), String> {
+        fn save(&self, file: &File) -> Result<(), String> {
             if let Some(dir) = self.path.parent() {
                 std::fs::create_dir_all(dir)
                     .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
             }
-            let text = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
+            let text = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
             let tmp = self.path.with_extension("json.tmp");
             std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
             std::fs::rename(&tmp, &self.path).map_err(|e| format!("{}: {e}", self.path.display()))

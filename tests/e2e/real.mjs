@@ -324,7 +324,12 @@ enabled = false
 `,
     'utf8',
   );
-  start('агент', path.join(BIN, `aipanel-agent${EXE}`), ['--config', cfg, '--home', stateHome], {});
+  start('агент', path.join(BIN, `aipanel-agent${EXE}`), ['--config', cfg, '--home', stateHome], {
+    // Память панели (закрепы, черновики, место чтения) по умолчанию общая на
+    // машину (`~/.aipanel`); проверка уводит её в свой каталог, чтобы не трогать
+    // настоящие данные.
+    AIPANEL_STATE: stateHome,
+  });
 
   // ---------------------------------------------------------------- браузер
   const profile = path.join(tmp, 'chrome');

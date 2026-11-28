@@ -1,16 +1,19 @@
-//! Избранные сообщения сессий: хранятся на машине агента, рядом с его
-//! состоянием (`favorites.json` в каталоге данных), а не в браузере. Поэтому
-//! они общие для всех вкладок и устройств и переживают перезапуск панели.
+//! Избранные сообщения сессий: хранятся на машине агента, в общем каталоге
+//! памяти панели (`favorites.json`), а не в браузере. Поэтому они общие для всех
+//! вкладок, устройств и копий агента и переживают перезапуск панели.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use aipanel_proto::{Favorite, MAX_FAVORITES, MAX_FAVORITE_TEXT};
 use serde::{Deserialize, Serialize};
 
-/// Файл избранного в каталоге данных агента (`~/.aipanel`; у второго экземпляра
-/// с `--home` — в его каталоге).
+/// Файл избранного в общем каталоге памяти панели: он один на машину, поэтому
+/// у копии агента с `--home` избранное то же, что у основной.
 pub fn path() -> PathBuf {
-    crate::util::aipanel_dir().join("favorites.json")
+    crate::util::state_dir().join("favorites.json")
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -24,22 +27,43 @@ struct File {
 
 pub struct Store {
     path: PathBuf,
-    file: File,
 }
 
 impl Store {
-    /// Читает избранное из каталога агента. Битый или отсутствующий файл — это
-    /// пустой список: из-за него агент не должен перестать запускаться.
+    /// Готовит избранное и, если у копии агента с `--home` остался свой файл,
+    /// сливает его с общим: избранное, отложенное на телефоне, должно быть видно
+    /// на компьютере. Битый или отсутствующий файл — это пустой список: из-за
+    /// него агент не должен перестать запускаться.
     pub fn open() -> Self {
-        Self::at(path())
+        let path = path();
+        let own = crate::util::aipanel_dir().join("favorites.json");
+        if own != path {
+            if let Some(theirs) = Self::read(&own) {
+                let mut file = Self::read(&path).unwrap_or_default();
+                merge(&mut file, theirs);
+                if Self::save_to(&path, &file).is_ok() {
+                    crate::util::retire_own(&own);
+                }
+            }
+        }
+        Self { path }
     }
 
+    #[cfg(test)]
     fn at(path: PathBuf) -> Self {
-        let file = std::fs::read_to_string(&path)
+        Self { path }
+    }
+
+    fn read(path: &Path) -> Option<File> {
+        std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str::<File>(&text).ok())
-            .unwrap_or_default();
-        Self { path, file }
+    }
+
+    /// Избранное читается с диска при каждом обращении: файл общий, и его могла
+    /// изменить вторая копия агента, пока эта держала своё в памяти.
+    fn load(&self) -> File {
+        Self::read(&self.path).unwrap_or_default()
     }
 
     /// Избранное сессии по времени сообщения: старые сверху, как в ленте.
@@ -47,14 +71,16 @@ impl Store {
     /// читаться как переписка. Сообщения без времени — в конце: их место
     /// неизвестно, и пусть они не разрывают известную хронологию.
     pub fn list(&self, session: &str) -> Vec<Favorite> {
-        let mut items = self.file.sessions.get(session).cloned().unwrap_or_default();
+        let file = self.load();
+        let mut items = file.sessions.get(session).cloned().unwrap_or_default();
         items.sort_by_key(|f| (f.ts <= 0, f.ts));
         items
     }
 
     /// Добавляет сообщение в избранное или убирает его оттуда и сохраняет файл.
     pub fn set(&mut self, session: &str, fav: Favorite, on: bool) -> Result<(), String> {
-        let list = self.file.sessions.entry(session.to_owned()).or_default();
+        let mut file = self.load();
+        let list = file.sessions.entry(session.to_owned()).or_default();
         let found = list.iter().position(|f| f.id == fav.id);
         match (on, found) {
             // Повторное «добавить» заменяет сохранённый текст: сообщение могло
@@ -73,29 +99,53 @@ impl Store {
             }
             (false, None) => return Ok(()),
         }
-        if list.is_empty() {
-            self.file.sessions.remove(session);
+        let empty = list.is_empty();
+        if empty {
+            file.sessions.remove(session);
         }
-        self.save()
+        self.save(&file)
     }
 
     /// Сессию удалили: её избранное больше не к чему относить.
     pub fn remove_session(&mut self, session: &str) {
-        if self.file.sessions.remove(session).is_some() {
-            let _ = self.save();
+        let mut file = self.load();
+        if file.sessions.remove(session).is_some() {
+            let _ = self.save(&file);
         }
     }
 
-    fn save(&self) -> Result<(), String> {
-        if let Some(dir) = self.path.parent() {
+    fn save(&self, file: &File) -> Result<(), String> {
+        Self::save_to(&self.path, file)
+    }
+
+    fn save_to(path: &Path, file: &File) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
         }
-        let text = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
         // Через временный файл: оборванная запись не оставит половину списка.
-        let tmp = self.path.with_extension("json.tmp");
+        let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| format!("{}: {e}", self.path.display()))
+        std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+/// Дописывает избранное второй копии агента к общему, не повторяя сообщений.
+/// Уже известное сообщение остаётся в общем варианте: там текст мог быть дописан
+/// позже.
+fn merge(file: &mut File, theirs: File) {
+    for (session, items) in theirs.sessions {
+        let list = file.sessions.entry(session).or_default();
+        for fav in items {
+            if !list.iter().any(|f| f.id == fav.id) {
+                list.push(fav);
+            }
+        }
+        if list.len() > MAX_FAVORITES {
+            let extra = list.len() - MAX_FAVORITES;
+            list.drain(..extra);
+        }
     }
 }
 
@@ -230,6 +280,32 @@ mod tests {
         // Удаление сессии убирает и её избранное.
         store.remove_session("s");
         assert!(store.list("s").is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn merge_keeps_favorites_of_both_copies() {
+        let path = tmp("merge");
+        let mut store = Store::at(path.clone());
+        store.set("claude:s", fav("m1", "свежий текст"), true).unwrap();
+        // Файл второй копии агента с `--home`: сообщение с телефона должно
+        // оказаться рядом, а уже известное — остаться в общем варианте.
+        let mut file = store.load();
+        merge(
+            &mut file,
+            File {
+                sessions: [(
+                    "claude:s".to_string(),
+                    vec![fav("m1", "старый текст"), fav("m2", "с телефона")],
+                )]
+                .into(),
+            },
+        );
+        store.save(&file).unwrap();
+        let list = store.list("claude:s");
+        let ids: Vec<_> = list.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids, ["m1", "m2"]);
+        assert_eq!(list[0].text, "свежий текст");
         let _ = std::fs::remove_file(&path);
     }
 }
