@@ -555,7 +555,7 @@ try {
     const paths = first ? [...first.querySelectorAll('path')] : [];
     return {
       rowsWithSvg: rows.filter((r) => r.querySelector('.git-graph svg')).length,
-      dots: first ? first.querySelectorAll('circle').length : 0,
+      dots: rows[0].querySelectorAll('.git-dot').length,
       curves: paths.filter((p) => (p.getAttribute('d') || '').includes('C')).length,
       graphLeft: Math.round(rows[0].querySelector('.git-graph').getBoundingClientRect().left),
       subjectLeft: Math.round(rows[0].querySelector('.git-subject-cell').getBoundingClientRect().left),
@@ -1316,13 +1316,16 @@ try {
   const phoneGraph = await evaluate(`(() => {
     const g = document.querySelector('.git-graph');
     const svg = g?.querySelector('svg');
+    const dot = g?.querySelector('.git-dot');
     const subject = g?.closest('.git-commit')?.querySelector('.git-subject-cell');
     return {
       display: g ? getComputedStyle(g).display : '',
       width: g ? Math.round(g.getBoundingClientRect().width) : 0,
       height: g ? Math.round(g.getBoundingClientRect().height) : 0,
       paths: svg ? svg.querySelectorAll('path').length : 0,
-      dots: svg ? svg.querySelectorAll('circle').length : 0,
+      dots: g ? g.querySelectorAll('.git-dot').length : 0,
+      dotW: dot ? Math.round(dot.getBoundingClientRect().width) : 0,
+      dotH: dot ? Math.round(dot.getBoundingClientRect().height) : 0,
       graphRight: g ? Math.round(g.getBoundingClientRect().right) : 0,
       subjectLeft: subject ? Math.round(subject.getBoundingClientRect().left) : 0,
     };
@@ -1336,6 +1339,11 @@ try {
       phoneGraph.paths > 0 &&
       phoneGraph.dots >= 1 &&
       phoneGraph.graphRight <= phoneGraph.subjectLeft,
+    phoneGraph,
+  );
+  check(
+    'точка коммита на телефоне круглая, а не овал',
+    phoneGraph.dotW > 0 && Math.abs(phoneGraph.dotW - phoneGraph.dotH) <= 1,
     phoneGraph,
   );
   await evaluate(`document.querySelectorAll('#git-body .git-commit')[0].click()`);

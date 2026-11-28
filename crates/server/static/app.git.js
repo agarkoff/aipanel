@@ -710,12 +710,6 @@ function renderGitGraph(row, width, lane = GIT_LANE) {
       line(`M ${x(row.lane)} ${mid} C ${x(row.lane)} 20, ${x(k)} 16, ${x(k)} ${GIT_GRAPH_H}`, k);
     }
   }
-  const dot = document.createElementNS(SVG_NS, 'circle');
-  dot.setAttribute('cx', x(row.lane));
-  dot.setAttribute('cy', mid);
-  dot.setAttribute('r', lane < GIT_LANE ? '2.6' : '3.2');
-  dot.setAttribute('fill', gitLaneColor(row.lane));
-  svg.append(dot);
   return svg;
 }
 
@@ -775,7 +769,16 @@ function renderGitCommit(commit, index, laneRow, graphWidth, lane = GIT_LANE) {
   // Граф — колонкой слева, как в логе IDEA. Строка истории растягивает его по
   // своей высоте.
   const graph = el('span', 'git-graph');
-  if (laneRow && graphWidth) graph.append(renderGitGraph(laneRow, graphWidth, lane));
+  if (laneRow && graphWidth) {
+    graph.append(renderGitGraph(laneRow, graphWidth, lane));
+    // Точка коммита — отдельный элемент поверх SVG: сам SVG растягивается по
+    // высоте строки, и круг внутри него на телефоне выходил овалом.
+    const dot = el('i', 'git-dot');
+    dot.style.left = `${laneRow.lane * lane + lane / 2}px`;
+    dot.style.background = gitLaneColor(laneRow.lane);
+    dot.setAttribute('aria-hidden', 'true');
+    graph.append(dot);
+  }
   row.append(graph);
 
   // Строка — как в списке коммитов IDEA: в одну строку несколько колонок.

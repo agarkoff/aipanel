@@ -1637,8 +1637,19 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 }
 /* Граф занимает колонку слева и растягивается на всю высоту строки. Отрицательные
    отступы съедают padding строки, чтобы линии соседних строк сходились без щелей. */
-.git-graph { grid-area: graph; align-self: stretch; display: flex; min-width: 0; margin: -3px 0; }
+.git-graph { grid-area: graph; align-self: stretch; display: flex; min-width: 0; margin: -3px 0; position: relative; }
 .git-graph svg { width: 100%; height: 100%; display: block; overflow: visible; }
+/* Точка коммита: круг задаётся в точках и не зависит от высоты строки —
+   SVG с preserveAspectRatio="none" иначе делал бы из неё овал. */
+.git-dot {
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border-radius: 50%;
+  pointer-events: none;
+}
 .git-commit:hover { background: var(--bg); }
 .git-commit.current { border-left-color: var(--accent); background: var(--bg); }
 .git-commit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
