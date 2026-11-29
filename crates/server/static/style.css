@@ -2906,9 +2906,9 @@ button .icon { display: none; }
   display: none;
   position: absolute;
   top: 70%;
-  /* В строке с инструментом и каталогом, перед их текстом: колонка начинается
-     после кружка и зазора (42px, на телефоне 44px), текст сдвигается вправо. */
-  left: calc(42px + var(--tree-depth, 0) * 14px);
+  /* Строго под кружком состояния: кружок в первой колонке, его центр — 24px
+     от края (26px на телефоне), стрелка шириной 16px садится по нему. */
+  left: calc(21px + var(--tree-depth, 0) * 14px);
   z-index: 2;
   transform: translateY(-50%);
   align-items: center;
@@ -2925,19 +2925,17 @@ button .icon { display: none; }
 .session-toggle.open svg { transform: rotate(90deg); }
 .session-toggle:hover { color: var(--text); background: var(--tool); }
 .session-row.session-tree .session-toggle { display: flex; }
-/* У листа стрелки нет, но слот под неё остаётся: текст второй строки у всех
-   сессий дерева начинается в одной колонке. */
+/* У листа стрелки нет: ветки под ним не начинаются. */
 .session-row.session-tree.session-leaf .session-toggle { visibility: hidden; pointer-events: none; }
 .session-row.session-tree .session {
   padding-left: calc(24px + var(--tree-depth, 0) * 14px);
 }
-.session-row.session-tree .meta { padding-left: 18px; }
 @media (max-width: 760px) {
   .session-row.session-tree .session {
     padding-left: calc(26px + var(--tree-depth, 0) * 14px);
   }
   .session-toggle {
-    left: calc(44px + var(--tree-depth, 0) * 14px);
+    left: calc(23px + var(--tree-depth, 0) * 14px);
     height: 32px;
   }
 }
