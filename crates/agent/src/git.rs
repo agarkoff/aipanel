@@ -36,11 +36,20 @@ pub fn log(cwd: &str, limit: u32, skip: u32) -> Result<Log, String> {
     let from = format!("--skip={skip}");
     let format = format!("--pretty=format:{pretty}");
     // `--all` — история всех веток (и тегов), как «All branches» в IDEA: в
-    // списке видно и то, что ещё не влито в текущую ветку.
+    // списке видно и то, что ещё не влито в текущую ветку. `origin/HEAD` —
+    // символическая ссылка на ветку по умолчанию, а не ветка: в пометках она
+    // была бы вторым именем уже стоящей рядом ветки.
     let out = git(
         cwd,
         &[
-            "log", "--no-color", "--all", "--date=unix", &max, &from, &format,
+            "log",
+            "--no-color",
+            "--all",
+            "--date=unix",
+            "--decorate-refs-exclude=refs/remotes/*/HEAD",
+            &max,
+            &from,
+            &format,
         ],
     );
     let branch = git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"])
@@ -1349,6 +1358,58 @@ mod tests {
         assert!(current.hash.len() >= 7, "{current:?}");
         let feature = branches.iter().find(|b| b.name == "feature").unwrap();
         assert!(!feature.current);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `origin/HEAD` — символическая ссылка на ветку по умолчанию: в пометках
+    /// коммита она не нужна, рядом уже стоит сама ветка.
+    #[test]
+    fn log_hides_remote_head() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // без git проверять нечего
+        }
+        let base = project("remote-head");
+        let cwd = base.to_str().unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(cwd)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", cwd)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(&["init", "-q", "-b", "master"]);
+        std::fs::write(base.join("a.txt"), "x\n").unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=Тест",
+            "-c",
+            "user.email=t@example.ru",
+            "commit",
+            "-q",
+            "-m",
+            "Первый",
+        ]);
+        run(&["update-ref", "refs/remotes/origin/master", "HEAD"]);
+        run(&[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/master",
+        ]);
+
+        let history = log(cwd, 10, 0).unwrap();
+        let refs = &history.commits[0].refs;
+        assert!(refs.contains(&"master".to_owned()), "{refs:?}");
+        assert!(refs.contains(&"origin/master".to_owned()), "{refs:?}");
+        assert!(!refs.iter().any(|r| r.ends_with("/HEAD")), "{refs:?}");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

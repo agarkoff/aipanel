@@ -741,6 +741,7 @@ function renderGitList() {
     gitPanel.commits.forEach((commit, i) =>
       box.append(renderGitCommit(commit, i, graph.rows[i], width, lane)),
     );
+    fitGitAuthor(box);
     if (gitPanel.more) box.append(el('div', 'git-note', 'Загрузка…'));
     else if (gitPanel.moreError) box.append(el('div', 'git-note error', gitPanel.moreError));
   }
@@ -754,6 +755,59 @@ function renderGitList() {
   box.scrollTop = scrollTop;
   // Следующие коммиты готовим заранее.
   scheduleGitPrefetch();
+}
+
+// Пометки веток для строки истории — как в IDEA. Локальная ветка и её копия
+// в remote на том же коммите — одна пометка `origin & master`: две одинаковые
+// строки рядом читались бы как две разные ветки. Удалённая без локальной
+// показывается со своим remote (`origin/master`), ветка без remote — именем.
+// Пометки — только этого коммита: каждая ветка стоит там, куда указывает.
+function gitBranchLabels(refs) {
+  const names = [...new Set(refs.map(String).map((name) => name.trim()).filter(Boolean))];
+  const used = new Set();
+  const labels = [];
+  // Своя копия — имя remote как есть; у ветки из другого remote — его префикс.
+  const pair = (remote, local) => `${remote.slice(0, remote.indexOf('/'))} & ${local}`;
+  for (const name of names) {
+    if (used.has(name)) continue;
+    // Имя remote — первый сегмент и только он: слеша в имени remote git не
+    // разрешает, а у локальной ветки он бывает (`task/DEPOSIT-1`).
+    const cut = name.indexOf('/');
+    if (cut > 0) {
+      const local = name.slice(cut + 1);
+      if (names.includes(local) && !used.has(local)) {
+        used.add(name).add(local);
+        labels.push(pair(name, local));
+        continue;
+      }
+    }
+    // Локальная ветка, у которой копия в remote пришла раньше (`master` идёт
+    // перед `origin/master`, но порядок пометок задаёт git, а не мы).
+    const twin = cut < 0 ? names.find((other) => !used.has(other) && other.endsWith(`/${name}`) && other.includes('/')) : '';
+    if (twin) {
+      used.add(twin).add(name);
+      labels.push(pair(twin, name));
+      continue;
+    }
+    used.add(name);
+    labels.push(name);
+  }
+  return labels;
+}
+
+// Колонка автора — общая для всех строк, как в IDEA: по ней правый край пометок
+// веток совпадает у всех строк, а не гуляет на ширину имени автора. Ширина — по
+// самому длинному имени в списке; длиннее `GIT_AUTHOR_MAX` имя укорачивается.
+const GIT_AUTHOR_MAX = 132;
+function fitGitAuthor(box) {
+  const authors = [...box.querySelectorAll('.git-author')];
+  const list = box.parentElement;
+  if (!authors.length || !list) return;
+  // Сначала колонка по содержимому — так каждая ячейка шириной по своему имени.
+  list.style.setProperty('--git-author', 'max-content');
+  let widest = 0;
+  for (const author of authors) widest = Math.max(widest, Math.ceil(author.getBoundingClientRect().width));
+  list.style.setProperty('--git-author', `${Math.min(widest, GIT_AUTHOR_MAX)}px`);
 }
 
 function renderGitCommit(commit, index, laneRow, graphWidth, lane = GIT_LANE) {
@@ -787,12 +841,13 @@ function renderGitCommit(commit, index, laneRow, graphWidth, lane = GIT_LANE) {
   const cell = el('span', 'git-subject-cell');
   cell.append(el('span', 'git-subject', commit.subject || '(без темы)'));
   // Ветки — простыми именами, теги — овальными метками: по виду сразу видно,
-  // что где, как в IDEA.
+  // что где, как в IDEA. Пометки стоят у правого края темы, а не вплотную к
+  // ней: правые края строк совпадают, и столбец читается одним взглядом.
   const refs = Array.isArray(commit.refs) ? commit.refs : [];
   const tags = Array.isArray(commit.tags) ? commit.tags : [];
   if (refs.length || tags.length) {
     const marks = el('span', 'git-refs');
-    for (const ref of refs) marks.append(el('span', 'git-branch-ref', String(ref)));
+    for (const ref of gitBranchLabels(refs)) marks.append(el('span', 'git-branch-ref', ref));
     for (const tag of tags) marks.append(el('span', 'git-ref', String(tag)));
     cell.append(marks);
   }

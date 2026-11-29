@@ -1725,9 +1725,10 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 .git-note.error { color: var(--wait); }
 .git-commit {
   display: grid;
-  /* Автор — по своему содержимому (не шире 132 точек), поэтому стоит вплотную
-     ко времени, а тема забирает всё оставшееся место. */
-  grid-template-columns: var(--git-graph, 0px) minmax(0, 1fr) max-content 104px;
+  /* Автор — общей для всех строк шириной (её задаёт самый длинный автор списка),
+     поэтому правый край пометок веток совпадает у всех строк, как в IDEA. Имя
+     короче колонки прижато к её правому краю — вплотную ко времени. */
+  grid-template-columns: var(--git-graph, 0px) minmax(0, 1fr) var(--git-author, max-content) 104px;
   grid-template-areas: "graph subject author when";
   align-items: baseline;
   gap: 0 14px;
@@ -1761,17 +1762,21 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   min-width: 0;
 }
 .git-subject {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
 }
-/* Пометки веток и тегов — как ярлыки в IDEA: сразу видно, где HEAD. */
+/* Пометки веток и тегов — как ярлыки в IDEA: сразу видно, где HEAD. Стоят у
+   правого края темы, поэтому правые края пометок во всех строках совпадают. */
 .git-refs {
-  flex: none;
+  flex: 0 1 auto;
   display: inline-flex;
+  justify-content: flex-end;
   gap: 4px;
+  min-width: 0;
   max-width: 55%;
   overflow: hidden;
 }
@@ -1788,9 +1793,11 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   font-size: 10.5px;
   line-height: 1.55;
 }
-/* Ветка в строке истории — просто имя: овальная метка означала бы тег. */
+/* Ветка в строке истории — просто имя: овальная метка означала бы тег. Длинное
+   имя укорачивается многоточием, как пометка ветки в IDEA. */
 .git-branch-ref {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1803,6 +1810,7 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   grid-area: author;
   max-width: 132px;
   color: var(--muted);
+  text-align: right;
   font-size: 11px;
   min-width: 0;
   overflow: hidden;

@@ -134,7 +134,8 @@ const COMMITS = [
     subject: 'Первая версия',
     author: 'Стас',
     ts: olderAt.getTime(),
-    refs: [],
+    // Удалённая ветка без локальной показывается своим remote.
+    refs: ['origin/release/19.28'],
     tags: [],
     parents: [H4],
   },
@@ -144,7 +145,8 @@ const COMMITS = [
     subject: 'Ветка: sealed outbox',
     author: 'Ann',
     ts: olderAt.getTime() - 3_600_000,
-    refs: [],
+    // Локальная ветка со слешем в имени, копии в remote у неё нет.
+    refs: ['sealed/outbox'],
     tags: [],
     parents: [H4],
   },
@@ -154,7 +156,8 @@ const COMMITS = [
     subject: 'Корень истории',
     author: 'Стас',
     ts: olderAt.getTime() - 86_400_000,
-    refs: [],
+    // Локальная ветка со слешем и её копия в remote — тоже одна пометка.
+    refs: ['origin/feature/x', 'feature/x'],
     tags: [],
     parents: [],
   },
@@ -562,9 +565,63 @@ try {
   check(
     'у коммита автор и пометки веток',
     rows[0].author === 'Стас' &&
-      JSON.stringify(rows[0].branches) === JSON.stringify(['master', 'origin/master']) &&
+      JSON.stringify(rows[0].branches) === JSON.stringify(['origin & master']) &&
       JSON.stringify(rows[1].tags) === JSON.stringify(['v19.28']),
     rows[0],
+  );
+  // Пометки веток — как в IDEA: копия в remote и локальная ветка на одном
+  // коммите сливаются в одну, удалённая без локальной зовётся своим remote.
+  check(
+    'ветки одного коммита — по одной пометке на ветку',
+    JSON.stringify(rows[2].branches) === JSON.stringify(['origin/release/19.28']) &&
+      JSON.stringify(rows[3].branches) === JSON.stringify(['sealed/outbox']) &&
+      JSON.stringify(rows[4].branches) === JSON.stringify(['origin & feature/x']),
+    rows.map((r) => r.branches),
+  );
+  check(
+    'слияние пометок понимает два remote и не путает слеш в имени',
+    JSON.stringify(
+      await evaluate(`gitBranchLabels(['master', 'origin/master', 'github/master'])`),
+    ) === JSON.stringify(['origin & master', 'github/master']) &&
+      JSON.stringify(await evaluate(`gitBranchLabels(['origin/feature/x', 'feature/x'])`)) ===
+        JSON.stringify(['origin & feature/x']) &&
+      JSON.stringify(await evaluate(`gitBranchLabels(['task/1', 'x'])`)) ===
+        JSON.stringify(['task/1', 'x']),
+  );
+  // Пометки стоят у правого края темы, а не вплотную к её тексту: колонка автора
+  // общая для всех строк, поэтому правый край пометок совпадает у всех строк.
+  const marks = await evaluate(`(() => {
+    const rows = [...document.querySelectorAll('#git-body .git-commit')];
+    const boxes = rows.map((row) => {
+      const marks = row.querySelector('.git-refs');
+      const cell = row.querySelector('.git-subject-cell').getBoundingClientRect();
+      const subject = row.querySelector('.git-subject').getBoundingClientRect();
+      return {
+        author: row.querySelector('.git-author').textContent,
+        right: marks ? Math.round(marks.getBoundingClientRect().right) : null,
+        cell: Math.round(cell.right),
+        gap: marks ? Math.round(marks.getBoundingClientRect().left - subject.right) : 0,
+      };
+    });
+    return { boxes, labels: rows.map((row) => [...row.querySelectorAll('.git-branch-ref')].map((r) => r.textContent)) };
+  })()`);
+  check(
+    'пометки веток выровнены по правому краю',
+    marks.boxes.every((b) => b.right === b.cell) &&
+      new Set(marks.boxes.map((b) => b.cell)).size === 1 &&
+      marks.boxes[0].gap > 0,
+    marks.boxes,
+  );
+  check(
+    'автор прижат к времени даже когда колонка шире имени',
+    await evaluate(`(() => {
+      const rows = [...document.querySelectorAll('#git-body .git-commit')];
+      return rows.every((row) => {
+        const author = row.querySelector('.git-author').getBoundingClientRect();
+        const when = row.querySelector('.git-when').getBoundingClientRect();
+        return Math.round(when.left - author.right) <= 15;
+      });
+    })()`),
   );
   check(
     'время коммита: today и yesterday со временем, дальше дата',
