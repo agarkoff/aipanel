@@ -1355,6 +1355,22 @@ body.files-resizing { cursor: col-resize; user-select: none; }
 .file-read .file-doc h2 { font-size: 1.35em; }
 .file-read .file-doc h3 { font-size: 1.15em; }
 .file-doc .file-cut { padding: 8px 0; }
+/* Правки в документе патча: изменённые блоки нового файла — зелёным, удалённые
+   куски — красным на их месте в документе, как в «богатом» диффе. */
+.file-doc .doc-add,
+.file-doc .doc-del {
+  border-radius: 4px;
+  padding: 2px 8px;
+  margin-left: -8px;
+  margin-right: -8px;
+}
+.file-doc .doc-add { background: var(--diff-add); box-shadow: inset 3px 0 0 #3fb950; }
+.file-doc .doc-del { background: var(--diff-del); box-shadow: inset 3px 0 0 #d1242f; opacity: .85; }
+.file-doc .doc-del { margin-bottom: .6em; }
+/* Ячейки таблицы красят себя сами: на изменённом блоке фон должен быть виден. */
+.file-doc .doc-add table, .file-doc .doc-add th, .file-doc .doc-add td,
+.file-doc .doc-del table, .file-doc .doc-del th, .file-doc .doc-del td { background: transparent; }
+.file-doc .doc-del > :last-child { margin-bottom: 0; }
 /* Рисунок: по центру, с прокруткой, если не влез; прозрачность видна на фоне
    панели. Щелчок открывает просмотр с увеличением — как у снимка экрана. */
 .file-image { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; }

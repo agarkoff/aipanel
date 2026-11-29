@@ -1758,10 +1758,13 @@ function renderFileBody() {
   // который читается отдельным запросом: строк патча для документа мало.
   const doc = isMarkdownPath(tab.path) && tab.view === 'read' && !tab.gotoLine;
   if (doc && (tab.kind === 'diff' || tab.loaded)) {
-    if (tab.kind === 'diff' && !tab.readLoaded) {
-      if (!tab.readLoading && !tab.readError) loadDocText(tab);
-      body.replaceChildren(el('div', 'empty', tab.readError || 'Загрузка документа…'));
-      if (tab.readError) body.lastChild.classList.add('error');
+    if (tab.kind === 'diff' && (!tab.readLoaded || (!tab.loaded && !tab.error))) {
+      if (!tab.readLoaded && !tab.readLoading && !tab.readError) loadDocText(tab);
+      // Красное и зелёное в документе строятся по строкам патча, поэтому
+      // документ ждёт и файл версии, и сам патч.
+      const wait = !tab.readLoaded ? tab.readError || 'Загрузка документа…' : 'Загрузка патча…';
+      body.replaceChildren(el('div', 'empty', wait));
+      if (!tab.readLoaded && tab.readError) body.lastChild.classList.add('error');
       return;
     }
     if (!tab.readBox) tab.readBox = readBox(tab);
@@ -1815,7 +1818,13 @@ function readBox(tab) {
   const text = tab.kind === 'diff' ? tab.readText : tab.text;
   const lines = String(text || '').split('\n');
   const cut = lines.length > MAX_FILE_LINES;
-  page.append(renderMarkdown(cut ? lines.slice(0, MAX_FILE_LINES).join('\n') : String(text || ''), docOptions(tab)));
+  // Блоки и их строки в исходнике: по ним видно, что изменил патч.
+  const blocks = [];
+  page.append(renderMarkdown(cut ? lines.slice(0, MAX_FILE_LINES).join('\n') : String(text || ''), {
+    ...docOptions(tab),
+    onBlock: (node, first, last) => blocks.push({ node, first, last }),
+  }));
+  if (tab.kind === 'diff') paintDocDiff(page, blocks, tab);
   if (cut) {
     page.append(el('div', 'file-cut', `Показаны первые ${MAX_FILE_LINES} строк из ${lines.length}.`));
   } else if (tab.kind === 'diff' ? tab.readTruncated : tab.truncated) {
@@ -1826,6 +1835,67 @@ function readBox(tab) {
     tab.readScroll = box.scrollTop;
   });
   return box;
+}
+
+// Изменения документа по строкам патча: номера добавленных строк нового файла
+// и удалённые куски. Полный старый файл не нужен — патч уже лежит во вкладке.
+function diffDocChanges(rows) {
+  const added = new Set();
+  const removed = [];
+  let run = null;
+  // Номер строки нового файла, у которой стоит следующая удалённая строка.
+  let at = 0;
+  const flush = () => {
+    if (run) {
+      removed.push(run);
+      run = null;
+    }
+  };
+  for (const row of rows) {
+    if (row.kind === 'hunk') {
+      flush();
+      const m = /\+(\d+)/.exec(row.text);
+      if (m) at = Number(m[1]);
+    } else if (row.kind === 'add') {
+      added.add(row.newNo);
+      at = row.newNo + 1;
+      flush();
+    } else if (row.kind === 'del') {
+      if (!run) run = { at, lines: [] };
+      run.lines.push(row.text);
+    } else if (row.kind === 'ctx') {
+      at = row.newNo + 1;
+      flush();
+    } else {
+      flush();
+    }
+  }
+  flush();
+  return { added, removed };
+}
+
+// Красное и зелёное в документе патча: изменённые блоки нового файла —
+// зелёным, удалённые куски — красным на их месте в документе. Уровень —
+// блок разметки: абзац, заголовок, список, таблица, блок кода.
+function paintDocDiff(page, blocks, tab) {
+  const rows = diffRows(tab.text);
+  if (!rows.length) return;
+  const changes = diffDocChanges(rows);
+  const added = [...changes.added].sort((a, b) => a - b);
+  let k = 0;
+  for (const block of blocks) {
+    while (k < added.length && added[k] < block.first) k += 1;
+    if (k < added.length && added[k] <= block.last) block.node.classList.add('doc-add');
+  }
+  const opts = docOptions(tab);
+  for (const run of changes.removed) {
+    const gone = el('div', 'doc-del');
+    gone.append(renderMarkdown(run.lines.join('\n'), opts));
+    // Удалённое стоит перед блоком, в котором оно было, — так же и в патче.
+    const target = blocks.find((block) => block.last >= run.at);
+    if (target) target.node.before(gone);
+    else page.append(gone);
+  }
 }
 
 // Пути к картинкам документа — на машину агента, как в ленте. Картинка

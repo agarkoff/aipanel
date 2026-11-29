@@ -42,6 +42,10 @@ const renderMarkdown = (() => {
 
   // Адрес картинки с машины агента; задаётся на время одного вызова renderMarkdown.
   let localImage = null;
+  // Необязательный обработчик блоков (`opts.onBlock`): получает узел и номера
+  // его строк в исходнике. Нужен панели файлов, чтобы подсветить изменённые
+  // места в отрендеренном документе.
+  let blockMark = null;
   // Агент на Windows: путь с одним ведущим `/` (`/icon.svg`) — это путь сайта,
   // а не файла на машине. Абсолютные пути там начинаются с буквы диска.
   let windowsAgent = false;
@@ -318,10 +322,12 @@ const renderMarkdown = (() => {
     return i;
   }
 
-  function blocks(lines, parent) {
+  function blocks(lines, parent, depth = 0) {
     let i = 0;
     while (i < lines.length) {
       const line = lines[i];
+      const first = i + 1;
+      const before = parent.childNodes.length;
       let m;
       if (!line.trim()) {
         i++;
@@ -358,7 +364,7 @@ const renderMarkdown = (() => {
           inner.push(m[1]);
           i++;
         }
-        blocks(inner, parent.appendChild(node('blockquote')));
+        blocks(inner, parent.appendChild(node('blockquote')), depth + 1);
       } else if (RE_LIST.test(line)) {
         i = list(lines, i, parent);
       } else {
@@ -367,20 +373,30 @@ const renderMarkdown = (() => {
         while (i < lines.length && lines[i].trim() && !startsBlock(lines, i)) para.push(lines[i++]);
         inline(parent.appendChild(node('p')), para.join('\n'));
       }
+      // Номера строк — в исходнике, первая и последняя (обе включительно).
+      // Вложенные блоки (цитата, список) не сообщаются: их строки — часть
+      // строк внешнего блока.
+      if (depth === 0 && blockMark && parent.childNodes.length > before) {
+        blockMark(parent.lastChild, first, i);
+      }
     }
   }
 
   // opts.localImage(path) — адрес картинки с машины агента для пути из текста;
   // без него пути к файлам остаются обычным текстом.
+  // opts.onBlock(node, first, last) — обратный вызов на каждый блок верхнего
+  // уровня: узел и номера его строк в исходнике.
   const render = (text, opts = {}) => {
     const root = document.createDocumentFragment();
     localImage = typeof opts.localImage === 'function' ? opts.localImage : null;
     windowsAgent = !!opts.windows;
+    blockMark = typeof opts.onBlock === 'function' ? opts.onBlock : null;
     try {
       blocks(text.replace(/\r\n?/g, '\n').split('\n'), root);
     } finally {
       localImage = null;
       windowsAgent = false;
+      blockMark = null;
     }
     return root;
   };

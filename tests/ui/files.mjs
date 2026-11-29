@@ -706,6 +706,7 @@ try {
     lists: document.querySelectorAll('#file-body .file-doc li').length,
     table: Boolean(document.querySelector('#file-body .file-doc table')),
     inline: document.querySelector('#file-body .file-doc p code')?.textContent || '',
+    marks: document.querySelectorAll('#file-body .file-doc .doc-add, #file-body .file-doc .doc-del').length,
     buttons: [...document.querySelectorAll('#file-modes .file-mode-btn')].map(
       (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
     ),
@@ -715,6 +716,11 @@ try {
   check(
     'Markdown открывается документом: заголовок вместо строк',
     two.heading === 'Проект' && !two.code,
+    two,
+  );
+  check(
+    'у файла из дерева нет красно-зелёных пометок: это не патч',
+    two.marks === 0,
     two,
   );
   check(
@@ -796,6 +802,12 @@ try {
     para: [...document.querySelectorAll('#file-body .file-doc p')].map((p) => p.textContent),
     code: Boolean(document.querySelector('#file-body .diff-code')),
     asked: window.__sent.filter((m) => m.t === 'commit_file' && m.path === 'README.md').length,
+    added: document.querySelectorAll('#file-body .file-doc .doc-add').length,
+    removed: document.querySelectorAll('#file-body .file-doc .doc-del').length,
+    removedText: [...document.querySelectorAll('#file-body .file-doc .doc-del h1')].map((h) => h.textContent),
+    order: [...document.querySelectorAll('#file-body .file-doc > *')].map(
+      (n) => (n.classList.contains('doc-del') ? 'del:' : n.classList.contains('doc-add') ? 'add:' : '') + n.textContent,
+    ),
     buttons: [...document.querySelectorAll('#file-modes .file-mode-btn')].map(
       (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
     ),
@@ -806,6 +818,16 @@ try {
     mdDiff,
   );
   check('документ патча пришёл из файла этой версии коммита', mdDiff.asked === 1, mdDiff);
+  check(
+    'в документе патча изменённое зелёное, удалённое красное',
+    mdDiff.added === 2 && mdDiff.removed === 1 && mdDiff.removedText.join(',') === 'Проект',
+    mdDiff,
+  );
+  check(
+    'удалённый кусок стоит перед изменённым, как в патче',
+    mdDiff.order[0]?.startsWith('del:Проект') && mdDiff.order[1]?.startsWith('add:Проект'),
+    mdDiff.order,
+  );
   check(
     'у патча Markdown виды «Чтение» и «Патч»',
     mdDiff.buttons.join(',') === 'Чтение:on,Патч:',
