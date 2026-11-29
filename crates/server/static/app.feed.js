@@ -416,6 +416,17 @@ function firstLine(text) {
   return line.length > 140 ? `${line.slice(0, 140)}…` : line;
 }
 
+// Строка свёрнутого результата. Развёрнутый агентом JSON начинается с `{`
+// или `[`, и первая строка — только скобка; вместо неё в подписи вид и объём.
+function resultLabel(text) {
+  const t = String(text || '');
+  if (/^[\[{][^\n]*\n\s+/.test(t.trim())) {
+    const lines = t.trim().split('\n').length;
+    return `Результат: JSON · ${lines} стр.`;
+  }
+  return `Результат: ${firstLine(t)}`;
+}
+
 // Строки диффа: заголовки файлов и хунков — отдельными классами, изменения —
 // зелёным и красным. Классы задаются по первому символу строки.
 function diffLineClass(line) {
@@ -714,7 +725,7 @@ function buildItem(item, call, opts = {}) {
       item.kind === 'thinking' ? 'Размышление'
       : ask ? ask.label
       : item.kind === 'tool_use' ? `${item.tool || 'инструмент'}: ${firstLine(item.text)}`
-      : `Результат: ${firstLine(item.text)}`;
+      : resultLabel(item.text);
     // Размышление — текст модели в Markdown: блоки кода в нём подсвечиваются
     // так же, как в ответе.
     let body;

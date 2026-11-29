@@ -292,6 +292,37 @@ pub fn tool_text(name: Option<&str>, input: &Value) -> String {
     }
 }
 
+/// С какой длины однострочный JSON разворачивается: короткая запись вроде
+/// `{"ok":true}` в несколько строк читается хуже, чем в одну.
+const INLINE_JSON_CHARS: usize = 80;
+
+/// Дальше этого JSON не разворачивается: такой вывод в ленте всё равно не
+/// читают целиком, а разворот заметно увеличивает передачу.
+const MAX_JSON_BYTES: usize = 512 * 1024;
+
+/// Однострочный JSON в выводе инструмента — развёрнутым. Длинную строку в
+/// ленте не читают, а горизонтальная прокрутка прячет её конец. Строку ломает
+/// агент: панель только подсвечивает готовый текст и не меняет его.
+///
+/// Многострочный JSON уже развёрнут, короткий не мешает, а не-JSON разбирать
+/// нельзя — они остаются как есть.
+pub fn pretty_json(text: &str) -> String {
+    let t = text.trim();
+    if t.chars().count() <= INLINE_JSON_CHARS
+        || t.len() > MAX_JSON_BYTES
+        || t.contains('\n')
+        || !(t.starts_with('{') || t.starts_with('['))
+    {
+        return text.to_owned();
+    }
+    match serde_json::from_str::<Value>(t) {
+        Ok(v) if v.is_object() || v.is_array() => {
+            serde_json::to_string_pretty(&v).unwrap_or_else(|_| text.to_owned())
+        }
+        _ => text.to_owned(),
+    }
+}
+
 /// Дифф старого и нового фрагмента без готового патча. Общие строки в начале
 /// и конце показываются контекстом, между ними — удалённое и добавленное.
 pub fn edit_diff(path: &str, old: &str, new: &str) -> String {
@@ -477,6 +508,25 @@ mod tests {
         let rel = session_dir_with("относительный/путь", true).unwrap_err();
         assert!(rel.contains("абсолютный"), "{rel}");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn one_line_json_is_expanded() {
+        // Длинная однострочная запись разворачивается — её читают построчно.
+        let line =
+            r#"{"name":"aipanel","visibility":"PUBLIC","topics":["panel","agent","sessions"],"count":42}"#;
+        let out = pretty_json(line);
+        assert!(out.starts_with("{\n  \"count\": 42,"), "{out}");
+        assert!(out.contains("\n  \"topics\": [\n"), "{out}");
+        assert!(out.contains("\n    \"sessions\"\n"), "{out}");
+        // Уже развёрнутое повторно не трогаем: в коротком вызове — как было.
+        assert_eq!(pretty_json(&out), out);
+        assert_eq!(pretty_json(r#"{"ok":true}"#), r#"{"ok":true}"#);
+        assert_eq!(pretty_json("plain text"), "plain text");
+        let multi = "{\"a\": 1,\n \"b\": 2}";
+        assert_eq!(pretty_json(multi), multi);
+        // Массив скаляров и строка — не повод разворачивать.
+        assert_eq!(pretty_json(r#""just a string""#), r#""just a string""#);
     }
 
     #[test]

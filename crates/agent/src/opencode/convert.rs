@@ -12,7 +12,9 @@ use aipanel_proto::{
 };
 use serde_json::Value;
 
-use crate::util::{create_diff, edit_diff, is_edit_tool, tool_path, tool_text, truncate};
+use crate::util::{
+    create_diff, edit_diff, is_edit_tool, pretty_json, tool_path, tool_text, truncate,
+};
 
 use super::{PAGE, PROMPT_FIELDS, PROMPT_OPTIONS, TURN_PAGE};
 
@@ -549,7 +551,7 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
                             finished,
                             "tool",
                             "tool_result",
-                            result,
+                            pretty_json(&result),
                             None,
                             None,
                         );
@@ -612,12 +614,13 @@ pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
                 Some("shell".into()),
                 None,
             );
+            let output = content_text(&m["output"]);
             push(
                 "0:r".into(),
                 done,
                 "tool",
                 "tool_result",
-                content_text(&m["output"]),
+                pretty_json(&output),
                 None,
                 None,
             );

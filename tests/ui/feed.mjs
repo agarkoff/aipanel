@@ -2043,6 +2043,20 @@ try {
   );
   check('вопрос Claude: обрезанный JSON — обычный вызов', askItem.cut.startsWith('AskUserQuestion: {'), askItem);
 
+  // Развёрнутый агентом JSON: в свёрнутой строке результата первая строка —
+  // одна скобка, поэтому подпись показывает вид и объём, а не её.
+  const jsonResult = await evaluate(`(() => {
+    const pretty = '{\\n  "count": 42,\\n  "name": "aipanel"\\n}';
+    const node = buildItem({ id: 'jr', ts: 0, role: 'tool', kind: 'tool_result', text: pretty }, null);
+    const compact = buildItem({ id: 'jc', ts: 0, role: 'tool', kind: 'tool_result', text: '{"a":1}' }, null);
+    return {
+      label: node.querySelector('summary').textContent,
+      compact: compact.querySelector('summary').textContent,
+    };
+  })()`);
+  check('результат-документ: подпись — вид и объём', jsonResult.label === 'Результат: JSON · 4 стр.', jsonResult);
+  check('однострочный результат: подпись как была', jsonResult.compact === 'Результат: {"a":1}', jsonResult);
+
   // Уведомление Claude Code о фоновой задаче — служебная строка, не своё сообщение.
   const notice = await evaluate(`(() => {
     const text = '<task-notification>\\n<status>completed</status>\\n<summary>Background command "x" completed (exit code 0)</summary>\\n</task-notification>';

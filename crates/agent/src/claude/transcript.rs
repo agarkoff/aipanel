@@ -15,7 +15,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::util::{
-    create_diff, edit_diff, is_subagent_tool, parse_iso_ms, to_ms, tool_text, truncate,
+    create_diff, edit_diff, is_subagent_tool, parse_iso_ms, pretty_json, to_ms, tool_text,
+    truncate,
 };
 
 use super::{St, HEAD_META_BYTES, TAIL_META_BYTES, TURN_CHUNK, TURN_MAX_BYTES};
@@ -1029,7 +1030,7 @@ pub(super) fn parse_line_opts(line: &str, out: &mut Vec<Item>, opts: &mut ParseO
                                 push(i, "tool", "subagent_result", text, None, linked);
                             }
                         } else {
-                            push(i, "tool", "tool_result", text, None, None);
+                            push(i, "tool", "tool_result", pretty_json(&text), None, None);
                         }
                     }
                     _ => {}
