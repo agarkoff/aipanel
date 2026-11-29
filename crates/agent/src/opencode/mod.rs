@@ -53,6 +53,9 @@ const PROMPT_OPTIONS: usize = 50;
 /// Сколько сообщений opencode отдаёт за один запрос: столько же догружается
 /// кнопкой «Загрузить ранние сообщения».
 const PAGE: usize = 100;
+/// Сколько страниц переписки просматривает копия сессии, пока ищет границу
+/// форка: у очень длинной сессии лучше ошибка, чем листание до конца.
+const FORK_PAGES: usize = 50;
 /// Сколько сессий opencode запрашивается, когда нужны дочерние (подагенты):
 /// подпись и id подагента есть только в списке сессий.
 const SUBAGENT_SESSIONS: usize = 100;
@@ -1338,13 +1341,20 @@ impl OpenCode {
     /// Копия сессии: opencode создаёт её своим API (`session.fork`), поэтому
     /// история, модель и вложения остаются согласованными. Это не ответ
     /// подагента, а обычная сессия в списке — со своей веткой ленты.
-    pub async fn spawn(&self, id: &str) -> Result<Option<String>, String> {
+    ///
+    /// `until` — id элемента ленты: копия кончается этим сообщением, чтобы
+    /// спросить с него, а не с конца сессии.
+    pub async fn spawn(&self, id: &str, until: Option<&str>) -> Result<Option<String>, String> {
         self.ensure_service().await?;
+        let before = match until {
+            Some(item) => self.fork_boundary(id, item).await?,
+            None => None,
+        };
         let v = self
             .call(
                 reqwest::Method::POST,
                 &format!("/api/session/{id}/fork"),
-                Some(json!({ "before": null })),
+                Some(json!({ "before": before })),
             )
             .await?;
         let new = v["data"]["id"]
@@ -1352,6 +1362,52 @@ impl OpenCode {
             .or_else(|| v["id"].as_str())
             .ok_or("opencode не вернул идентификатор копии")?;
         Ok(Some(format!("opencode:{new}")))
+    }
+
+    /// Граница форка: `before` у opencode — сообщение, *перед* которым
+    /// обрывается история, поэтому по выбранному сообщению нужен следующий за
+    /// ним. `None` — выбранное последнее, и копируется вся переписка.
+    ///
+    /// Список идёт от старых к новым (`order=asc`), курсором — пока сообщение не
+    /// найдётся. Число страниц ограничено: у очень длинной сессии лучше ответить
+    /// ошибкой, чем листать её всю.
+    async fn fork_boundary(&self, id: &str, item: &str) -> Result<Option<String>, String> {
+        let message = item
+            .split_once(':')
+            .map(|(m, _)| m)
+            .filter(|m| !m.is_empty())
+            .ok_or_else(|| format!("некорректный идентификатор сообщения: {item}"))?;
+        let mut cursor: Option<String> = None;
+        for _ in 0..FORK_PAGES {
+            let limit = PAGE.to_string();
+            let mut query = vec![("limit", limit.as_str()), ("order", "asc")];
+            if let Some(c) = cursor.as_deref() {
+                query.push(("cursor", c));
+            }
+            let v = self
+                .call_with(
+                    reqwest::Method::GET,
+                    &format!("/api/session/{id}/message"),
+                    &query,
+                    None,
+                )
+                .await?;
+            let data = v["data"].as_array().cloned().unwrap_or_default();
+            if let Some(i) = data.iter().position(|m| m["id"].as_str() == Some(message)) {
+                return Ok(data
+                    .get(i + 1)
+                    .and_then(|m| m["id"].as_str())
+                    .map(str::to_owned));
+            }
+            cursor = v["cursor"]["next"]
+                .as_str()
+                .filter(|c| !c.is_empty())
+                .map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Err(format!("сообщение не найдено в переписке: {item}"))
     }
 
     /// Создаёт новую сессию opencode в каталоге `cwd`; окно открывается, только если
@@ -2083,8 +2139,12 @@ impl Backend for Arc<OpenCode> {
         Box::pin(async move { OpenCode::handoff_source(self, id).await })
     }
 
-    fn spawn<'a>(&'a self, id: &'a str) -> Fut<'a, Result<Option<String>, String>> {
-        Box::pin(async move { OpenCode::spawn(self, id).await })
+    fn spawn<'a>(
+        &'a self,
+        id: &'a str,
+        until: Option<&'a str>,
+    ) -> Fut<'a, Result<Option<String>, String>> {
+        Box::pin(async move { OpenCode::spawn(self, id, until).await })
     }
 
     #[allow(clippy::too_many_arguments)]

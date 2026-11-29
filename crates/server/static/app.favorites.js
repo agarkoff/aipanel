@@ -258,7 +258,9 @@ function savedFragment(msgId, text) {
 }
 
 // Выделение в ленте или null. Сообщение — если весь кусок внутри тела одного
-// сообщения, которое можно положить в избранное.
+// сообщения, которое можно положить в избранное. `until` — сообщение, на котором
+// выделение кончается: по него обрывается копия сессии при «Обсудить», чтобы
+// спросить с этого места, а не с конца переписки.
 function feedSelection() {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
@@ -273,7 +275,8 @@ function feedSelection() {
   const body = start && start.closest('.body');
   let msg = body && end && end.closest('.body') === body ? body.closest('.item') : null;
   if (msg && !msg.matches('.item.text.user, .item.text.assistant')) msg = null;
-  return { text, range, msg };
+  const last = end && end.closest('.item.text.user, .item.text.assistant');
+  return { text, range, msg, until: last ? last.dataset.id : null };
 }
 
 function hideSelBar() {
@@ -291,7 +294,7 @@ function updateSelBar() {
     return;
   }
   const same = selState && !selBar.hidden && selState.text === info.text && selState.msg === info.msg;
-  selState = { text: info.text, msg: info.msg };
+  selState = { text: info.text, msg: info.msg, until: info.until };
   if (!same) {
     clearTimeout(selDoneTimer);
     selBar.classList.remove('done');
@@ -393,7 +396,10 @@ selSpawn.addEventListener('click', () => {
   }
   const text = `${selState.text}\n\n`;
   const id = String(++cmdSeq);
-  if (!send({ t: 'spawn', id, agent: cur.agent.name, session: cur.session.key, text })) {
+  // Копия обрывается на сообщении, где кончается выделение: спросить нужно с
+  // того места, а не с конца сессии.
+  const until = selState.until || undefined;
+  if (!send({ t: 'spawn', id, agent: cur.agent.name, session: cur.session.key, text, until })) {
     setHint('Нет соединения с сервером.', true);
     return;
   }

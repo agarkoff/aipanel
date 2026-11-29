@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/proto", "crates/server", "crates/agent"]
 
 [workspace.package]
-version = "21.2.0"
+version = "21.3.0"
 edition = "2021"
 rust-version = "1.88"
 
@@ -28,6 +28,9 @@ format_push_string = "allow"
 case_sensitive_file_extension_comparisons = "allow"
 # `usize as f64` для длин записи и счётчиков: до 2^52 им далеко.
 cast_precision_loss = "allow"
+# Новый педалический линт clippy 1.100: `assert!(v.is_empty())` читается проще,
+# чем предложенная замена `assert_eq!(v, [] as [T; 0])`.
+assert_is_empty = "allow"
 
 [profile.release]
 opt-level = "z"

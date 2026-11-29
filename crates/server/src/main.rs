@@ -2731,6 +2731,7 @@ mod tests {
                 agent: "pc".into(),
                 session: "claude:s1".into(),
                 text: "   ".into(),
+                until: None,
             },
         );
         assert!(rx.try_recv().is_err(), "пустой текст ушёл агенту");
@@ -2748,14 +2749,21 @@ mod tests {
                 agent: "pc".into(),
                 session: "claude:s1".into(),
                 text: "выделенное".into(),
+                until: Some("u1:0".into()),
             },
         );
         match rx.try_recv().unwrap() {
-            ServerMsg::Spawn { session, text, .. } => {
+            ServerMsg::Spawn {
+                session,
+                text,
+                until,
+                ..
+            } => {
                 assert_eq!(
                     (session.as_str(), text.as_str()),
                     ("claude:s1", "выделенное")
                 );
+                assert_eq!(until.as_deref(), Some("u1:0"));
             }
             other => panic!("{other:?}"),
         }

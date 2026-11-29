@@ -422,6 +422,145 @@ pub(super) fn find_prompt(path: &Path, len: u64) -> Option<u64> {
     None
 }
 
+/// Смещение в транскрипте, до которого (не включая) сохраняется переписка, если
+/// копия делается по сообщение с id элемента ленты `item` (`<uuid>:<часть>`).
+///
+/// Копия кончается целым ходом, а не посреди шага: ответ может быть записан
+/// несколькими строками с одним `message.id` (мысль, вызов, текст), а ход с
+/// вызовом инструмента продолжается его результатом и ответом на него. Копия,
+/// оборванная на мысли или на вызове без ответа, не продолжится — поэтому
+/// берутся все строки выбранного сообщения и записи до первого ответа без
+/// вызовов, а следующий запрос человека уже не входит.
+pub(super) fn fork_end(raw: &str, item: &str) -> Result<usize, String> {
+    let uuid = item.rsplit_once(':').map(|(u, _)| u).unwrap_or_default();
+    if uuid.is_empty() {
+        return Err(format!("некорректный идентификатор сообщения: {item}"));
+    }
+    let lines = fork_lines(raw);
+    let Some(at) = lines.iter().position(|l| l.uuid == uuid) else {
+        return Err(format!("сообщение не найдено в переписке: {item}"));
+    };
+    // Ответ пишется построчно, но это одно сообщение API: выделение в мысли или в
+    // вызове не должно обрывать копию посреди него.
+    let mut last = at;
+    if lines[at].role == ForkRole::Answer {
+        while last + 1 < lines.len()
+            && lines[last + 1].role == ForkRole::Answer
+            && lines[last + 1].message.is_some()
+            && lines[last + 1].message == lines[at].message
+        {
+            last += 1;
+        }
+    }
+    // Ход на выбранном сообщении кончен: ответ без вызовов или запрос человека.
+    let open = match lines[last].role {
+        ForkRole::Answer => lines[at..=last].iter().any(|l| l.tool_use),
+        ForkRole::ToolResult => true,
+        _ => false,
+    };
+    if !open {
+        return Ok(lines[last].end);
+    }
+    let mut i = last + 1;
+    while i < lines.len() {
+        match lines[i].role {
+            ForkRole::Prompt => return Ok(lines[i].start),
+            ForkRole::ToolResult | ForkRole::Skip => i += 1,
+            ForkRole::Answer => {
+                let mut j = i;
+                while j + 1 < lines.len()
+                    && lines[j + 1].role == ForkRole::Answer
+                    && lines[j + 1].message.is_some()
+                    && lines[j + 1].message == lines[i].message
+                {
+                    j += 1;
+                }
+                if lines[i..=j].iter().any(|l| l.tool_use) {
+                    i = j + 1;
+                } else {
+                    // Ответ на вызов: им ход и кончается.
+                    return Ok(lines[j].end);
+                }
+            }
+        }
+    }
+    Ok(lines.last().map_or(0, |l| l.end))
+}
+
+/// Роль строки транскрипта для границы копии.
+#[derive(Clone, Copy, PartialEq)]
+enum ForkRole {
+    /// Ответ агента (одно сообщение API, возможно из нескольких строк).
+    Answer,
+    /// Запрос человека: строка, с которой начинается ход.
+    Prompt,
+    /// Результат вызова инструмента — это ещё тот же ход.
+    ToolResult,
+    /// Служебная запись, запись подагента или не сообщение вовсе.
+    Skip,
+}
+
+struct ForkLine {
+    start: usize,
+    end: usize,
+    uuid: String,
+    /// `message.id` ответа: по нему строки одного сообщения собираются вместе.
+    message: Option<String>,
+    tool_use: bool,
+    role: ForkRole,
+}
+
+/// Разбирает транскрипт на строки с их ролью: только по ним видно, где кончается
+/// ход. Служебные строки разбирать незачем — их роль известна по началу.
+fn fork_lines(raw: &str) -> Vec<ForkLine> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    for line in raw.split_inclusive('\n') {
+        let start = pos;
+        let end = pos + line.len();
+        pos = end;
+        let bytes = line.as_bytes();
+        let skip = || ForkLine {
+            start,
+            end,
+            uuid: String::new(),
+            message: None,
+            tool_use: false,
+            role: ForkRole::Skip,
+        };
+        if !has(bytes, b"\"type\":\"assistant\"") && !has(bytes, b"\"type\":\"user\"") {
+            out.push(skip());
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line.trim_end()) else {
+            out.push(skip());
+            continue;
+        };
+        let side = v["isSidechain"].as_bool() == Some(true) || v["isMeta"].as_bool() == Some(true);
+        let role = if side {
+            ForkRole::Skip
+        } else if v["type"].as_str() == Some("assistant") {
+            ForkRole::Answer
+        } else if has(bytes, b"\"type\":\"tool_result\"") {
+            ForkRole::ToolResult
+        } else {
+            ForkRole::Prompt
+        };
+        out.push(ForkLine {
+            start,
+            end,
+            uuid: v["uuid"].as_str().unwrap_or_default().to_owned(),
+            message: v["message"]["id"]
+                .as_str()
+                .filter(|m| !m.is_empty())
+                .map(str::to_owned),
+            tool_use: has(bytes, b"\"type\":\"tool_use\""),
+            role,
+        });
+    }
+    out
+}
+
 /// Складывает токены хода из записей, начиная с запроса пользователя в `data`
 /// (`base` — его смещение в файле). Новый запрос внутри куска начинает ход заново.
 /// `None`, если кусок начинается не с запроса. Недописанная последняя строка

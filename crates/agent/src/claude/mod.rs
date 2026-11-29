@@ -1148,7 +1148,10 @@ impl Claude {
     /// результатов инструментов. Claude Code продолжает копию через `--resume`,
     /// поэтому для панели это обычная сессия. Хвост недописанной строки
     /// отбрасывается: в момент копирования сессия могла ещё отвечать.
-    pub fn spawn(&self, sid: &str) -> Result<Option<String>, String> {
+    ///
+    /// `until` — id элемента ленты: копия обрывается по это сообщение, и спросить
+    /// можно с него, а не с конца сессии (см. [`transcript::fork_end`]).
+    pub fn spawn(&self, sid: &str, until: Option<&str>) -> Result<Option<String>, String> {
         let known = self.lock().known.get(sid).cloned();
         let path = known
             .as_ref()
@@ -1158,7 +1161,15 @@ impl Claude {
         let raw = fs::read_to_string(&path)
             .map_err(|e| format!("не удалось прочитать транскрипт: {e}"))?;
         let new = Uuid::new_v4().to_string();
-        let end = raw.rfind('\n').map_or(0, |i| i + 1);
+        let mut end = raw.rfind('\n').map_or(0, |i| i + 1);
+        if let Some(until) = until {
+            // Обрезка всегда по границе строки: половина строки сломала бы весь файл.
+            let cut = transcript::fork_end(&raw, until)?;
+            end = raw[..cut].rfind('\n').map_or(0, |i| i + 1);
+            if end == 0 {
+                return Err("сообщение оказалось в начале переписки: копия пуста".into());
+            }
+        }
         let mut body = raw[..end].replace(sid, &new);
         // Название — как у оригинала, с пометкой: так же его меняет `/rename`.
         let mtime = fs::metadata(&path)
@@ -2010,8 +2021,12 @@ impl Backend for Arc<Claude> {
         Box::pin(async move { Claude::handoff_source(self, id) })
     }
 
-    fn spawn<'a>(&'a self, id: &'a str) -> Fut<'a, Result<Option<String>, String>> {
-        Box::pin(async move { Claude::spawn(self, id) })
+    fn spawn<'a>(
+        &'a self,
+        id: &'a str,
+        until: Option<&'a str>,
+    ) -> Fut<'a, Result<Option<String>, String>> {
+        Box::pin(async move { Claude::spawn(self, id, until) })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2783,7 +2798,7 @@ mod tests {
             ..ClaudeCfg::default()
         };
         let claude = Claude::new(cfg, Arc::new(Notify::new()));
-        let key = claude.spawn(sid).unwrap().unwrap();
+        let key = claude.spawn(sid, None).unwrap().unwrap();
         let new = key.strip_prefix("claude:").unwrap();
         assert_ne!(new, sid);
         let text = fs::read_to_string(project.join(format!("{new}.jsonl"))).unwrap();
@@ -2797,6 +2812,117 @@ mod tests {
         assert_eq!(sessions.len(), 2);
         let copied = sessions.iter().find(|s| s.key == key).unwrap();
         assert_eq!(copied.title, "Задача (копия)");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Смещение обрезки: конец выбранной записи или конец её хода.
+    #[test]
+    fn fork_end_takes_whole_turn() {
+        // Ответ API пишется несколькими строками с одним message.id: мысль, вызов,
+        // текст. Строки выбранного сообщения берутся все.
+        let think = r#"{"type":"assistant","uuid":"u1","message":{"id":"m1","role":"assistant","content":[{"type":"thinking","thinking":"..."}]}}"#;
+        let call = r#"{"type":"assistant","uuid":"u2","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1"}]}}"#;
+        let result = r#"{"type":"user","uuid":"u3","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1"}]}}"#;
+        let reply = r#"{"type":"assistant","uuid":"u4","message":{"id":"m2","role":"assistant","content":[{"type":"thinking","thinking":"..."}]}}"#;
+        let answer = r#"{"type":"assistant","uuid":"u5","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"ok"}]}}"#;
+        let next = r#"{"type":"user","uuid":"u6","message":{"role":"user","content":"дальше"}}"#;
+        let raw = format!("{think}\n{call}\n{result}\n{reply}\n{answer}\n{next}\n");
+
+        // Выделение в мысли вызова: копия берёт вызов, его результат и весь ответ.
+        let cut = transcript::fork_end(&raw, "u1:0").unwrap();
+        assert_eq!(&raw[..cut], format!("{think}\n{call}\n{result}\n{reply}\n{answer}\n"));
+        // Выделение в мысли ответа: копия берёт и текст того же сообщения.
+        let cut = transcript::fork_end(&raw, "u4:0").unwrap();
+        assert_eq!(&raw[..cut], format!("{think}\n{call}\n{result}\n{reply}\n{answer}\n"));
+        // Запрос человека: копия кончается им, следующий ход не входит.
+        let cut = transcript::fork_end(&raw, "u6:0").unwrap();
+        assert_eq!(&raw[..cut], format!("{think}\n{call}\n{result}\n{reply}\n{answer}\n{next}\n"));
+    }
+
+    /// Копия по сообщение: переписка кончается выбранным ходом, а не всей
+    /// сессией, поэтому спрашивать можно с того места, где выделили текст.
+    #[test]
+    fn spawn_cuts_transcript_at_message() {
+        let dir = std::env::temp_dir().join(format!("aipanel-claude-cut-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let project = dir.join("projects").join("p");
+        fs::create_dir_all(&project).unwrap();
+        let sid = "aaaaaaaa-bbbb-cccc-dddd-ffffffffffff";
+        let uuid = |n: &str| format!("00000000-0000-0000-0000-{n:0>12}");
+        let prompt = |n: &str, text: &str| {
+            format!(
+                "{{\"type\":\"user\",\"uuid\":\"{}\",\"message\":{{\"role\":\"user\",\"content\":\"{text}\"}},\"sessionId\":\"{sid}\"}}",
+                uuid(n)
+            )
+        };
+        let answer = |n: &str, text: &str| {
+            format!(
+                "{{\"type\":\"assistant\",\"uuid\":\"{}\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"{text}\"}}]}},\"sessionId\":\"{sid}\"}}",
+                uuid(n)
+            )
+        };
+        let call = |n: &str| {
+            format!(
+                "{{\"type\":\"assistant\",\"uuid\":\"{}\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Read\",\"input\":{{}}}}]}},\"sessionId\":\"{sid}\"}}",
+                uuid(n)
+            )
+        };
+        let result = |n: &str| {
+            format!(
+                "{{\"type\":\"user\",\"uuid\":\"{}\",\"message\":{{\"role\":\"user\",\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"ok\"}}]}},\"sessionId\":\"{sid}\"}}",
+                uuid(n)
+            )
+        };
+        let path = project.join(format!("{sid}.jsonl"));
+        fs::write(
+            &path,
+            [
+                prompt("1", "первый"),
+                answer("2", "первый ответ"),
+                prompt("3", "второй"),
+                call("4"),
+                result("5"),
+                answer("6", "второй ответ"),
+                prompt("7", "третий"),
+                String::new(),
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        let cfg = ClaudeCfg {
+            home: Some(dir.clone()),
+            ..ClaudeCfg::default()
+        };
+        let claude = Claude::new(cfg, Arc::new(Notify::new()));
+
+        // Выделение в ответе: копия кончается им и не берёт следующий запрос.
+        let key = claude
+            .spawn(sid, Some(&format!("{}:0", uuid("2"))))
+            .unwrap()
+            .unwrap();
+        let new = key.strip_prefix("claude:").unwrap();
+        let text = fs::read_to_string(project.join(format!("{new}.jsonl"))).unwrap();
+        assert!(text.contains("первый ответ"), "{text}");
+        assert!(
+            !text.contains("второй"),
+            "копия ушла дальше сообщения: {text}"
+        );
+
+        // Выделение в шаге с вызовом инструмента: копия берёт и результат, и
+        // ответ на него — оборванный вызов не продолжится.
+        let key = claude
+            .spawn(sid, Some(&format!("{}:0", uuid("4"))))
+            .unwrap()
+            .unwrap();
+        let new = key.strip_prefix("claude:").unwrap();
+        let text = fs::read_to_string(project.join(format!("{new}.jsonl"))).unwrap();
+        assert!(text.contains("\"tool_result\""), "{text}");
+        assert!(text.contains("второй ответ"), "{text}");
+        assert!(!text.contains("третий"), "копия ушла дальше хода: {text}");
+        assert_eq!(
+            claude.spawn(sid, Some("нет-такого:0")),
+            Err("сообщение не найдено в переписке: нет-такого:0".into())
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

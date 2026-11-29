@@ -171,6 +171,16 @@ fn valid_favorite(id: &str, role: &str) -> bool {
         && matches!(role, "user" | "assistant")
 }
 
+/// Идентификатор элемента ленты, пришедший из панели: тот же предел и запрет
+/// управляющих символов, что у избранного. По нему ищется сообщение в
+/// переписке, поэтому пустой или без `:` не годится.
+fn valid_item_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.chars().count() <= MAX_ITEM_ID
+        && !id.chars().any(char::is_control)
+        && id.contains(':')
+}
+
 /// Говорящее название копии по выделенному тексту: одна строка не длиннее
 /// [`SPAWN_TITLE_MAX`] символов, обрезка по границе слова. Короткий или пустой
 /// текст названия не даёт — остаётся то, что поставил инструмент.
@@ -963,10 +973,15 @@ impl Agent {
                     me.finish(id, result);
                 });
             }
-            ServerMsg::Spawn { id, session, text } => {
+            ServerMsg::Spawn {
+                id,
+                session,
+                text,
+                until,
+            } => {
                 let me = Arc::clone(self);
                 tokio::spawn(async move {
-                    let result = me.spawn_session(&session, &text).await;
+                    let result = me.spawn_session(&session, &text, until.as_deref()).await;
                     me.finish(id, result);
                 });
             }
@@ -1312,9 +1327,21 @@ impl Agent {
     /// Копия сессии с выделенным текстом: инструмент копирует переписку сам, а
     /// текст ложится черновиком копии — его увидят все устройства, как обычный
     /// неотправленный черновик.
-    async fn spawn_session(&self, session: &str, text: &str) -> Result<Option<String>, String> {
+    ///
+    /// `until` — id элемента ленты, по который включительно нужна переписка:
+    /// выделили текст в старом сообщении — копия кончается им, и спросить можно
+    /// с того места, а не с конца сессии. Пусто — вся переписка.
+    async fn spawn_session(
+        &self,
+        session: &str,
+        text: &str,
+        until: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        if until.is_some_and(|id| !valid_item_id(id)) {
+            return Err("некорректный идентификатор сообщения".into());
+        }
         let (backend, id) = self.session(session)?;
-        let key = backend.spawn(id).await?;
+        let key = backend.spawn(id, until).await?;
         if let Some(key) = &key {
             // Родство копии: панель вложит её в список под исходной сессией.
             if let Err(e) = self.forks.lock().unwrap().set(key, session) {

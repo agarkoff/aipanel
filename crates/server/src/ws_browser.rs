@@ -98,12 +98,15 @@ pub(crate) enum BrowserMsg {
         session: String,
         tool: String,
     },
-    /// Копия сессии с выделенным текстом в поле ввода.
+    /// Копия сессии с выделенным текстом в поле ввода. `until` — id элемента
+    /// ленты, по который включительно нужна переписка; пусто — вся сессия.
     Spawn {
         id: String,
         agent: String,
         session: String,
         text: String,
+        #[serde(default)]
+        until: Option<String>,
     },
     CancelQueued {
         id: String,
@@ -1187,6 +1190,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             agent,
             session,
             text,
+            until,
         } => {
             if text.trim().is_empty() || text.chars().count() > MAX_DRAFT_TEXT {
                 reply(&inner, browser, &id, "пустой или слишком длинный текст");
@@ -1203,6 +1207,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     id: cmd,
                     session,
                     text,
+                    until,
                 },
             );
         }
