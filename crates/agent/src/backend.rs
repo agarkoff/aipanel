@@ -64,6 +64,12 @@ pub trait Backend: Send + Sync {
     ) -> Fut<'a, Result<(), String>>;
     fn interrupt<'a>(&'a self, id: &'a str) -> Fut<'a, Result<(), String>>;
     fn rename<'a>(&'a self, id: &'a str, title: &'a str) -> Fut<'a, Result<(), String>>;
+    /// Короткое название копии по выделенному тексту: его придумывает модель
+    /// инструмента. `Err` — инструмент так не умеет или модель недоступна; тогда
+    /// остаётся название из самого текста.
+    fn title<'a>(&'a self, _text: &'a str) -> Fut<'a, Result<String, String>> {
+        Box::pin(async { Err("название через модель не поддерживается".into()) })
+    }
     /// Переместить сессию в каталог `cwd`: сменить её проект. Умеют не все
     /// инструменты: у Claude Code транскрипт привязан к каталогу проекта.
     fn move_to<'a>(&'a self, id: &'a str, cwd: &'a str) -> Fut<'a, Result<(), String>>;

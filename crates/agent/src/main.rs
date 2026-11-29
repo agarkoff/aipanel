@@ -209,6 +209,49 @@ fn spawn_title(text: &str) -> Option<String> {
     (title.chars().count() >= 3).then_some(title)
 }
 
+/// Промт для модели: короткое название копии по выделенному фрагменту. Сам
+/// фрагмент обрезается до 1200 символов — названию больше не нужно.
+pub(crate) fn title_prompt(text: &str) -> String {
+    const CLIP: usize = 1200;
+    let mut clip = String::new();
+    let mut used = 0usize;
+    for word in text.split_whitespace() {
+        let len = word.chars().count();
+        let extra = if clip.is_empty() { len } else { len + 1 };
+        if used + extra > CLIP {
+            clip.push('…');
+            break;
+        }
+        if !clip.is_empty() {
+            clip.push(' ');
+        }
+        clip.push_str(word);
+        used += extra;
+    }
+    format!(
+        "Придумай короткое название для обсуждения фрагмента переписки: 2–6 слов, до 60 символов, на языке фрагмента, без кавычек и точки в конце. Верни только название.\n\nФрагмент:\n{clip}"
+    )
+}
+
+/// Ответ модели как название: первая непустая строка, без кавычек, служебного
+/// префикса и точки в конце.
+fn clean_ai_title(raw: &str) -> Option<String> {
+    let line = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let line = line
+        .strip_prefix("Название:")
+        .or_else(|| line.strip_prefix("Заголовок:"))
+        .unwrap_or(line)
+        .trim();
+    let line = line.trim_matches(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '`' | '«' | '»' | '.' | '!' | ';' | ':'
+            )
+    });
+    spawn_title(line)
+}
+
 impl Agent {
     fn handle(self: &Arc<Self>, msg: ServerMsg) {
         match msg {
@@ -1324,6 +1367,21 @@ impl Agent {
             .await
     }
 
+    /// ИИ-название копии: одна короткая генерация в opencode, без новой сессии
+    /// и без истории — только выделенный фрагмент. Не вышло — `None`, остаётся
+    /// название из текста.
+    async fn ai_title(&self, text: &str) -> Option<String> {
+        if text.chars().count() < 3 {
+            return None;
+        }
+        let backend = self.tool("opencode").ok().filter(|b| b.enabled())?;
+        let raw = tokio::time::timeout(Duration::from_secs(8), backend.title(text))
+            .await
+            .ok()?
+            .ok()?;
+        clean_ai_title(&raw)
+    }
+
     /// Копия сессии с выделенным текстом: инструмент копирует переписку сам, а
     /// текст ложится черновиком копии — его увидят все устройства, как обычный
     /// неотправленный черновик.
@@ -1365,6 +1423,15 @@ impl Agent {
                 if let Ok((_, sid)) = split_key(key) {
                     if let Err(e) = backend.rename(sid, &title).await {
                         util::log(&format!("spawn: копия не названа: {e}"));
+                    }
+                }
+            }
+            // ИИ-название: одна короткая генерация, без новой сессии. Не вышло —
+            // остаётся название из выделенного текста.
+            if let Some(title) = self.ai_title(text).await {
+                if let Ok((_, sid)) = split_key(key) {
+                    if let Err(e) = backend.rename(sid, &title).await {
+                        util::log(&format!("spawn: ИИ-название не поставлено: {e}"));
                     }
                 }
             }
@@ -2245,6 +2312,27 @@ mod tests {
         let title = spawn_title(&"я".repeat(100)).unwrap();
         assert_eq!(title.chars().count(), 81);
         assert!(title.ends_with('…'));
+    }
+
+    #[test]
+    fn title_prompt_clips_the_fragment() {
+        let prompt = title_prompt(&"слово ".repeat(500));
+        assert!(prompt.contains("Фрагмент:"));
+        assert!(prompt.contains('…'));
+        assert!(prompt.chars().count() < 1500, "{}", prompt.chars().count());
+    }
+
+    #[test]
+    fn clean_ai_title_strips_decorations() {
+        assert_eq!(
+            clean_ai_title("  «Говорящее имя копии».  ").as_deref(),
+            Some("Говорящее имя копии")
+        );
+        assert_eq!(
+            clean_ai_title("Название: Обсуждение кеша\nпояснение").as_deref(),
+            Some("Обсуждение кеша")
+        );
+        assert_eq!(clean_ai_title("   "), None);
     }
 
     #[test]

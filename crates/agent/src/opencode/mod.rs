@@ -1670,6 +1670,47 @@ impl OpenCode {
         .map(|_| ())
     }
 
+    /// Короткое название по выделенному фрагменту: один stateless-запрос к
+    /// модели opencode — без сессии, истории и записи в список. Пробуем
+    /// последние модели из `model.json`: первая может быть бесплатной и
+    /// упереться в лимит, тогда следующая, уже платная, ответит.
+    pub async fn title(&self, text: &str) -> Result<String, String> {
+        self.ensure_service().await?;
+        let prompt = crate::title_prompt(text);
+        let models = recent_models();
+        if models.is_empty() {
+            return Err("нет недавней модели opencode для названия".into());
+        }
+        let mut last = String::new();
+        for (provider, model) in models {
+            let body = json!({
+                "prompt": prompt,
+                "model": { "providerID": provider, "id": model },
+            });
+            match self
+                .call(
+                    reqwest::Method::POST,
+                    "/api/experimental/generate/text",
+                    Some(body),
+                )
+                .await
+            {
+                Ok(v) => {
+                    let title = v["data"]["text"]
+                        .as_str()
+                        .or_else(|| v["text"].as_str())
+                        .unwrap_or_default();
+                    if !title.trim().is_empty() {
+                        return Ok(title.to_owned());
+                    }
+                    last = "модель вернула пустое название".into();
+                }
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
     /// Перемещает сессию в другой каталог: opencode меняет её `location`, и
     /// переписка переезжает вместе с ней. `delivery: steer` — на границе шага,
     /// поэтому у занятой сессии каталог не меняется посреди шага, а у свободной
@@ -1988,6 +2029,28 @@ fn insert_recent(v: &mut Value, provider: &str, model: &str) {
     v["recent"] = Value::Array(recent);
 }
 
+/// Последние модели окна opencode, свежие первыми: по ним выбирается модель для
+/// названия копии. Первая может быть бесплатной и упереться в лимит, поэтому
+/// берём несколько — платная ответит следом.
+fn recent_models() -> Vec<(String, String)> {
+    let Ok(text) = std::fs::read_to_string(state_file("model.json")) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for m in v["recent"].as_array().into_iter().flatten() {
+        if let (Some(provider), Some(model)) = (m["providerID"].as_str(), m["modelID"].as_str()) {
+            out.push((provider.to_owned(), model.to_owned()));
+        }
+        if out.len() >= 3 {
+            break;
+        }
+    }
+    out
+}
+
 /// Перезапись небольших файлов состояния opencode: сначала во временный файл,
 /// иначе окно opencode могло бы прочитать половину.
 fn write_json(path: &Path, v: &Value) -> Result<(), String> {
@@ -2085,6 +2148,10 @@ impl Backend for Arc<OpenCode> {
 
     fn rename<'a>(&'a self, id: &'a str, title: &'a str) -> Fut<'a, Result<(), String>> {
         Box::pin(async move { OpenCode::rename(self, id, title).await })
+    }
+
+    fn title<'a>(&'a self, text: &'a str) -> Fut<'a, Result<String, String>> {
+        Box::pin(async move { OpenCode::title(self, text).await })
     }
 
     fn move_to<'a>(&'a self, id: &'a str, cwd: &'a str) -> Fut<'a, Result<(), String>> {
