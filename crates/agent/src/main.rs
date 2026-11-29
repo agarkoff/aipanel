@@ -171,6 +171,34 @@ fn valid_favorite(id: &str, role: &str) -> bool {
         && matches!(role, "user" | "assistant")
 }
 
+/// Говорящее название копии по выделенному тексту: одна строка не длиннее
+/// [`SPAWN_TITLE_MAX`] символов, обрезка по границе слова. Короткий или пустой
+/// текст названия не даёт — остаётся то, что поставил инструмент.
+fn spawn_title(text: &str) -> Option<String> {
+    const SPAWN_TITLE_MAX: usize = 80;
+    let mut title = String::new();
+    let mut used = 0usize;
+    for word in text.split_whitespace() {
+        let len = word.chars().count();
+        let extra = if title.is_empty() { len } else { len + 1 };
+        if used + extra > SPAWN_TITLE_MAX {
+            if title.is_empty() {
+                let mut cut: String = word.chars().take(SPAWN_TITLE_MAX).collect();
+                cut.push('…');
+                return Some(cut);
+            }
+            title.push('…');
+            break;
+        }
+        if !title.is_empty() {
+            title.push(' ');
+        }
+        title.push_str(word);
+        used += extra;
+    }
+    (title.chars().count() >= 3).then_some(title)
+}
+
 impl Agent {
     fn handle(self: &Arc<Self>, msg: ServerMsg) {
         match msg {
@@ -1276,6 +1304,15 @@ impl Agent {
             if let Err(e) = self.forks.lock().unwrap().set(key, session) {
                 util::log(&format!("spawn: родство копии не сохранено: {e}"));
             }
+            // Копию называем по выделенному тексту: в списке видно, о чём она,
+            // а не «(копия)» или «(fork #1)».
+            if let Some(title) = spawn_title(text) {
+                if let Ok((_, sid)) = split_key(key) {
+                    if let Err(e) = backend.rename(sid, &title).await {
+                        util::log(&format!("spawn: копия не названа: {e}"));
+                    }
+                }
+            }
             let text: String = text.chars().take(MAX_DRAFT_TEXT).collect();
             if let Err(e) = self
                 .drafts
@@ -2131,6 +2168,28 @@ mod tests {
             }],
             updated_at,
         }
+    }
+
+    #[test]
+    fn spawn_title_is_one_short_line() {
+        assert_eq!(
+            spawn_title("  Копия\n\nсессии   — название ").as_deref(),
+            Some("Копия сессии — название")
+        );
+        assert_eq!(spawn_title("а"), None);
+        assert_eq!(spawn_title("   \n\t "), None);
+    }
+
+    #[test]
+    fn spawn_title_cuts_at_a_word_boundary() {
+        let long = "слово ".repeat(40);
+        let title = spawn_title(&long).unwrap();
+        assert!(title.chars().count() <= 81, "{title}");
+        assert!(title.ends_with('…'), "{title}");
+        // Одно длинное слово режется по символам, а не раздувает название.
+        let title = spawn_title(&"я".repeat(100)).unwrap();
+        assert_eq!(title.chars().count(), 81);
+        assert!(title.ends_with('…'));
     }
 
     #[test]
