@@ -456,6 +456,11 @@ pub struct PromptField {
     pub kind: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
+    /// Короткая подпись вкладки, если форма показывает вопрос отдельной
+    /// вкладкой (`AskUserQuestion` передаёт сюда свой `header`). Пусто — вкладка
+    /// называется по `title`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tab: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
     #[serde(default)]

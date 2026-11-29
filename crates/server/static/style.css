@@ -2251,6 +2251,43 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 }
 .prompt-fields { display: grid; gap: 10px; margin-top: 8px; }
 .prompt-field { display: grid; gap: 4px; }
+/* Форма из нескольких вопросов: полоска вкладок и один вопрос на вкладку. */
+.prompt-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  background: var(--tool);
+  border-radius: 8px;
+}
+.prompt-tab {
+  flex: 0 0 auto;
+  max-width: 16em;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.prompt-tab:hover { color: var(--text); }
+.prompt-tab[hidden] { display: none; }
+.prompt-tab[aria-selected="true"] {
+  color: var(--text);
+  font-weight: 600;
+  background: var(--panel);
+  border-color: var(--line);
+}
+.prompt-tab.filled::after { content: "✓"; margin-left: 6px; color: var(--idle); }
+.prompt-tab.invalid { color: var(--wait); }
+.prompt-pane { display: grid; gap: 4px; }
+.prompt-pane[hidden] { display: none; }
 .prompt-label { font-size: 13px; font-weight: 600; }
 .prompt-label .req { color: var(--wait); }
 .prompt-desc { font-size: 12px; color: var(--muted); }
@@ -2779,6 +2816,7 @@ button .icon { display: none; }
   .prompts { padding: 8px 12px; max-height: 45dvh; gap: 6px; }
   .prompt { padding: 9px 10px; }
   .prompt .choice { padding: 7px 9px; min-height: 40px; }
+  .prompt-tab { min-height: 40px; }
   .prompt-actions button { min-height: 40px; }
   .item.user .body { padding: 8px 11px; }
   .item details { padding: 6px 10px; }

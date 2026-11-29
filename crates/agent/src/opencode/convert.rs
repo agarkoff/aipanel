@@ -182,6 +182,8 @@ pub(super) fn prompt_field(f: &Value) -> Option<PromptField> {
         key: key.to_owned(),
         kind: kind.to_owned(),
         title: truncate(f["title"].as_str().unwrap_or_default(), 1000),
+        // Вкладки формы opencode подписываются по заголовку поля.
+        tab: String::new(),
         description: truncate(f["description"].as_str().unwrap_or_default(), 2000),
         required: f["required"].as_bool().unwrap_or(false),
         hidden: f["hidden"].as_bool().unwrap_or(false),

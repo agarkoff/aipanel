@@ -10,6 +10,7 @@ function clearPrompts() {
   promptSig = '';
   promptState.clear();
   promptControls.clear();
+  promptTabs.clear();
   promptCards.clear();
   $('prompts').replaceChildren();
 }
@@ -27,11 +28,15 @@ function applyPrompts(list) {
   if (sig === promptSig) return;
   promptSig = sig;
   // Уже введённые значения переносим в новое дерево: пришёл ещё один запрос
-  // или изменился список, но заполнять форму заново не нужно.
+  // или изменился список, но заполнять форму заново не нужно. Открытая
+  // вкладка вопроса тоже остаётся прежней.
   const saved = new Map(promptState);
   for (const id of promptCards.keys()) saved.set(id, readControls(id));
+  const openTabs = new Map();
+  for (const [id, state] of promptTabs) openTabs.set(id, state.key);
   promptState.clear();
   promptControls.clear();
+  promptTabs.clear();
   promptCards.clear();
   const box = $('prompts');
   box.replaceChildren();
@@ -40,11 +45,11 @@ function applyPrompts(list) {
     if (!prompt || !prompt.id || seen.has(prompt.id)) continue;
     seen.add(prompt.id);
     promptState.set(prompt.id, saved.get(prompt.id) || defaultsFor(prompt));
-    box.append(buildPrompt(prompt));
+    box.append(buildPrompt(prompt, openTabs.get(prompt.id)));
   }
 }
 
-function buildPrompt(prompt) {
+function buildPrompt(prompt, activeTab) {
   const card = el('div', `prompt ${prompt.kind}`);
   card.dataset.prompt = prompt.id;
   card.append(
@@ -52,7 +57,7 @@ function buildPrompt(prompt) {
   );
   if (prompt.text) card.append(el('div', 'prompt-text', prompt.text));
   if (prompt.kind === 'permission') buildPermission(card, prompt);
-  else buildForm(card, prompt);
+  else buildForm(card, prompt, activeTab);
   card.append(el('div', 'prompt-error'));
   promptCards.set(prompt.id, card);
   setPromptBusy(prompt.id, promptSending.has(prompt.id));
@@ -80,20 +85,26 @@ function buildPermission(card, prompt) {
   }
 }
 
-function buildForm(card, prompt) {
+function buildForm(card, prompt, activeTab) {
   const values = promptState.get(prompt.id) || defaultsFor(prompt);
   const controls = new Map();
   promptControls.set(prompt.id, controls);
-  const fields = el('div', 'prompt-fields');
   const changed = () => {
     promptState.set(prompt.id, readControls(prompt.id));
     updateConditions(prompt);
   };
+  const boxes = [];
   for (const f of prompt.fields || []) {
     const control = buildField(f, values[f.key], changed);
     controls.set(f.key, control);
-    fields.append(control.node);
+    boxes.push({ f, control });
   }
+  // Два вопроса и больше — это вкладки, по одной на вопрос: простыня полей
+  // прячет второй вопрос под первым, и его легко пропустить.
+  const tabbed = boxes.filter((b) => b.f.kind !== 'external').length > 1;
+  const fields = el('div', tabbed ? 'prompt-fields tabbed' : 'prompt-fields');
+  if (tabbed) buildTabs(prompt, boxes, fields, activeTab);
+  else for (const box of boxes) fields.append(box.control.node);
   card.append(fields);
   // Enter в текстовом поле отправляет ответ, как в окне opencode.
   fields.addEventListener('keydown', (e) => {
@@ -112,6 +123,92 @@ function buildForm(card, prompt) {
   actions.append(ok, cancel);
   card.append(actions);
   updateConditions(prompt);
+}
+
+// Вкладки вопросов: полоска подписей и по одному вопросу на вкладку.
+function buildTabs(prompt, boxes, fields, activeTab) {
+  const bar = el('div', 'prompt-tabs');
+  bar.setAttribute('role', 'tablist');
+  const panes = el('div', 'prompt-panes');
+  // Полоска вкладок и панели — сразу, ссылки без вопроса допишутся ниже.
+  fields.append(bar, panes);
+  const list = [];
+  const base = `pt${++promptUid}`;
+  for (const box of boxes) {
+    // Ссылка — не вопрос: ответа у неё нет, и вкладку ей не заводят.
+    if (box.f.kind === 'external') {
+      fields.append(box.control.node);
+      continue;
+    }
+    const pane = el('div', 'prompt-pane');
+    pane.id = `${base}-${list.length + 1}`;
+    pane.setAttribute('role', 'tabpanel');
+    const button = el('button', 'prompt-tab', box.f.tab || box.f.title || box.f.key);
+    button.type = 'button';
+    button.id = `${pane.id}-tab`;
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-controls', pane.id);
+    button.title = box.f.title || box.f.key;
+    pane.setAttribute('aria-labelledby', button.id);
+    box.control.pane = pane;
+    const entry = { f: box.f, control: box.control, button, pane };
+    button.addEventListener('click', () => state.activate(entry.f.key));
+    bar.append(button);
+    pane.append(box.control.node);
+    panes.append(pane);
+    list.push(entry);
+  }
+  const state = {
+    key: activeTab || '',
+    // Вопрос, из-за которого ответ не отправился: вкладка подсвечивается,
+    // пока на него не ответят.
+    error: '',
+    list,
+    // Открывает вкладку вопроса; какая из них видна сейчас, решает
+    // `syncPromptTabs` — она же прячет вкладки, скрытые условиями.
+    activate(key) {
+      state.key = key;
+      syncPromptTabs(prompt);
+    },
+  };
+  promptTabs.set(prompt.id, state);
+  // Стрелки и Home/End переключают вкладки, как в обычном наборе вкладок.
+  bar.addEventListener('keydown', (e) => {
+    const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+    if (!keys.includes(e.key)) return;
+    const shown = list.filter((t) => !t.button.hidden);
+    if (!shown.length) return;
+    e.preventDefault();
+    const at = shown.findIndex((t) => t.button === document.activeElement);
+    const step = e.key === 'Home' ? -shown.length : e.key === 'End' ? shown.length : e.key === 'ArrowLeft' ? -1 : 1;
+    const next = shown[(Math.max(at, 0) + step + shown.length) % shown.length];
+    state.activate(next.f.key);
+    next.button.focus();
+  });
+  syncPromptTabs(prompt);
+}
+
+// Показывает активную вкладку и отмечает заполненные: так видно, какие
+// вопросы ещё ждут ответа. Панели скрытых вкладок остаются в документе,
+// поэтому уже данные ответы не теряются при переключении.
+function syncPromptTabs(prompt) {
+  const state = promptTabs.get(prompt.id);
+  if (!state) return;
+  const values = readControls(prompt.id);
+  const shown = state.list.filter((t) => fieldVisible(t.f, values));
+  if (!shown.some((t) => t.f.key === state.key)) state.key = shown.length ? shown[0].f.key : '';
+  for (const t of state.list) {
+    const visible = shown.includes(t);
+    const current = visible && t.f.key === state.key;
+    const filled = visible && fieldHasValue(t.f, t.control.read());
+    if (filled && t.f.key === state.error) state.error = '';
+    t.button.hidden = !visible;
+    t.button.tabIndex = current ? 0 : -1;
+    t.button.setAttribute('aria-selected', current ? 'true' : 'false');
+    t.button.classList.toggle('filled', filled);
+    t.button.classList.toggle('invalid', visible && t.f.key === state.error);
+    t.pane.hidden = !current;
+  }
 }
 
 // Обёртка поля: заголовок, пояснение и сам элемент управления.
@@ -350,8 +447,19 @@ function updateConditions(prompt) {
   if (!controls) return;
   for (const f of prompt.fields || []) {
     const control = controls.get(f.key);
-    if (control) control.node.hidden = !fieldVisible(f, values);
+    if (!control) continue;
+    // У формы с вкладками скрывается вкладка целиком, а не поле внутри неё.
+    (control.pane || control.node).hidden = !fieldVisible(f, values);
   }
+  syncPromptTabs(prompt);
+}
+
+// Есть ли в поле ответ. Пустая строка и пустой набор — нет; «нет» в boolean —
+// это выбранный ответ, а не пустое поле.
+function fieldHasValue(f, value) {
+  if (f.kind === 'multiselect') return Array.isArray(value) && value.length > 0;
+  if (f.kind === 'boolean') return typeof value === 'boolean';
+  return value !== undefined && value !== null && String(value).trim() !== '';
 }
 
 function collectAnswer(prompt) {
@@ -379,57 +487,84 @@ function collectAnswer(prompt) {
   return answer;
 }
 
-function validateAnswer(prompt) {
-  const values = readControls(prompt.id);
-  for (const f of prompt.fields || []) {
-    if (f.kind === 'external' || !fieldVisible(f, values)) continue;
-    const value = values[f.key];
-    const label = f.title || f.key;
-    const empty = value === undefined || value === '' || (Array.isArray(value) && !value.length);
-    if (f.required && empty) {
-      return `${label}: ${f.kind === 'multiselect' ? 'выберите хотя бы один вариант' : 'укажите значение'}`;
+// Ошибка в одном поле формы: пустая строка — поле в порядке. У формы с
+// вкладками каждый вопрос обязателен: это отдельные вопросы, а не служебные
+// поля одной формы, — поэтому ответить нужно на все.
+function fieldError(f, value, allRequired) {
+  const label = f.title || f.key;
+  if ((f.required || allRequired) && !fieldHasValue(f, value)) {
+    return `${label}: ${f.kind === 'multiselect' ? 'выберите хотя бы один вариант' : 'укажите значение'}`;
+  }
+  if (!fieldHasValue(f, value)) return '';
+  if (f.kind === 'multiselect') {
+    if (f.min_items !== undefined && value.length < f.min_items) return `${label}: выберите не меньше ${f.min_items}`;
+    if (f.max_items !== undefined && value.length > f.max_items) return `${label}: выберите не больше ${f.max_items}`;
+  } else if (f.kind === 'number' || f.kind === 'integer') {
+    if (!Number.isFinite(value)) return `${label}: нужно число`;
+    if (f.kind === 'integer' && !Number.isInteger(value)) return `${label}: нужно целое число`;
+    if (f.min !== undefined && value < f.min) return `${label}: не меньше ${f.min}`;
+    if (f.max !== undefined && value > f.max) return `${label}: не больше ${f.max}`;
+  } else if (typeof value === 'string') {
+    if (f.min_length !== undefined && value.length < f.min_length) return `${label}: не короче ${f.min_length} символов`;
+    if (f.max_length !== undefined && value.length > f.max_length) return `${label}: не длиннее ${f.max_length} символов`;
+    if (f.pattern) {
+      try {
+        if (!new RegExp(f.pattern).test(value)) return `${label}: не соответствует формату`;
+      } catch {
+        // Некорректное выражение проверит сам opencode.
+      }
     }
-    if (empty) continue;
-    if (f.kind === 'multiselect') {
-      if (f.min_items !== undefined && value.length < f.min_items) return `${label}: выберите не меньше ${f.min_items}`;
-      if (f.max_items !== undefined && value.length > f.max_items) return `${label}: выберите не больше ${f.max_items}`;
-    } else if (f.kind === 'number' || f.kind === 'integer') {
-      if (!Number.isFinite(value)) return `${label}: нужно число`;
-      if (f.kind === 'integer' && !Number.isInteger(value)) return `${label}: нужно целое число`;
-      if (f.min !== undefined && value < f.min) return `${label}: не меньше ${f.min}`;
-      if (f.max !== undefined && value > f.max) return `${label}: не больше ${f.max}`;
-    } else if (typeof value === 'string') {
-      if (f.min_length !== undefined && value.length < f.min_length) return `${label}: не короче ${f.min_length} символов`;
-      if (f.max_length !== undefined && value.length > f.max_length) return `${label}: не длиннее ${f.max_length} символов`;
-      if (f.pattern) {
-        try {
-          if (!new RegExp(f.pattern).test(value)) return `${label}: не соответствует формату`;
-        } catch {
-          // Некорректное выражение проверит сам opencode.
-        }
+    if (f.format === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return `${label}: нужен адрес почты`;
+    if (f.format === 'uri') {
+      try {
+        new URL(value);
+      } catch {
+        return `${label}: нужна ссылка`;
       }
-      if (f.format === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return `${label}: нужен адрес почты`;
-      if (f.format === 'uri') {
-        try {
-          new URL(value);
-        } catch {
-          return `${label}: нужна ссылка`;
-        }
-      }
-      if (f.format === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return `${label}: нужна дата в виде ГГГГ-ММ-ДД`;
-      if (f.format === 'date-time' && Number.isNaN(new Date(value).getTime())) {
-        return `${label}: нужны дата и время`;
-      }
+    }
+    if (f.format === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return `${label}: нужна дата в виде ГГГГ-ММ-ДД`;
+    if (f.format === 'date-time' && Number.isNaN(new Date(value).getTime())) {
+      return `${label}: нужны дата и время`;
     }
   }
   return '';
 }
 
+// Первое поле, из-за которого ответ отправить нельзя: его сообщение и поле.
+function firstError(prompt) {
+  const values = readControls(prompt.id);
+  const allRequired = promptTabs.has(prompt.id);
+  for (const f of prompt.fields || []) {
+    if (f.kind === 'external' || !fieldVisible(f, values)) continue;
+    const message = fieldError(f, values[f.key], allRequired);
+    if (message) return { field: f, message };
+  }
+  return null;
+}
+
+// Показывает вопрос, помешавший отправке: у формы с вкладками — переход на его
+// вкладку, иначе — прокрутка к самому полю. Фокус — в первое поле ввода.
+function revealField(prompt, f) {
+  const state = promptTabs.get(prompt.id);
+  if (state) {
+    state.error = f.key;
+    state.activate(f.key);
+  }
+  const controls = promptControls.get(prompt.id);
+  const control = controls && controls.get(f.key);
+  if (!control) return;
+  const node = control.pane || control.node;
+  node.scrollIntoView({ block: 'nearest' });
+  const input = node.querySelector('input, select, textarea');
+  if (input) input.focus({ preventScroll: true });
+}
+
 function submitPrompt(prompt) {
   const card = promptCards.get(prompt.id);
-  const error = validateAnswer(prompt);
-  if (error) {
-    if (card) card.querySelector('.prompt-error').textContent = error;
+  const invalid = firstError(prompt);
+  if (invalid) {
+    if (card) card.querySelector('.prompt-error').textContent = invalid.message;
+    revealField(prompt, invalid.field);
     return;
   }
   if (card) card.querySelector('.prompt-error').textContent = '';

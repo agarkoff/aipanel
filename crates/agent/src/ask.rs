@@ -140,6 +140,9 @@ pub fn prompt(ask: &Ask) -> Prompt {
             } else {
                 q.text.clone()
             },
+            // Заголовок вопроса — готовая подпись его вкладки: он короткий,
+            // а сам вопрос целиком остаётся в поле.
+            tab: q.header.clone(),
             description: String::new(),
             required: true,
             hidden: false,
@@ -329,6 +332,7 @@ mod tests {
         assert_eq!(p.kind, "form");
         assert_eq!(p.fields[0].key, "q0");
         assert_eq!(p.fields[0].kind, "string");
+        assert_eq!(p.fields[0].tab, "Цвет");
         assert_eq!(p.fields[1].kind, "multiselect");
         assert!(p.fields.iter().all(|f| f.required && f.custom));
         assert_eq!(p.fields[0].options[1].value, "Синий");

@@ -245,6 +245,7 @@ let promptSig = '';
 let promptUid = 0;
 const promptState = new Map(); // id запроса -> значения полей
 const promptControls = new Map(); // id запроса -> Map(ключ поля -> элемент)
+const promptTabs = new Map(); // id запроса -> вкладки формы с вопросами
 const promptCards = new Map(); // id запроса -> карточка в DOM
 const promptSending = new Set(); // id запросов, ответ на которые отправляется
 const promptReplyIds = new Map(); // id команды -> id запроса
