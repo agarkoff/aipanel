@@ -1537,8 +1537,8 @@ body.files-resizing { cursor: col-resize; user-select: none; }
   }
 }
 
-/* Нижняя панель Git — как окно Git в IDEA: прижата к низу ленты и занимает
-   свою высоту, поэтому лента становится короче. */
+/* Нижняя панель Git — как окно Git в IDEA: стоит под полем ввода и запросами
+   агента, занимает свою высоту, поэтому лента становится короче. */
 .git-btn {
   display: inline-flex;
   align-items: center;
@@ -3060,6 +3060,8 @@ button .icon { display: none; }
     padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
     gap: 6px;
   }
+  /* Панель Git стоит ниже поля ввода, как и на компьютере: последняя в колонке. */
+  .git-view { order: 3; }
   /* Подсказка стоит над полем ввода; линия сверху рисуется у верхнего из двух блоков. */
   .composer:not(:has(+ .hint:not(:empty))) { border-top: 1px solid var(--line); }
   .hint:not(:empty) { border-top: 1px solid var(--line); }

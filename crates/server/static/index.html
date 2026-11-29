@@ -267,52 +267,6 @@
         </svg>
       </button>
     </div>
-    <!-- Панель Git: история коммитов внизу, как окно Git в IDEA. Открывается
-         кнопкой в шапке, состояние помнит агент (`git.json`). -->
-    <section id="git-view" class="git-view" role="region" aria-label="Git" hidden>
-      <!-- Разделитель: высоту панели тянут мышью за верхний край, с клавиатуры
-           меняют стрелками; двойной щелчок возвращает высоту по умолчанию. -->
-      <div id="git-resize" class="git-resize" role="separator" aria-orientation="horizontal" aria-label="Изменить высоту панели Git" tabindex="0" hidden></div>
-      <header class="git-head">
-        <div class="git-titles">
-          <span class="git-title">Git</span>
-          <span id="git-branch" class="git-branch"></span>
-          <span id="git-meta" class="git-meta"></span>
-        </div>
-        <button id="git-refresh" class="git-refresh" type="button" aria-label="Обновить историю" title="Обновить историю">
-          <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"></path>
-            <path d="M13.4 2.2v3.1h-3.1"></path>
-          </svg>
-        </button>
-        <button id="git-close" class="git-close" type="button" aria-label="Закрыть панель" title="Закрыть">
-          <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-            <path d="M5 5l6 6"></path>
-            <path d="M11 5l-6 6"></path>
-          </svg>
-        </button>
-      </header>
-      <div class="git-main">
-        <div class="git-list">
-          <div id="git-body" class="git-body" role="list" aria-label="Коммиты"></div>
-        </div>
-        <!-- Разделитель: ширину панели подробностей тянут мышью, с клавиатуры
-             меняют стрелками; двойной щелчок возвращает ширину по умолчанию. -->
-        <div id="git-split" class="git-split" role="separator" aria-orientation="vertical" aria-label="Изменить ширину панели подробностей" tabindex="0" hidden></div>
-        <!-- Подробности выбранного коммита: справа от истории, как окно коммита
-             в IDEA. На телефоне панель накрывает список, и у неё есть возврат. -->
-        <aside id="git-detail" class="git-detail" role="region" aria-label="Информация о коммите" hidden>
-          <header class="git-detail-head">
-            <button id="git-detail-back" class="git-detail-back" type="button" aria-label="К списку коммитов" title="К списку коммитов">
-              <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M10 3 5 8l5 5"></path>
-              </svg>
-            </button>
-          </header>
-          <div id="git-detail-body" class="git-detail-body"></div>
-        </aside>
-      </div>
-    </section>
     <p id="turn" class="turn" hidden></p>
     <details id="tasks" class="bg-tasks" hidden>
       <summary><span class="turn-mark" aria-hidden="true">●</span> <span id="tasks-title"></span></summary>
@@ -358,6 +312,53 @@
       </button>
     </form>
     <p id="hint" class="hint"></p>
+    <!-- Панель Git: история коммитов внизу окна, под полем ввода и запросами
+         агента, как окно Git в IDEA. Открывается кнопкой в шапке, состояние
+         помнит агент (`git.json`). -->
+    <section id="git-view" class="git-view" role="region" aria-label="Git" hidden>
+      <!-- Разделитель: высоту панели тянут мышью за верхний край, с клавиатуры
+           меняют стрелками; двойной щелчок возвращает высоту по умолчанию. -->
+      <div id="git-resize" class="git-resize" role="separator" aria-orientation="horizontal" aria-label="Изменить высоту панели Git" tabindex="0" hidden></div>
+      <header class="git-head">
+        <div class="git-titles">
+          <span class="git-title">Git</span>
+          <span id="git-branch" class="git-branch"></span>
+          <span id="git-meta" class="git-meta"></span>
+        </div>
+        <button id="git-refresh" class="git-refresh" type="button" aria-label="Обновить историю" title="Обновить историю">
+          <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"></path>
+            <path d="M13.4 2.2v3.1h-3.1"></path>
+          </svg>
+        </button>
+        <button id="git-close" class="git-close" type="button" aria-label="Закрыть панель" title="Закрыть">
+          <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <path d="M5 5l6 6"></path>
+            <path d="M11 5l-6 6"></path>
+          </svg>
+        </button>
+      </header>
+      <div class="git-main">
+        <div class="git-list">
+          <div id="git-body" class="git-body" role="list" aria-label="Коммиты"></div>
+        </div>
+        <!-- Разделитель: ширину панели подробностей тянут мышью, с клавиатуры
+             меняют стрелками; двойной щелчок возвращает ширину по умолчанию. -->
+        <div id="git-split" class="git-split" role="separator" aria-orientation="vertical" aria-label="Изменить ширину панели подробностей" tabindex="0" hidden></div>
+        <!-- Подробности выбранного коммита: справа от истории, как окно коммита
+             в IDEA. На телефоне панель накрывает список, и у неё есть возврат. -->
+        <aside id="git-detail" class="git-detail" role="region" aria-label="Информация о коммите" hidden>
+          <header class="git-detail-head">
+            <button id="git-detail-back" class="git-detail-back" type="button" aria-label="К списку коммитов" title="К списку коммитов">
+              <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10 3 5 8l5 5"></path>
+              </svg>
+            </button>
+          </header>
+          <div id="git-detail-body" class="git-detail-body"></div>
+        </aside>
+      </div>
+    </section>
   </main>
 </div>
 
