@@ -984,7 +984,7 @@ enabled = false
       await evaluate(`(() => {
         const modes = document.getElementById('file-modes');
         return !!modes && document.getElementById('file-head').contains(modes)
-          && modes.querySelectorAll('.diff-mode-btn').length === 2;
+          && modes.querySelectorAll('.file-mode-btn').length === 2;
       })()`),
     );
     await evaluate(`(() => {
