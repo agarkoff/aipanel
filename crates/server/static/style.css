@@ -1327,6 +1327,22 @@ body.files-resizing { cursor: col-resize; user-select: none; }
 }
 .code-text { white-space: pre; padding-right: 18px; }
 .file-cut { padding: 8px 12px; color: var(--muted); font-size: 12px; }
+/* Markdown в панели файлов: документ, а не строки исходника. Ширину страницы
+   ограничиваем — длинная строка в 900 точках читается легче, чем во всю панель. */
+.file-read {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px 20px calc(24px + env(safe-area-inset-bottom));
+  font-size: 14px;
+  line-height: 1.55;
+}
+.file-doc { max-width: 900px; margin: 0 auto; }
+.file-read .file-doc h1 { font-size: 1.7em; }
+.file-read .file-doc h2 { font-size: 1.35em; }
+.file-read .file-doc h3 { font-size: 1.15em; }
+.file-doc .file-cut { padding: 8px 0; }
 
 /* Переход к определению: список найденных объявлений и замечание, если его нет. */
 .def-menu {
@@ -1403,7 +1419,9 @@ body.files-resizing { cursor: col-resize; user-select: none; }
 
 /* Дифф коммита: строки с номерами старого и нового файла. Вид
    (unified / side-by-side) переключается в полосе вкладок. */
-.diff-mode-btn {
+/* Кнопки вида вкладки: документ/исходник у Markdown и раскладка строк у
+   патча (unified / side-by-side) — справа от вкладок. */
+.file-mode-btn {
   padding: 1px 8px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -1412,7 +1430,7 @@ body.files-resizing { cursor: col-resize; user-select: none; }
   font-size: 11px;
   cursor: pointer;
 }
-.diff-mode-btn.on { color: var(--accent); border-color: var(--accent); }
+.file-mode-btn.on { color: var(--accent); border-color: var(--accent); }
 .diff-hunk { padding: 2px 12px; color: var(--muted); background: var(--tool); white-space: pre; }
 .diff-meta { padding: 2px 12px; color: var(--muted); white-space: pre; }
 .diff-add { background: var(--diff-add); }
@@ -1905,6 +1923,10 @@ body.git-height-resizing { cursor: row-resize; user-select: none; }
   .file-tab-x svg { width: 13px; height: 13px; }
   .file-meta { padding: 4px 10px; }
   .file-code { font-size: 11.5px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .file-read {
+    padding: 12px 14px calc(20px + env(safe-area-inset-bottom));
+    font-size: 13.5px;
+  }
   .code-num { min-width: 32px; }
   /* Нижняя панель Git на телефоне: строки под палец, высота — меньше половины
      экрана, чтобы лента осталась видна. */

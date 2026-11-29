@@ -11,6 +11,16 @@
 const MAX_FILE_LINES = 20000;
 const FILES_TIMEOUT = 15000;
 
+// Markdown читается документом, а не строками исходника: разметку строит
+// md.js — тот же, что у ленты и Release Notes. У таких вкладок два вида:
+// «Чтение» (документ) и «Код» (исходник), у патча — «Патч».
+const MD_EXTS = new Set(['md', 'markdown', 'mdx', 'mkd']);
+function isMarkdownPath(path) {
+  const base = baseName(String(path || '')).toLowerCase();
+  const dot = base.lastIndexOf('.');
+  return dot > 0 && MD_EXTS.has(base.slice(dot + 1));
+}
+
 // Состояние панели. `open` и `pinned` — то, что помнит агент (`files.json`);
 // `shown` — видна ли панель сейчас в этом браузере. На телефоне панель не
 // открывается сама: место ленты там дороже.
@@ -915,7 +925,24 @@ function resetTab(tab, next) {
     loaded: false,
     box: null,
     scroll: 0,
+    ...docState(next.path),
   });
+}
+
+// Поля вкладки для чтения документа. У файла и снимка коммита текст уже
+// приходит целиком, у патча новый файл читается отдельно (`commit_file`):
+// строк патча для документа мало — ему нужен файл этой версии.
+function docState(path) {
+  return {
+    view: isMarkdownPath(path) ? 'read' : 'code',
+    readText: '',
+    readTruncated: false,
+    readError: '',
+    readLoading: false,
+    readLoaded: false,
+    readBox: null,
+    readScroll: 0,
+  };
 }
 
 function openFile(path) {
@@ -938,6 +965,7 @@ function openFile(path) {
       loading: false,
       loaded: false,
       box: null,
+      ...docState(path),
     };
     fileTabs.push(tab);
   }
@@ -1044,6 +1072,7 @@ function openFileDiff(info) {
       loading: false,
       loaded: false,
       box: null,
+      ...docState(info.path),
     };
     fileTabs.push(tab);
   }
@@ -1160,11 +1189,14 @@ function openFileAtCommit(hash, path, line, label, agent, session) {
       loading: false,
       loaded: false,
       box: null,
+      ...docState(path),
     };
     fileTabs.push(tab);
   }
   fileTab = id;
   tab.gotoLine = Number(line) || 0;
+  // Строка — это место в исходнике: документ её не показывает.
+  if (tab.gotoLine) tab.view = 'code';
   showFileView();
   renderFileTabs();
   renderFileBody();
@@ -1193,6 +1225,30 @@ function loadCommitFile(tab) {
   }
 }
 
+// Новый файл версии для «Чтения» патча: тот же `commit_file`, что и у снимка,
+// но текст ложится в отдельное поле — строки патча остаются на месте.
+function loadDocText(tab) {
+  if (tab.kind !== 'diff') return;
+  const id = String(++cmdSeq);
+  tab.readLoading = true;
+  tab.readError = '';
+  const timer = setTimeout(() => {
+    if (!commitFileReqs.has(id)) return;
+    commitFileReqs.delete(id);
+    tab.readLoading = false;
+    tab.readError = 'Агент не ответил.';
+    if (tab.id === fileTab) renderFileBody();
+  }, FILES_TIMEOUT);
+  commitFileReqs.set(id, { tab, timer, read: true });
+  if (!send({ t: 'commit_file', id, agent: tab.agent, session: tab.session, hash: tab.hash, path: tab.path })) {
+    commitFileReqs.delete(id);
+    clearTimeout(timer);
+    tab.readLoading = false;
+    tab.readError = 'Нет соединения с панелью.';
+    if (tab.id === fileTab) renderFileBody();
+  }
+}
+
 function onCommitFile(msg) {
   const req = commitFileReqs.get(msg.id);
   if (!req) return false;
@@ -1200,6 +1256,15 @@ function onCommitFile(msg) {
   clearTimeout(req.timer);
   const tab = req.tab;
   if (findFileTab(tab.id) !== tab) return true;
+  if (req.read) {
+    tab.readLoading = false;
+    tab.readError = msg.error || '';
+    tab.readText = msg.error ? '' : String(msg.text || '');
+    tab.readTruncated = Boolean(msg.truncated);
+    tab.readLoaded = !msg.error;
+    if (tab.id === fileTab) renderFileBody();
+    return true;
+  }
   tab.loading = false;
   tab.error = msg.error || '';
   tab.text = msg.error ? '' : String(msg.text || '');
@@ -1217,6 +1282,12 @@ function onCommitFileError(id, error) {
   clearTimeout(req.timer);
   const tab = req.tab;
   if (findFileTab(tab.id) !== tab) return true;
+  if (req.read) {
+    tab.readLoading = false;
+    tab.readError = error || 'Не удалось прочитать файл из коммита.';
+    if (tab.id === fileTab) renderFileBody();
+    return true;
+  }
   tab.loading = false;
   tab.error = error || 'Не удалось прочитать файл из коммита.';
   if (tab.id === fileTab) renderFileBody();
@@ -1371,13 +1442,33 @@ function renderFileTabs() {
     box.append(row);
   }
 
-  // Вид диффа — справа от вкладок, у открытого патча.
-  if (active && active.kind === 'diff') {
+  // Вид вкладки: у Markdown — документ или исходник, у патча — документ,
+  // строки патча и ещё раскладка строк (unified / side-by-side).
+  if (active && isMarkdownPath(active.path)) {
+    for (const [view, label] of [
+      ['read', 'Чтение'],
+      ['code', active.kind === 'diff' ? 'Патч' : 'Код'],
+    ]) {
+      const button = el('button', `file-mode-btn${active.view === view ? ' on' : ''}`, label);
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(active.view === view));
+      button.title = view === 'read'
+        ? 'Читать документом'
+        : active.kind === 'diff'
+          ? 'Показать строки патча'
+          : 'Показать исходник';
+      button.addEventListener('click', () => setFileView(active, view));
+      modes.append(button);
+    }
+  }
+
+  // Раскладка патча — только когда видны его строки.
+  if (active && active.kind === 'diff' && !(isMarkdownPath(active.path) && active.view === 'read')) {
     for (const [mode, label] of [
       ['unified', 'Unified'],
       ['split', 'Side-by-side'],
     ]) {
-      const button = el('button', `diff-mode-btn${diffMode === mode ? ' on' : ''}`, label);
+      const button = el('button', `file-mode-btn${diffMode === mode ? ' on' : ''}`, label);
       button.type = 'button';
       button.setAttribute('aria-pressed', String(diffMode === mode));
       button.addEventListener('click', () => {
@@ -1390,6 +1481,15 @@ function renderFileTabs() {
       modes.append(button);
     }
   }
+}
+
+// Вид вкладки меняется на месте: у патча в «Чтении» догружается файл версии.
+function setFileView(tab, view) {
+  if (tab.view === view) return;
+  tab.view = view;
+  if (view === 'read' && tab.kind === 'diff' && !tab.readLoaded && !tab.readLoading) loadDocText(tab);
+  renderFileTabs();
+  if (tab.id === fileTab) renderFileBody();
 }
 
 function activateFileTab(id) {
@@ -1430,6 +1530,24 @@ function renderFileBody() {
     meta.title = tab.path;
   }
 
+  // «Чтение»: документ из текста вкладки, а у патча — из файла этой версии,
+  // который читается отдельным запросом: строк патча для документа мало.
+  const doc = isMarkdownPath(tab.path) && tab.view === 'read' && !tab.gotoLine;
+  if (doc && (tab.kind === 'diff' || tab.loaded)) {
+    if (tab.kind === 'diff' && !tab.readLoaded) {
+      if (!tab.readLoading && !tab.readError) loadDocText(tab);
+      body.replaceChildren(el('div', 'empty', tab.readError || 'Загрузка документа…'));
+      if (tab.readError) body.lastChild.classList.add('error');
+      return;
+    }
+    if (!tab.readBox) tab.readBox = readBox(tab);
+    body.replaceChildren(tab.readBox);
+    tab.readBox.scrollTop = tab.readScroll || 0;
+    // Ширину таблицы видно только после вставки в документ.
+    renderMarkdown.fitTables(tab.readBox);
+    return;
+  }
+
   if (tab.loading || !tab.loaded) {
     const text = tab.kind === 'diff'
       ? 'Загрузка патча…'
@@ -1457,6 +1575,54 @@ function renderFileBody() {
     tab.box.classList.add('swap-in');
     setTimeout(() => tab.box.classList.remove('swap-in'), 320);
   }
+}
+
+// Документ Markdown: та же разметка, что у ленты, но без сжатия сообщения —
+// ширину ограничивает страница, чтобы длинная строка оставалась читаемой.
+function readBox(tab) {
+  const box = el('div', 'file-read');
+  const page = el('div', 'file-doc md');
+  const text = tab.kind === 'diff' ? tab.readText : tab.text;
+  const lines = String(text || '').split('\n');
+  const cut = lines.length > MAX_FILE_LINES;
+  page.append(renderMarkdown(cut ? lines.slice(0, MAX_FILE_LINES).join('\n') : String(text || ''), docOptions(tab)));
+  if (cut) {
+    page.append(el('div', 'file-cut', `Показаны первые ${MAX_FILE_LINES} строк из ${lines.length}.`));
+  } else if (tab.kind === 'diff' ? tab.readTruncated : tab.truncated) {
+    page.append(el('div', 'file-cut', 'Документ показан не целиком: файл длиннее 512 КБ.'));
+  }
+  box.append(page);
+  box.addEventListener('scroll', () => {
+    tab.readScroll = box.scrollTop;
+  });
+  return box;
+}
+
+// Пути к картинкам документа — на машину агента, как в ленте. Картинка
+// `img/x.png` в `docs/README.md` лежит рядом с документом, поэтому путь
+// склеивается с его каталогом: искать по всему дереву не нужно.
+function docOptions(tab) {
+  const agent = agents.find((a) => a.name === tab.agent);
+  return {
+    localImage: (path) =>
+      `/api/image?${new URLSearchParams({ agent: tab.agent, session: tab.session, path: docPath(tab.path, path) })}`,
+    // На Windows путь с ведущим `/` (`/icon.svg`) — это путь сайта, а не файла.
+    windows: !!agent && agent.os === 'windows',
+  };
+}
+
+function docPath(base, rel) {
+  const raw = String(rel || '').replace(/\\/g, '/');
+  // Абсолютный путь, адрес сайта и `~` остаются как есть: их разбирает агент.
+  if (/^(?:[A-Za-z]:|\/|~|[a-z][a-z0-9+.-]*:)/i.test(raw)) return raw;
+  const cut = String(base || '').lastIndexOf('/');
+  const parts = (cut > 0 ? base.slice(0, cut) : '').split('/').filter(Boolean);
+  for (const part of raw.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') parts.pop();
+    else parts.push(part);
+  }
+  return parts.join('/');
 }
 
 // Разметка файла: строка за строкой, с номерами и подсветкой по расширению.
@@ -1827,6 +1993,11 @@ function gotoDefinition(def, req) {
     const tab = findFileTab(path);
     if (!tab) return;
     tab.gotoLine = line;
+    // Строка — это место в исходнике: документ её не показывает.
+    if (line) {
+      tab.view = 'code';
+      renderFileTabs();
+    }
     if (tab.loaded) scrollTabToLine(tab, line);
     return;
   }
@@ -1854,6 +2025,9 @@ function gotoDefinition(def, req) {
     const diffTab = findFileTab(`commit:${commit}:${path}`);
     if (diffTab) {
       diffTab.gotoLine = line;
+      // Переход к строке идёт по строкам патча, а не по документу.
+      if (line) diffTab.view = 'code';
+      renderFileTabs();
       if (diffTab.loaded && diffTab.kind === 'diff') applyDiffGoto(diffTab);
     }
     return;
@@ -1899,6 +2073,11 @@ function applyDiffGoto(tab) {
   if (!tab || tab.kind !== 'diff' || !tab.gotoLine) return;
   const line = tab.gotoLine;
   tab.gotoLine = 0;
+  // Переход к строке показывает патч: в документе строк исходника нет.
+  if (tab.view === 'read') {
+    tab.view = 'code';
+    renderFileTabs();
+  }
   if (diffHasLine(tab, line) && scrollDiffToLine(tab, line)) return;
   tab.fromDiff = true;
   openFileAtCommit(tab.hash, tab.path, line, tab.label, tab.agent, tab.session);

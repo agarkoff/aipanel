@@ -1008,7 +1008,7 @@ try {
       removed: body.querySelectorAll('.diff-del').length,
       numbers: [...body.querySelectorAll('.code-line .code-num')].map((n) => n.textContent),
       diffLines: [...body.querySelectorAll('.code-line')].map((l) => l.dataset.line || ''),
-      modes: [...document.querySelectorAll('#file-modes .diff-mode-btn')].map(
+      modes: [...document.querySelectorAll('#file-modes .file-mode-btn')].map(
         (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
       ),
       modesInHead: document.querySelector('#file-head')?.contains(document.getElementById('file-modes')),
@@ -1062,7 +1062,7 @@ try {
     sticky,
   );
 
-  await evaluate(`document.querySelectorAll('#file-modes .diff-mode-btn')[1].click()`);
+  await evaluate(`document.querySelectorAll('#file-modes .file-mode-btn')[1].click()`);
   await sleep(150);
   const splitView = await evaluate(`(() => {
     const body = document.getElementById('file-body');
@@ -1074,7 +1074,7 @@ try {
         [...p.querySelectorAll('.diff-side')].map((s) => s.querySelector('.code-num').textContent),
       ),
       split: body.querySelector('.diff-code')?.classList.contains('diff-split'),
-      modes: [...document.querySelectorAll('#file-modes .diff-mode-btn')].map(
+      modes: [...document.querySelectorAll('#file-modes .file-mode-btn')].map(
         (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
       ),
     };

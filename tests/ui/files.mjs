@@ -81,8 +81,25 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 const TEXT = {
   'src/main.rs': 'fn main() {\n    println!("hi");\n}\n',
   'src/lib.rs': 'pub fn add(a: i32, b: i32) -> i32 {\n    obj.compute(a)\n}\n',
-  'README.md': '# Проект\n',
+  'README.md': '# Проект\n\nТекст с `код`.\n\n- раз\n- два\n\n| a | b |\n|---|---|\n| 1 | 2 |\n',
 };
+
+// Патч README.md из коммита и новый файл этой версии: по ним видно, что у
+// Markdown-патча «Чтение» — это документ, а не строки патча.
+const README_DIFF = [
+  'diff --git a/README.md b/README.md',
+  'index 1111111..2222222 100644',
+  '--- a/README.md',
+  '+++ b/README.md',
+  '@@ -1 +1,3 @@',
+  '-# Проект',
+  '+# Проект',
+  '+',
+  '+Новый абзац',
+  '',
+].join('\n');
+
+const README_AT_COMMIT = '# Проект\n\nНовый абзац\n';
 
 // ---------------------------------------------------------------- заглушка
 
@@ -94,6 +111,8 @@ const stub = `
   const trees = ${JSON.stringify(TREES)};
   const texts = ${JSON.stringify(TEXT)};
   const png = ${JSON.stringify(PNG)};
+  const readmeDiff = ${JSON.stringify(README_DIFF)};
+  const readmeAtCommit = ${JSON.stringify(README_AT_COMMIT)};
   class FakeSocket {
     static OPEN = 1;
     constructor() {
@@ -122,7 +141,15 @@ const stub = `
           error: null,
         });
       } else if (msg.t === 'commit_file') {
-        this.emit({ t: 'commit_file', id: msg.id, text: 'файл из ветки\\n', truncated: false, error: null });
+        this.emit({
+          t: 'commit_file',
+          id: msg.id,
+          text: msg.path === 'README.md' ? readmeAtCommit : 'файл из ветки\\n',
+          truncated: false,
+          error: null,
+        });
+      } else if (msg.t === 'commit_diff') {
+        this.emit({ t: 'commit_diff', id: msg.id, text: readmeDiff, truncated: false, error: null });
       } else if (msg.t === 'read_file') {
         const text = texts[msg.path];
         this.emit(text === undefined
@@ -554,10 +581,57 @@ try {
   const two = await evaluate(`(() => ({
     tabs: [...document.querySelectorAll('#file-tabs .file-tab')].map((t) => t.textContent.trim()),
     active: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
-    text: document.querySelector('#file-body .code-text')?.textContent || '',
+    heading: document.querySelector('#file-body .file-doc h1')?.textContent || '',
+    code: Boolean(document.querySelector('#file-body .file-code')),
+    lists: document.querySelectorAll('#file-body .file-doc li').length,
+    table: Boolean(document.querySelector('#file-body .file-doc table')),
+    inline: document.querySelector('#file-body .file-doc p code')?.textContent || '',
+    buttons: [...document.querySelectorAll('#file-modes .file-mode-btn')].map(
+      (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
+    ),
   }))()`);
   check('второй файл стал второй вкладкой', two.tabs.join(',') === 'Сессия,main.rs,README.md', two.tabs);
   check('активна только что открытая вкладка', two.active === 'README.md', two);
+  check(
+    'Markdown открывается документом: заголовок вместо строк',
+    two.heading === 'Проект' && !two.code,
+    two,
+  );
+  check(
+    'разметка документа: список, таблица и код в тексте',
+    two.lists === 2 && two.table && two.inline === 'код',
+    two,
+  );
+  check(
+    'у Markdown есть виды «Чтение» и «Код»',
+    two.buttons.join(',') === 'Чтение:on,Код:',
+    two.buttons,
+  );
+
+  // «Код» возвращает исходник, «Чтение» — снова документ: вид живёт во вкладке.
+  await evaluate(`[...document.querySelectorAll('#file-modes .file-mode-btn')]
+    .find((b) => b.textContent === 'Код').click()`);
+  await sleep(120);
+  const mdCode = await evaluate(`(() => ({
+    text: document.querySelector('#file-body .code-text')?.textContent || '',
+    num: document.querySelector('#file-body .code-num')?.textContent.trim() || '',
+    buttons: [...document.querySelectorAll('#file-modes .file-mode-btn')].map(
+      (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
+    ),
+  }))()`);
+  check(
+    '«Код» показывает строки исходника Markdown',
+    mdCode.text === '# Проект' && mdCode.num === '1' && mdCode.buttons.join(',') === 'Чтение:,Код:on',
+    mdCode,
+  );
+  await evaluate(`[...document.querySelectorAll('#file-modes .file-mode-btn')]
+    .find((b) => b.textContent === 'Чтение').click()`);
+  await sleep(120);
+  check(
+    '«Чтение» возвращает документ',
+    (await evaluate(`document.querySelector('#file-body .file-doc h1')?.textContent`)) === 'Проект',
+  );
+
   await evaluate(`[...document.querySelectorAll('#file-tabs .file-tab')]
     .find((t) => t.textContent.trim() === 'main.rs').click()`);
   await sleep(100);
@@ -584,6 +658,58 @@ try {
       document.getElementById('composer').hidden === false &&
       getComputedStyle(document.getElementById('feed')).display !== 'none'`),
   );
+
+  // Патч Markdown: новый файл коммита показывается документом, а «Патч»
+  // возвращает строки — как у файла из дерева.
+  await evaluate(`openFileDiff({
+    hash: 'ccccccc0123456789abcdef0123456789abcdef0',
+    short: 'ccccccc',
+    label: 'HEAD',
+    path: 'README.md',
+    orig: '',
+    agent: 'pc',
+    session: 'opencode:a',
+  })`);
+  await sleep(250);
+  const mdDiff = await evaluate(`(() => ({
+    heading: document.querySelector('#file-body .file-doc h1')?.textContent || '',
+    para: [...document.querySelectorAll('#file-body .file-doc p')].map((p) => p.textContent),
+    code: Boolean(document.querySelector('#file-body .diff-code')),
+    asked: window.__sent.filter((m) => m.t === 'commit_file' && m.path === 'README.md').length,
+    buttons: [...document.querySelectorAll('#file-modes .file-mode-btn')].map(
+      (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
+    ),
+  }))()`);
+  check(
+    'патч Markdown открылся документом, а не строками патча',
+    mdDiff.heading === 'Проект' && mdDiff.para.includes('Новый абзац') && !mdDiff.code,
+    mdDiff,
+  );
+  check('документ патча пришёл из файла этой версии коммита', mdDiff.asked === 1, mdDiff);
+  check(
+    'у патча Markdown виды «Чтение» и «Патч»',
+    mdDiff.buttons.join(',') === 'Чтение:on,Патч:',
+    mdDiff.buttons,
+  );
+
+  await evaluate(`[...document.querySelectorAll('#file-modes .file-mode-btn')]
+    .find((b) => b.textContent === 'Патч').click()`);
+  await sleep(150);
+  const mdPatch = await evaluate(`(() => ({
+    added: document.querySelectorAll('#file-body .diff-add').length,
+    removed: document.querySelectorAll('#file-body .diff-del').length,
+    buttons: [...document.querySelectorAll('#file-modes .file-mode-btn')].map(
+      (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
+    ),
+  }))()`);
+  check('«Патч» показывает строки патча', mdPatch.added >= 2 && mdPatch.removed === 1, mdPatch);
+  check(
+    'у строк патча снова есть раскладка unified/side-by-side',
+    mdPatch.buttons.join(',') === 'Чтение:,Патч:on,Unified:on,Side-by-side:',
+    mdPatch.buttons,
+  );
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(150);
 
   // Клик по имени в тексте ищет определение: одно — сразу открывает файл и
   // подсвечивает строку, несколько — показывает список.
