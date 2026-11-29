@@ -733,6 +733,7 @@ impl Agent {
                                     column: d.column,
                                     name: d.name,
                                     kind: d.kind.to_owned(),
+                                    changed: d.changed,
                                 })
                                 .collect(),
                             error: None,

@@ -1349,9 +1349,16 @@ function renderFileBody() {
   }
   body.replaceChildren(tab.box);
   tab.box.scrollTop = tab.scroll || 0;
-  if (tab.gotoLine) {
+  if (tab.kind === 'diff') {
+    applyDiffGoto(tab);
+  } else if (tab.gotoLine) {
     scrollTabToLine(tab, tab.gotoLine);
     tab.gotoLine = 0;
+  }
+  if (tab.fromDiff) {
+    tab.fromDiff = false;
+    tab.box.classList.add('swap-in');
+    setTimeout(() => tab.box.classList.remove('swap-in'), 320);
   }
 }
 
@@ -1520,6 +1527,8 @@ function diffBox(tab) {
   const box = el('div', 'file-code diff-code');
   const lang = Highlight.langOfPath(tab.path);
   const rows = diffRows(tab.text);
+  // Строки нужны переходам: по ним видно, попадает ли определение в патч.
+  tab.rows = rows;
   if (!rows.length) {
     box.append(el('div', 'file-cut', 'В этом коммите файл не изменён.'));
     return box;
@@ -1700,33 +1709,94 @@ function onDefinitionError(id, error) {
 }
 
 // Переход: файл открывается вкладкой (или берётся уже открытая) и прокручивается
-// к строке объявления с короткой подсветкой. Из диффа и файла коммита — версия
-// того же коммита, а не рабочая копия.
+// к строке объявления. Из диффа: файл этого коммита, который менялся, открывается
+// патчем; если строки в патче нет — в той же вкладке подгружается полный файл.
 function gotoDefinition(def, req) {
   closeDefMenu();
   if (!def || !def.path) return;
   const path = String(def.path);
   const line = Number(def.line) || 0;
-  if (req && req.commit) {
-    openFileAtCommit(String(req.commit), path, line, String(req.label || ''), req.agent, req.session);
+  const commit = req && req.commit ? String(req.commit) : '';
+  if (!commit) {
+    openFile(path);
+    const tab = findFileTab(path);
+    if (!tab) return;
+    tab.gotoLine = line;
+    if (tab.loaded) scrollTabToLine(tab, line);
     return;
   }
-  openFile(path);
-  const tab = findFileTab(path);
-  if (!tab) return;
-  tab.gotoLine = line;
-  if (tab.loaded) scrollTabToLine(tab, line);
+  const fromDiff = Boolean(req.tab && req.tab.kind === 'diff');
+  if (fromDiff && def.changed) {
+    if (req.tab.path === path) {
+      if (diffHasLine(req.tab, line)) {
+        scrollDiffToLine(req.tab, line);
+      } else {
+        req.tab.fromDiff = true;
+        openFileAtCommit(commit, path, line, req.label, req.agent, req.session);
+      }
+      return;
+    }
+    // Другой файл этого коммита открывается патчем — как из панели Git.
+    openFileDiff({
+      hash: commit,
+      short: '',
+      label: req.label || '',
+      path,
+      orig: '',
+      agent: req.agent,
+      session: req.session,
+    });
+    const diffTab = findFileTab(`commit:${commit}:${path}`);
+    if (diffTab) {
+      diffTab.gotoLine = line;
+      if (diffTab.loaded && diffTab.kind === 'diff') applyDiffGoto(diffTab);
+    }
+    return;
+  }
+  openFileAtCommit(commit, path, line, req.label, req.agent, req.session);
 }
 
 function scrollTabToLine(tab, line) {
   if (!tab.box || !line) return;
   const lineEl = tab.box.children[line - 1];
   if (!lineEl || !lineEl.classList || !lineEl.classList.contains('code-line')) return;
-  lineEl.scrollIntoView({ block: 'center' });
+  lineEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
   lineEl.classList.remove('goto-flash');
   void lineEl.offsetWidth;
   lineEl.classList.add('goto-flash');
   setTimeout(() => lineEl.classList.remove('goto-flash'), 1600);
+}
+
+// Строка есть в патче? Номера — нового файла; удалённых строк в новом нет.
+function diffHasLine(tab, line) {
+  return (
+    Array.isArray(tab.rows) &&
+    tab.rows.some((row) => row.newNo === line || row.oldNo === line)
+  );
+}
+
+// Прокрутка внутри патча: строка видна в диффе, вкладка остаётся диффом.
+function scrollDiffToLine(tab, line) {
+  if (!tab.box || !line) return false;
+  const row = tab.box.querySelector(`[data-line="${line}"]`);
+  if (!row) return false;
+  row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  row.classList.remove('goto-flash');
+  void row.offsetWidth;
+  row.classList.add('goto-flash');
+  setTimeout(() => row.classList.remove('goto-flash'), 1600);
+  return true;
+}
+
+// Переход, отложенный до загрузки патча: если строки в диффе нет — в этой же
+// вкладке открывается полный файл коммита и прокручивается к ней.
+function applyDiffGoto(tab) {
+  if (!tab || tab.kind !== 'diff' || !tab.gotoLine) return;
+  const line = tab.gotoLine;
+  tab.gotoLine = 0;
+  if (diffHasLine(tab, line) && scrollDiffToLine(tab, line)) return;
+  tab.fromDiff = true;
+  openFileAtCommit(tab.hash, tab.path, line, tab.label, tab.agent, tab.session);
 }
 
 function placeDefPopup(node, x, y) {

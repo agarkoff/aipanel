@@ -293,7 +293,7 @@ const stub = `
         this.emit({
           t: 'commit_file',
           id: msg.id,
-          text: 'fn line1() {}\\n',
+          text: 'fn line1() {}\\nfn line2() {}\\nfn line3() {}\\nfn line4() {}\\nfn line5() {}\\nfn line6() {}\\n',
           truncated: false,
           error: null,
         });
@@ -303,8 +303,10 @@ const stub = `
           id: msg.id,
           name: msg.name,
           definitions: msg.name === 'line1'
-            ? [{ path: 'crates/server/static/app.git.js', line: 1, column: 1, name: 'line1', kind: 'function' }]
-            : [],
+            ? [{ path: 'crates/server/static/app.git.js', line: 1, column: 1, name: 'line1', kind: 'function', changed: true }]
+            : msg.name === 'line3'
+              ? [{ path: 'crates/server/static/app.git.js', line: 4, column: 1, name: 'line3', kind: 'function', changed: true }]
+              : [],
           error: null,
         });
       } else if (msg.t === 'git_state_set') {
@@ -1036,6 +1038,10 @@ try {
       tabs: [...document.querySelectorAll('#file-tabs .file-tab')].map((t) => t.textContent.trim()),
       ids: [...document.querySelectorAll('#file-tabs .file-tab')].map((t) => t.dataset.id),
       text: document.getElementById('file-body')?.innerText || '',
+      marks: [...document.querySelectorAll('#file-body [data-line]')].map(
+        (node) => node.className + '|' + node.dataset.line,
+      ),
+      flash: document.querySelectorAll('#file-body .goto-flash').length,
     };
   })()`);
   check(
@@ -1044,14 +1050,40 @@ try {
     snapshot.asked,
   );
   check(
-    'файл из коммита открылся вкладкой той версии',
-    snapshot.tab === 'app.git.js · HEAD' && snapshot.text.includes('fn line1'),
+    'строка из патча: вкладка осталась диффом',
+    snapshot.tab === 'app.git.js · HEAD' &&
+      snapshot.text.includes('old line') &&
+      (await evaluate(`!!document.querySelector('#file-body [data-line="1"].goto-flash')`)),
     snapshot,
+  );
+  await clickWord('line3');
+  await sleep(300);
+  const loaded = await evaluate(`(() => {
+    const tab = document.querySelector('#file-tabs .file-tab.active');
+    const lines = [...document.querySelectorAll('#file-body .code-line')];
+    const flash = document.querySelector('#file-body .code-line.goto-flash');
+    return {
+      tab: tab?.textContent.trim(),
+      id: tab?.dataset.id,
+      hunk: document.querySelectorAll('#file-body .diff-hunk').length,
+      text: document.getElementById('file-body')?.innerText || '',
+      line: flash ? lines.indexOf(flash) + 1 : 0,
+      tabs: [...document.querySelectorAll('#file-tabs .file-tab')].length,
+    };
+  })()`);
+  check(
+    'строки нет в патче — в той же вкладке подгрузился полный файл',
+    loaded.tab === 'app.git.js · HEAD' &&
+      loaded.hunk === 0 &&
+      loaded.text.includes('fn line4') &&
+      loaded.line === 4 &&
+      loaded.tabs === 2,
+    loaded,
   );
   check(
     'патч и файл одного коммита — одна вкладка',
-    snapshot.tabs.length === 2 && snapshot.tabs.filter((t) => t === 'app.git.js · HEAD').length === 1,
-    snapshot.ids,
+    loaded.tabs === 2 && loaded.tab === 'app.git.js · HEAD',
+    loaded,
   );
   await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
   await sleep(150);

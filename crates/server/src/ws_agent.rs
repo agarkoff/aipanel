@@ -916,6 +916,7 @@ pub(crate) fn on_agent_msg(
                                 "column": d.column,
                                 "name": truncate(d.name, 200),
                                 "kind": truncate(d.kind, 40),
+                                "changed": d.changed,
                             })
                         })
                         .collect();

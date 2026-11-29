@@ -1371,6 +1371,12 @@ input, textarea, select {
   from { background: var(--tool); }
   to { background: transparent; }
 }
+/* Переход из патча в полный файл: содержимое не «мигает», а мягко проявляется. */
+.file-code.swap-in { animation: file-swap .3s ease-out; }
+@keyframes file-swap {
+  from { opacity: .3; }
+  to { opacity: 1; }
+}
 
 /* Дифф коммита: строки с номерами старого и нового файла. Вид
    (unified / side-by-side) переключается в полосе вкладок. */

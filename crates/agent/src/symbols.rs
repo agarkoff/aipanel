@@ -58,6 +58,8 @@ pub struct Definition {
     pub column: u32,
     pub name: String,
     pub kind: &'static str,
+    /// Файл изменён в этом коммите — при переходе из диффа открывается патчем.
+    pub changed: bool,
 }
 
 #[derive(Debug)]
@@ -105,6 +107,8 @@ pub struct Index {
     /// Разбор файлов из коммитов: ключ (хеш, путь). Коммит неизменен, поэтому
     /// записи не устаревают и проверять время не нужно.
     commits: Mutex<HashMap<(String, String), Arc<FileData>>>,
+    /// Изменённые файлы коммита: по ним решается, открывать патч или файл.
+    changed: Mutex<HashMap<String, Arc<HashSet<String>>>>,
     store: Option<PathBuf>,
     dirty: AtomicBool,
 }
@@ -114,6 +118,7 @@ impl Default for Index {
         Self {
             files: Mutex::new(HashMap::new()),
             commits: Mutex::new(HashMap::new()),
+            changed: Mutex::new(HashMap::new()),
             store: None,
             dirty: AtomicBool::new(false),
         }
@@ -127,6 +132,7 @@ impl Index {
         let index = Self {
             files: Mutex::new(HashMap::new()),
             commits: Mutex::new(HashMap::new()),
+            changed: Mutex::new(HashMap::new()),
             store: Some(store.to_path_buf()),
             dirty: AtomicBool::new(false),
         };
@@ -308,6 +314,7 @@ impl Index {
                 column: def.column,
                 name: def.name.clone(),
                 kind: def.kind,
+                changed: false,
             }]);
         }
         // Место не попало в область видимости (например, имя в макросе) —
@@ -317,13 +324,13 @@ impl Index {
             .iter()
             .filter(|d| d.name == name)
             .filter(|d| !member || !matches!(d.kind, "variable" | "parameter"))
-            .filter(|d| !member || !matches!(d.kind, "variable" | "parameter"))
             .map(|d| Definition {
                 path: rel.clone(),
                 line: d.line,
                 column: d.column,
                 name: d.name.clone(),
                 kind: d.kind,
+                changed: false,
             })
             .collect();
         if !local.is_empty() {
@@ -379,6 +386,7 @@ impl Index {
             return Err("некорректный путь файла".into());
         }
         let data = self.blob(cwd, hash, path)?;
+        let changed = self.changed_in_commit(cwd, hash);
         if let Some(def) = best_local(&data, name, line, column, member) {
             return Ok(vec![Definition {
                 path: path.to_owned(),
@@ -386,6 +394,7 @@ impl Index {
                 column: def.column,
                 name: def.name.clone(),
                 kind: def.kind,
+                changed: changed.contains(path),
             }]);
         }
         let mut local: Vec<Definition> = data
@@ -393,13 +402,13 @@ impl Index {
             .iter()
             .filter(|d| d.name == name)
             .filter(|d| !member || !matches!(d.kind, "variable" | "parameter"))
-            .filter(|d| !member || !matches!(d.kind, "variable" | "parameter"))
             .map(|d| Definition {
                 path: path.to_owned(),
                 line: d.line,
                 column: d.column,
                 name: d.name.clone(),
                 kind: d.kind,
+                changed: changed.contains(path),
             })
             .collect();
         if !local.is_empty() {
@@ -426,6 +435,7 @@ impl Index {
                     column: def.column,
                     name: def.name.clone(),
                     kind: def.kind,
+                    changed: changed.contains(&candidate),
                 });
             }
         }
@@ -472,6 +482,28 @@ impl Index {
         Ok(data)
     }
 
+    /// Файлы, изменённые коммитом: какие цели открывать патчем, а какие файлом.
+    fn changed_in_commit(&self, cwd: &str, hash: &str) -> Arc<HashSet<String>> {
+        let key = hash.to_ascii_lowercase();
+        {
+            let cache = self.changed.lock().unwrap();
+            if let Some(paths) = cache.get(&key) {
+                return Arc::clone(paths);
+            }
+        }
+        let paths: HashSet<String> = crate::git::changed_files(cwd, &key)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let paths = Arc::new(paths);
+        let mut cache = self.changed.lock().unwrap();
+        if cache.len() > 500 {
+            cache.clear();
+        }
+        cache.insert(key, Arc::clone(&paths));
+        paths
+    }
+
     fn walk(
         &self,
         root: &Path,
@@ -515,6 +547,7 @@ impl Index {
                     column: def.column,
                     name: def.name.clone(),
                     kind: def.kind,
+                    changed: false,
                 });
                 if out.len() >= MAX_HITS {
                     return;
@@ -1880,6 +1913,7 @@ mod tests {
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(got[0].path, "src/lib.rs");
         assert_eq!(got[0].line, 1);
+        assert!(got[0].changed, "файл изменён в коммите: {got:?}");
         assert!(index
             .find_at(dir.to_str().unwrap(), &hash, "src/main.rs", "other", Place { line: 1, column: 0, member: false })
             .unwrap()

@@ -1196,6 +1196,7 @@ mod tests {
                     column: 8,
                     name: "compute".into(),
                     kind: "function".into(),
+                    changed: false,
                 }],
                 error: None,
             },

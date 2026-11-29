@@ -297,6 +297,10 @@ pub struct DefinitionInfo {
     pub name: String,
     /// Род объявления: `function`, `class`, `variable`, `parameter`, …
     pub kind: String,
+    /// Файл изменён в этом коммите: при переходе из диффа его надо открыть
+    /// патчем, а не полным файлом.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub changed: bool,
 }
 
 /// Изменённый файл коммита — строка списка файлов в панели информации о коммите.

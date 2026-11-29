@@ -353,6 +353,32 @@ pub fn ls_tree(cwd: &str, spec: &str) -> Result<String, String> {
     git(cwd, &["ls-tree", "-l", spec])
 }
 
+/// Файлы, изменённые коммитом `hash` (включая корневой): для перехода из
+/// диффа — открывать патчем или полным файлом.
+pub fn changed_files(cwd: &str, hash: &str) -> Result<Vec<String>, String> {
+    if cwd.trim().is_empty() || !valid_commit_hash(hash) {
+        return Ok(Vec::new());
+    }
+    let out = git(
+        cwd,
+        &[
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "--root",
+            "-z",
+            &hash.to_ascii_lowercase(),
+        ],
+    )?;
+    Ok(out
+        .split('\0')
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
 /// Запуск git в каталоге `cwd`; на ошибку — то, что написал git.
 fn git(cwd: &str, args: &[&str]) -> Result<String, String> {    let mut cmd = Command::new("git");
     // Раньше `-C`, чем подкоманда: так git понимает, чей это репозиторий.
