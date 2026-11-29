@@ -37,7 +37,7 @@ const MAX_HITS: usize = 200;
 /// Сколько объявлений отдавать панели.
 pub const MAX_DEFINITIONS: usize = 30;
 /// Версия файла кэша: при несовпадении старый кэш просто отбрасывается.
-const STORE_VERSION: u8 = 4;
+const STORE_VERSION: u8 = 5;
 /// Больше файлов в кэше не держим.
 const STORE_FILES: usize = 20_000;
 
@@ -654,14 +654,28 @@ fn definition_of(node: Node, lang: Lang) -> Option<(Node, &'static str)> {
             "object_declaration" => name_node(node).map(|n| (n, "object")),
             "type_alias" => node.child_by_field_name("type").map(|n| (n, "type")),
             "enum_entry" => first_ident(node).map(|n| (n, "variant")),
-            "parameter" | "class_parameter" => first_ident(node).map(|n| (n, "parameter")),
+            "parameter" => first_ident(node).map(|n| (n, "parameter")),
+            // `val name: String` в конструкторе — свойство класса, а не параметр.
+            "class_parameter" => {
+                let mut cursor = node.walk();
+                let property = node
+                    .children(&mut cursor)
+                    .any(|child| matches!(child.kind(), "val" | "var"));
+                first_ident(node).map(|n| (n, if property { "property" } else { "parameter" }))
+            }
             // `val x = …` и `var x = …`: имя лежит во вложенном variable_declaration.
+            // В теле класса это свойство (поле), в функции — локальная переменная.
             "property_declaration" => {
+                let in_class = node
+                    .parent()
+                    .is_some_and(|parent| matches!(parent.kind(), "class_body" | "enum_class_body"));
                 let mut cursor = node.walk();
                 let declaration = node
                     .named_children(&mut cursor)
                     .find(|child| child.kind() == "variable_declaration");
-                declaration.and_then(first_ident).map(|n| (n, "variable"))
+                declaration
+                    .and_then(first_ident)
+                    .map(|n| (n, if in_class { "property" } else { "variable" }))
             }
             _ => None,
         },
@@ -1625,8 +1639,8 @@ mod tests {
         );
         let names = names(&got);
         assert!(names.contains(&("Foo".into(), "class", 1)), "{names:?}");
-        assert!(names.contains(&("x".into(), "parameter", 1)), "{names:?}");
-        assert!(names.contains(&("y".into(), "variable", 2)), "{names:?}");
+        assert!(names.contains(&("x".into(), "property", 1)), "{names:?}");
+        assert!(names.contains(&("y".into(), "property", 2)), "{names:?}");
         assert!(names.contains(&("bar".into(), "function", 3)), "{names:?}");
         assert!(names.contains(&("arg".into(), "parameter", 3)), "{names:?}");
         assert!(names.contains(&("total".into(), "variable", 3)), "{names:?}");
@@ -2034,6 +2048,34 @@ mod tests {
             .unwrap();
         assert_eq!(arrow.len(), 1, "{arrow:?}");
         assert_eq!(arrow[0].kind, "function", "{arrow:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn kotlin_members_and_enum_constants() {
+        let dir = temp_dir("kotlin-members");
+        std::fs::write(
+            dir.join("main.kt"),
+            "class User(val name: String) {\n    val age = 1\n}\nenum class Color { RED, GREEN }\nfun show(user: User) {\n    println(user.name)\n    println(user.age)\n    println(Color.RED)\n}\n",
+        )
+        .unwrap();
+        let index = Index::default();
+        let name = index
+            .find(dir.to_str().unwrap(), "main.kt", "name", Place { line: 6, column: 0, member: true })
+            .unwrap();
+        assert_eq!(name.len(), 1, "{name:?}");
+        assert_eq!(name[0].line, 1, "{name:?}");
+        let age = index
+            .find(dir.to_str().unwrap(), "main.kt", "age", Place { line: 7, column: 0, member: true })
+            .unwrap();
+        assert_eq!(age.len(), 1, "{age:?}");
+        assert_eq!(age[0].line, 2, "{age:?}");
+        let red = index
+            .find(dir.to_str().unwrap(), "main.kt", "RED", Place { line: 8, column: 0, member: true })
+            .unwrap();
+        assert_eq!(red.len(), 1, "{red:?}");
+        assert_eq!(red[0].line, 4, "{red:?}");
+        assert_eq!(red[0].kind, "variant", "{red:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
