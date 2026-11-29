@@ -164,6 +164,16 @@ function filesStateOf(agentName) {
   return agent && agent.files ? agent.files : null;
 }
 
+// Ширина панели у сессии: у каждой она своя. Пустой список — состояние прежней
+// версии, где ширина была общая на машину.
+function filesWidthOf(state, session) {
+  const widths = Array.isArray(state.widths) ? state.widths : [];
+  const own = widths.find((w) => w.session === session);
+  if (own) return own.width || 0;
+  if (!widths.length) return state.width || 0;
+  return 0;
+}
+
 // Кнопка в шапке: есть только у открытой сессии.
 function syncFilesButton() {
   const on = Boolean(current());
@@ -185,9 +195,9 @@ function applyFilesAgents() {
   filesPanel.stateAgent = selected.agent;
   filesPanel.synced = true;
   filesPanel.pinned = Boolean(state.pinned);
-  // Ширину панели помнит агент: панель стоит одинаково во всех браузерах.
-  // Пока тянут край, чужим значением её не перебиваем.
-  if (!filesPanel.dragging) applyFilesWidth(state.width || 0);
+  // Ширину панели помнит агент, причём у каждой сессии своя. Пока тянут край,
+  // чужим значением её не перебиваем.
+  if (!filesPanel.dragging) applyFilesWidth(filesWidthOf(state, selected.session));
   if (first) {
     filesPanel.open = Boolean(state.open);
     if (filesPanel.open && wideScreen()) showFilesPanel(false);
@@ -204,6 +214,7 @@ function saveFilesState() {
     open: filesPanel.open,
     pinned: filesPanel.pinned,
     width: filesPanel.width,
+    session: selected.session,
   });
 }
 

@@ -5,7 +5,7 @@
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use aipanel_proto::{FileEntry, FilesState, MAX_FILE_BYTES, MAX_FILE_ENTRIES};
+use aipanel_proto::{FileEntry, FilesSessionWidth, FilesState, MAX_FILE_BYTES, MAX_FILE_ENTRIES};
 use serde::{Deserialize, Serialize};
 
 /// Служебные папки, которые в дереве проекта только мешают: в `.git` тысячи
@@ -194,7 +194,7 @@ fn join(rel: &str, name: &str) -> String {
 /// каталоге памяти панели), а не в браузере, поэтому панель выглядит одинаково
 /// во всех браузерах и на всех устройствах и переживает перезапуск.
 pub mod state {
-    use super::{Deserialize, FilesState, PathBuf, Serialize};
+    use super::{Deserialize, FilesSessionWidth, FilesState, PathBuf, Serialize};
 
     pub fn path() -> PathBuf {
         crate::util::state_file("files.json")
@@ -210,6 +210,10 @@ pub mod state {
         /// как 0.
         #[serde(default)]
         width: u32,
+        /// Ширина по сессиям: у каждой своя. Старые файлы без списка читаются
+        /// с общей шириной из `width`.
+        #[serde(default)]
+        widths: Vec<FilesSessionWidth>,
     }
 
     pub struct Store {
@@ -242,6 +246,7 @@ pub mod state {
                 open: file.open,
                 pinned: file.pinned,
                 width: file.width,
+                widths: file.widths,
             }
         }
 
@@ -250,12 +255,43 @@ pub mod state {
         pub fn set(&mut self, state: FilesState) -> Result<bool, String> {
             let mut file = self.read();
             let width = state.width.min(aipanel_proto::MAX_FILES_WIDTH);
-            if state.open == file.open && state.pinned == file.pinned && width == file.width {
+            // Ширина по сессиям: мусор из чужого браузера не должен раздуть
+            // файл состояния, а старые сессии не держатся вечно.
+            let mut widths: Vec<FilesSessionWidth> = state
+                .widths
+                .into_iter()
+                .filter(|w| !w.session.is_empty() && w.width > 0)
+                .map(|w| FilesSessionWidth {
+                    session: w.session,
+                    width: w.width.min(aipanel_proto::MAX_FILES_WIDTH),
+                })
+                .collect();
+            if widths.len() > aipanel_proto::MAX_PANEL_SIZES {
+                let extra = widths.len() - aipanel_proto::MAX_PANEL_SIZES;
+                widths.drain(0..extra);
+            }
+            if state.open == file.open
+                && state.pinned == file.pinned
+                && width == file.width
+                && widths == file.widths
+            {
                 return Ok(false);
             }
             file.open = state.open;
             file.pinned = state.pinned;
             file.width = width;
+            file.widths = widths;
+            self.save(&file)?;
+            Ok(true)
+        }
+
+        /// Удалённая сессия не должна оставлять в файле свою ширину.
+        pub fn remove_session(&mut self, session: &str) -> Result<bool, String> {
+            let mut file = self.read();
+            if !file.widths.iter().any(|w| w.session == session) {
+                return Ok(false);
+            }
+            file.widths.retain(|w| w.session != session);
             self.save(&file)?;
             Ok(true)
         }
@@ -457,34 +493,32 @@ mod tests {
         let path = project("state").join("files.json");
         let mut store = state::Store::at(path.clone());
         assert_eq!(store.state(), FilesState::default());
-        assert!(store
-            .set(FilesState {
-                open: true,
-                pinned: true,
-                width: 360
-            })
-            .unwrap());
+        let first = FilesState {
+            open: true,
+            pinned: true,
+            width: 360,
+            widths: vec![
+                FilesSessionWidth {
+                    session: "opencode:a".into(),
+                    width: 300,
+                },
+                FilesSessionWidth {
+                    session: "opencode:b".into(),
+                    width: 420,
+                },
+            ],
+        };
+        assert!(store.set(first.clone()).unwrap());
         // Ничего не изменилось — файл повторно не пишется.
-        assert!(!store
-            .set(FilesState {
-                open: true,
-                pinned: true,
-                width: 360
-            })
-            .unwrap());
-        assert_eq!(
-            state::Store::at(path.clone()).state(),
-            FilesState {
-                open: true,
-                pinned: true,
-                width: 360
-            }
-        );
+        assert!(!store.set(first.clone()).unwrap());
+        assert_eq!(state::Store::at(path.clone()).state(), first);
+        // Закреп снимается, ширины сессий остаются.
         store
             .set(FilesState {
                 open: true,
                 pinned: false,
                 width: 360,
+                widths: first.widths.clone(),
             })
             .unwrap();
         assert_eq!(
@@ -492,7 +526,8 @@ mod tests {
             FilesState {
                 open: true,
                 pinned: false,
-                width: 360
+                width: 360,
+                widths: first.widths.clone(),
             }
         );
         // Мусор из чужого браузера не раздувает файл состояния.
@@ -501,17 +536,27 @@ mod tests {
                 open: true,
                 pinned: false,
                 width: u32::MAX,
+                widths: vec![FilesSessionWidth {
+                    session: "opencode:a".into(),
+                    width: u32::MAX,
+                }],
             })
             .unwrap();
-        assert_eq!(store.state().width, aipanel_proto::MAX_FILES_WIDTH);
+        let got = store.state();
+        assert_eq!(got.width, aipanel_proto::MAX_FILES_WIDTH);
+        assert_eq!(got.widths[0].width, aipanel_proto::MAX_FILES_WIDTH);
+        // Удалённая сессия уходит из состояния, соседняя остаётся.
+        store.set(first.clone()).unwrap();
+        assert!(store.remove_session("opencode:a").unwrap());
+        assert_eq!(
+            store.state().widths,
+            vec![FilesSessionWidth {
+                session: "opencode:b".into(),
+                width: 420,
+            }]
+        );
         // Ширина без открытости тоже сохраняется, 0 — снова по умолчанию.
-        store
-            .set(FilesState {
-                open: false,
-                pinned: false,
-                width: 0,
-            })
-            .unwrap();
+        store.set(FilesState::default()).unwrap();
         assert_eq!(state::Store::at(path.clone()).state(), FilesState::default());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

@@ -985,6 +985,8 @@ impl Agent {
                         me.scroll.lock().unwrap().remove_session(&session);
                         // И открытая панель Git к удалённой сессии не относится.
                         let _ = me.git.lock().unwrap().remove_session(&session);
+                        // Ширина панели файлов у неё тоже больше не нужна.
+                        let _ = me.files.lock().unwrap().remove_session(&session);
                     }
                     me.finish(id, result.map(|()| None));
                 });

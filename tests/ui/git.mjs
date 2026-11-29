@@ -226,7 +226,7 @@ const DETAILS = Object.fromEntries(
 const stub = `
 (() => {
   const sent = [];
-  const state = { width: 0, height: 0, sessions: [] };
+  const state = { width: 0, height: 0, sizes: [], sessions: [] };
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
   const details = ${JSON.stringify(DETAILS)};
@@ -321,6 +321,13 @@ const stub = `
         if (msg.open) state.sessions.push(msg.session);
         if (typeof msg.width === 'number') state.width = msg.width;
         if (typeof msg.height === 'number') state.height = msg.height;
+        // Размер запоминается за сессией, как у настоящего агента.
+        if (msg.session) {
+          state.sizes = state.sizes.filter((size) => size.session !== msg.session);
+          if (msg.width > 0 || msg.height > 0) {
+            state.sizes.push({ session: msg.session, width: msg.width, height: msg.height });
+          }
+        }
         this.emitAgents();
       }
     }
@@ -332,7 +339,7 @@ const stub = `
         agents: [{
           name: 'pc', online: true, os: 'windows', version: '19.28.0',
           limits: [], pins: [], closed: [],
-          git: { width: state.width, height: state.height, sessions: state.sessions },
+          git: { width: state.width, height: state.height, sizes: state.sizes, sessions: state.sessions },
           sessions,
         }],
       });
@@ -1269,7 +1276,7 @@ try {
   check('новая ширина ушла агенту', dragged.saved.includes(dragged.after), dragged);
 
   const restored = await evaluate(`(() => {
-    window.__state.width = 300;
+    window.__state.sizes = [{ session: 'claude:a', width: 300, height: 0 }];
     window.__socket.emitAgents();
     return Math.round(document.getElementById('git-detail').getBoundingClientRect().width);
   })()`);
@@ -1319,7 +1326,7 @@ try {
   check('новая высота ушла агенту', raised.saved.includes(raised.after), raised);
 
   const restoredHeight = await evaluate(`(() => {
-    window.__state.height = 250;
+    window.__state.sizes = [{ session: 'claude:a', width: 0, height: 250 }];
     window.__socket.emitAgents();
     return Math.round(document.getElementById('git-view').getBoundingClientRect().height);
   })()`);
@@ -1498,7 +1505,17 @@ try {
   );
 
   // У каждой сессии своя панель: на соседнюю она не переезжает, а своя
-  // открывается снова, когда возвращаешься.
+  // открывается снова, когда возвращаешься. Размер тоже свой у каждой.
+  const own = await evaluate(`(() => {
+    window.__state.sizes = [{ session: 'claude:a', width: 300, height: 280 }];
+    window.__socket.emitAgents();
+    return {
+      width: Math.round(document.getElementById('git-detail').getBoundingClientRect().width),
+      height: Math.round(document.getElementById('git-view').getBoundingClientRect().height),
+    };
+  })()`);
+  check('размер сессии берётся из её записи', own.width === 300 && own.height === 280, own);
+
   await clickSession('Вторая Git сессия');
   await sleep(250);
   const away = await evaluate(`({
@@ -1516,6 +1533,11 @@ try {
     'своя панель сессии открывается снова',
     await evaluate(`!document.getElementById('git-view').hidden`),
   );
+  const back = await evaluate(`({
+    width: Math.round(document.getElementById('git-detail').getBoundingClientRect().width),
+    height: Math.round(document.getElementById('git-view').getBoundingClientRect().height),
+  })`);
+  check('после возврата размер своей сессии на месте', back.width === 300 && back.height === 280, back);
 
   // Состояние панели сохраняется у агента, как у панели файлов: открытость и
   // ширина подробностей.

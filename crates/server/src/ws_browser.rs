@@ -313,13 +313,15 @@ pub(crate) enum BrowserMsg {
         id: String,
     },
     /// Открыть (`open`) или закрыть правую панель файлов, закрепить её
-    /// (`pinned`) и задать ширину (`width`, 0 — по умолчанию). Состояние
-    /// хранится у агента: его видят все браузеры.
+    /// (`pinned`) и задать ширину у сессии `session` (`width`, 0 — по
+    /// умолчанию). Состояние хранится у агента: его видят все браузеры.
     FilesStateSet {
         open: bool,
         pinned: bool,
         #[serde(default)]
         width: u32,
+        #[serde(default)]
+        session: String,
     },
     /// Содержимое папки `path` проекта сессии `session`: и папки, и файлы.
     /// Ответ — `files` с записями дерева.
@@ -412,8 +414,9 @@ pub(crate) enum BrowserMsg {
     },
     /// Открыть (`open`) или закрыть нижнюю панель Git у сессии `session`,
     /// задать ширину панели подробностей (`width`, 0 — по умолчанию) и высоту
-    /// самой панели (`height`, 0 — по умолчанию). Состояние хранится у агента,
-    /// поэтому у каждой сессии своя панель во всех браузерах.
+    /// самой панели (`height`, 0 — по умолчанию). Размер запоминается за
+    /// сессией. Состояние хранится у агента, поэтому у каждой сессии своя
+    /// панель во всех браузерах.
     GitStateSet {
         session: String,
         open: bool,
@@ -1451,6 +1454,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             open,
             pinned,
             width,
+            session,
         } => {
             let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
                 return;
@@ -1458,30 +1462,46 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             // Ширина приходит из браузера: предел, чтобы файл состояния не рос
             // от случайного числа.
             let width = width.min(aipanel_proto::MAX_FILES_WIDTH);
+            // Размер запоминается за сессией: у каждой он свой.
+            let per_session = !session.is_empty() && valid_session(&session);
             // Как и закреп списка, состояние панели меняем сразу: иначе следующее
             // обновление списка агентов откатило бы нажатие до ответа агента.
+            let mut merged = aipanel_proto::FilesState {
+                open,
+                pinned,
+                width,
+                widths: Vec::new(),
+            };
             for ((o, _), entry) in &mut inner.agents {
                 if *o == owner {
-                    entry.files = aipanel_proto::FilesState {
-                        open,
-                        pinned,
-                        width,
-                    };
+                    entry.files.open = open;
+                    entry.files.pinned = pinned;
+                    entry.files.width = width;
+                    if per_session {
+                        if width == 0 {
+                            entry.files.widths.retain(|w| w.session != session);
+                        } else {
+                            match entry.files.widths.iter_mut().find(|w| w.session == session) {
+                                Some(w) => w.width = width,
+                                None => entry.files.widths.push(aipanel_proto::FilesSessionWidth {
+                                    session: session.clone(),
+                                    width,
+                                }),
+                            }
+                        }
+                        if entry.files.widths.len() > aipanel_proto::MAX_PANEL_SIZES {
+                            let extra =
+                                entry.files.widths.len() - aipanel_proto::MAX_PANEL_SIZES;
+                            entry.files.widths.drain(0..extra);
+                        }
+                    }
+                    merged = entry.files.clone();
                 }
             }
             inner.broadcast_agents();
             // Диск есть только у агентов: состояние нужно сохранить у всех, чтобы
             // после перезапуска сервера его отдал любой из них.
-            inner.to_all_agents(
-                &owner,
-                &ServerMsg::FilesStateSet {
-                    state: aipanel_proto::FilesState {
-                        open,
-                        pinned,
-                        width,
-                    },
-                },
-            );
+            inner.to_all_agents(&owner, &ServerMsg::FilesStateSet { state: merged });
         }
         BrowserMsg::GitStateSet {
             session,
@@ -1514,6 +1534,27 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     }
                     entry.git.width = width;
                     entry.git.height = height;
+                    // Размер запоминается за сессией: у каждой он свой. Размер
+                    // по умолчанию (нули) записи не заводит.
+                    if width == 0 && height == 0 {
+                        entry.git.sizes.retain(|s| s.session != session);
+                    } else {
+                        match entry.git.sizes.iter_mut().find(|s| s.session == session) {
+                            Some(s) => {
+                                s.width = width;
+                                s.height = height;
+                            }
+                            None => entry.git.sizes.push(aipanel_proto::GitSessionSize {
+                                session: session.clone(),
+                                width,
+                                height,
+                            }),
+                        }
+                    }
+                    if entry.git.sizes.len() > aipanel_proto::MAX_PANEL_SIZES {
+                        let extra = entry.git.sizes.len() - aipanel_proto::MAX_PANEL_SIZES;
+                        entry.git.sizes.drain(0..extra);
+                    }
                 }
             }
             inner.broadcast_agents();

@@ -730,6 +730,7 @@ mod tests {
                 open: true,
                 pinned: true,
                 width: 360,
+                session: "opencode:s1".into(),
             },
         );
         // Панель видит своё состояние сразу: следующее обновление списка агентов
@@ -739,12 +740,43 @@ mod tests {
         assert_eq!(json["agents"][0]["files"]["open"], true);
         assert_eq!(json["agents"][0]["files"]["pinned"], true);
         assert_eq!(json["agents"][0]["files"]["width"], 360);
+        assert_eq!(
+            json["agents"][0]["files"]["widths"][0]["session"],
+            "opencode:s1"
+        );
         // Диск есть только у агента: состояние уходит ему на хранение.
         match arx.try_recv().unwrap() {
             ServerMsg::FilesStateSet { state } => {
                 assert!(state.open && state.pinned);
                 assert_eq!(state.width, 360);
+                assert_eq!(state.widths.len(), 1);
+                assert_eq!(state.widths[0].width, 360);
             }
+            other => panic!("{other:?}"),
+        }
+
+        // Ширина запоминается за сессией: вторая не трогает первую.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::FilesStateSet {
+                open: true,
+                pinned: true,
+                width: 420,
+                session: "opencode:s2".into(),
+            },
+        );
+        let sent = brx.try_recv().unwrap();
+        let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(
+            json["agents"][0]["files"]["widths"],
+            serde_json::json!([
+                { "session": "opencode:s1", "width": 360 },
+                { "session": "opencode:s2", "width": 420 }
+            ])
+        );
+        match arx.try_recv().unwrap() {
+            ServerMsg::FilesStateSet { state } => assert_eq!(state.widths.len(), 2),
             other => panic!("{other:?}"),
         }
     }
@@ -794,6 +826,10 @@ mod tests {
         assert_eq!(json["agents"][0]["git"]["width"], 320);
         assert_eq!(json["agents"][0]["git"]["height"], 260);
         assert_eq!(json["agents"][0]["git"]["sessions"][0], "claude:s1");
+        assert_eq!(
+            json["agents"][0]["git"]["sizes"][0],
+            serde_json::json!({ "session": "claude:s1", "width": 320, "height": 260 })
+        );
         // Диск есть только у агента: состояние уходит ему на хранение.
         match arx.try_recv().unwrap() {
             ServerMsg::GitStateSet {
@@ -811,18 +847,26 @@ mod tests {
         }
 
         // У каждой сессии своя панель: открытие второй не закрывает первую,
-        // а закрытие первой не трогает вторую.
+        // а закрытие первой не трогает вторую. Размер у каждой свой.
         on_browser_msg(
             &app,
             1,
             BrowserMsg::GitStateSet {
                 session: "claude:s2".into(),
                 open: true,
-                width: 320,
-                height: 260,
+                width: 420,
+                height: 300,
             },
         );
-        let _ = brx.try_recv();
+        let sent = brx.try_recv().unwrap();
+        let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(
+            json["agents"][0]["git"]["sizes"],
+            serde_json::json!([
+                { "session": "claude:s1", "width": 320, "height": 260 },
+                { "session": "claude:s2", "width": 420, "height": 300 }
+            ])
+        );
         let _ = arx.try_recv();
         on_browser_msg(
             &app,
@@ -840,6 +884,8 @@ mod tests {
             json["agents"][0]["git"]["sessions"],
             serde_json::json!(["claude:s2"])
         );
+        // Закрытие панели у сессии её размер не теряет.
+        assert_eq!(json["agents"][0]["git"]["sizes"].as_array().unwrap().len(), 2);
     }
 
     #[test]

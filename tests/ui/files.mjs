@@ -89,7 +89,7 @@ const TEXT = {
 const stub = `
 (() => {
   const sent = [];
-  const state = { open: false, pinned: false, width: 0 };
+  const state = { open: false, pinned: false, width: 0, widths: [] };
   let sessions = [];
   const trees = ${JSON.stringify(TREES)};
   const texts = ${JSON.stringify(TEXT)};
@@ -144,6 +144,11 @@ const stub = `
         state.open = msg.open;
         state.pinned = msg.pinned;
         if (typeof msg.width === 'number') state.width = msg.width;
+        // Ширина запоминается за сессией, как у настоящего агента.
+        if (msg.session) {
+          state.widths = state.widths.filter((w) => w.session !== msg.session);
+          if (msg.width > 0) state.widths.push({ session: msg.session, width: msg.width });
+        }
         this.emitAgents();
       } else if (msg.t === 'file_icons') {
         window.__icons.push(msg.keys);
@@ -157,7 +162,7 @@ const stub = `
         t: 'agents',
         agents: [{
           name: 'pc', online: true, os: 'windows', version: '19.22.0',
-          limits: [], pins: [], closed: [], files: { open: state.open, pinned: state.pinned, width: state.width },
+          limits: [], pins: [], closed: [], files: { open: state.open, pinned: state.pinned, width: state.width, widths: state.widths },
           sessions,
         }],
       });
@@ -736,7 +741,7 @@ try {
   check('новая ширина ушла агенту', dragged.saved.includes(dragged.after), dragged);
 
   const restoredWidth = await evaluate(`(() => {
-    window.__state.width = 340;
+    window.__state.widths = [{ session: 'opencode:a', width: 340 }];
     window.__socket.emitAgents();
     return Math.round(document.getElementById('files-view').getBoundingClientRect().width);
   })()`);

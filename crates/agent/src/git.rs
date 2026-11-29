@@ -8,7 +8,7 @@ use std::process::Command;
 
 use aipanel_proto::{
     valid_commit_hash, BranchInfo, CommitBranch, CommitDetail, CommitFile, CommitInfo,
-    CommitSignature, GitState, MAX_COMMIT_BRANCHES, MAX_COMMIT_FILES, MAX_COMMITS,
+    CommitSignature, GitSessionSize, GitState, MAX_COMMIT_BRANCHES, MAX_COMMIT_FILES, MAX_COMMITS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -672,7 +672,7 @@ fn detail_error(stderr: &str, cwd: &str) -> String {
 /// Состояние нижней панели Git. Хранится у агента (`git.json` в общем каталоге
 /// памяти панели), а не в браузере: панель стоит одинаково на всех устройствах.
 pub mod state {
-    use super::{Deserialize, GitState, PathBuf, Serialize};
+    use super::{Deserialize, GitSessionSize, GitState, PathBuf, Serialize};
 
     pub fn path() -> PathBuf {
         crate::util::state_file("git.json")
@@ -691,6 +691,11 @@ pub mod state {
         /// панель: переключение не тащит её на соседнюю.
         #[serde(default)]
         sessions: Vec<String>,
+        /// Размер панели по сессиям: высота и ширина подробностей у каждой
+        /// свои. Старые файлы без списка читаются с общим размером из `width`
+        /// и `height`.
+        #[serde(default)]
+        sizes: Vec<GitSessionSize>,
     }
 
     pub struct Store {
@@ -722,13 +727,15 @@ pub mod state {
             GitState {
                 width: file.width,
                 height: file.height,
+                sizes: file.sizes,
                 sessions: file.sessions,
             }
         }
 
-        /// Открыть или закрыть панель у сессии `session` и запомнить ширину
-        /// подробностей и высоту панели. Неизменённое состояние не пишется:
-        /// панель шлёт его на каждое нажатие, а диск должен отдыхать.
+        /// Открыть или закрыть панель у сессии `session` и запомнить размер
+        /// панели именно у неё: ширину подробностей и высоту. Неизменённое
+        /// состояние не пишется: панель шлёт его на каждое нажатие, а диск
+        /// должен отдыхать.
         pub fn set(
             &mut self,
             session: &str,
@@ -749,23 +756,56 @@ pub mod state {
                 let extra = sessions.len() - aipanel_proto::MAX_GIT_SESSIONS;
                 sessions.drain(0..extra);
             }
-            if sessions == file.sessions && width == file.width && height == file.height {
+            // Размер панели — свой у каждой сессии. Размер по умолчанию
+            // (нули) записи не заводит.
+            let mut sizes = file.sizes.clone();
+            if !session.is_empty() {
+                if width == 0 && height == 0 {
+                    sizes.retain(|s| s.session != session);
+                } else {
+                    match sizes.iter_mut().find(|s| s.session == session) {
+                        Some(s) => {
+                            s.width = width;
+                            s.height = height;
+                        }
+                        None => sizes.push(GitSessionSize {
+                            session: session.to_owned(),
+                            width,
+                            height,
+                        }),
+                    }
+                }
+                if sizes.len() > aipanel_proto::MAX_PANEL_SIZES {
+                    let extra = sizes.len() - aipanel_proto::MAX_PANEL_SIZES;
+                    sizes.drain(0..extra);
+                }
+            }
+            if sessions == file.sessions
+                && sizes == file.sizes
+                && width == file.width
+                && height == file.height
+            {
                 return Ok(false);
             }
             file.sessions = sessions;
+            file.sizes = sizes;
             file.width = width;
             file.height = height;
             self.save(&file)?;
             Ok(true)
         }
 
-        /// Удалённая сессия не должна оставаться в состоянии открытой.
+        /// Удалённая сессия не должна оставаться в состоянии открытой, и её
+        /// размер панели больше не нужен.
         pub fn remove_session(&mut self, session: &str) -> Result<bool, String> {
             let mut file = self.read();
-            if !file.sessions.iter().any(|s| s == session) {
+            let had_session = file.sessions.iter().any(|s| s == session);
+            let had_size = file.sizes.iter().any(|s| s.session == session);
+            if !had_session && !had_size {
                 return Ok(false);
             }
             file.sessions.retain(|s| s != session);
+            file.sizes.retain(|s| s.session != session);
             self.save(&file)?;
             Ok(true)
         }
@@ -954,23 +994,40 @@ mod tests {
             GitState {
                 width: 320,
                 height: 260,
+                sizes: vec![GitSessionSize {
+                    session: "claude:a".into(),
+                    width: 320,
+                    height: 260,
+                }],
                 sessions: vec!["claude:a".into()],
             }
         );
-        // Панель у каждой сессии своя: вторая открывается, первая остаётся.
-        assert!(store.set("claude:b", true, 320, 260).unwrap());
+        // Размер у каждой сессии свой: размер второй не трогает первую.
+        assert!(store.set("claude:b", true, 420, 300).unwrap());
+        let sizes = store.state().sizes;
+        assert_eq!(sizes.len(), 2, "{sizes:?}");
+        assert!(sizes
+            .iter()
+            .any(|s| s.session == "claude:a" && s.width == 320 && s.height == 260));
+        assert!(sizes
+            .iter()
+            .any(|s| s.session == "claude:b" && s.width == 420 && s.height == 300));
         assert_eq!(store.state().sessions, ["claude:a", "claude:b"]);
         // Закрыли у первой — у второй панель остаётся открытой.
         assert!(store.set("claude:a", false, 320, 260).unwrap());
         assert_eq!(store.state().sessions, ["claude:b"]);
-        // Удалённая сессия уходит из состояния.
+        // Удалённая сессия уходит из состояния вместе со своим размером.
         assert!(store.remove_session("claude:b").unwrap());
         assert!(store.state().sessions.is_empty());
+        assert_eq!(store.state().sizes.len(), 1);
         // Мусор из чужого браузера не раздувает файл состояния.
         assert!(store.set("claude:a", true, u32::MAX, u32::MAX).unwrap());
-        assert_eq!(store.state().width, aipanel_proto::MAX_GIT_WIDTH);
-        assert_eq!(store.state().height, aipanel_proto::MAX_GIT_HEIGHT);
-        // Ширина без открытости тоже сохраняется, 0 — снова по умолчанию.
+        let state = store.state();
+        assert_eq!(state.width, aipanel_proto::MAX_GIT_WIDTH);
+        assert_eq!(state.height, aipanel_proto::MAX_GIT_HEIGHT);
+        assert_eq!(state.sizes[0].width, aipanel_proto::MAX_GIT_WIDTH);
+        assert_eq!(state.sizes[0].height, aipanel_proto::MAX_GIT_HEIGHT);
+        // Размер по умолчанию (0) запись в файле не оставляет.
         assert!(store.set("claude:a", false, 0, 0).unwrap());
         assert_eq!(state::Store::at(path.clone()).state(), GitState::default());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());

@@ -232,18 +232,32 @@ pub struct FileIcon {
     pub data: String,
 }
 
-/// Состояние правой панели файлов проекта: открыта ли она и закреплена ли.
-/// Хранится у агента (`files.json`), поэтому панель стоит одинаково во всех
-/// браузерах и на всех устройствах и переживает перезапуск.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Ширина правой панели файлов, запомненная для одной сессии.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesSessionWidth {
+    pub session: String,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub width: u32,
+}
+
+/// Состояние правой панели файлов проекта: открыта ли она, закреплена ли и
+/// какая ширина у каждой сессии. Хранится у агента (`files.json`), поэтому
+/// панель стоит одинаково во всех браузерах и на всех устройствах и переживает
+/// перезапуск.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilesState {
     #[serde(default)]
     pub open: bool,
     #[serde(default)]
     pub pinned: bool,
-    /// Ширина панели в точках; 0 — ширина по умолчанию.
+    /// Ширина панели в точках для сессий, которых нет в `widths`; 0 — ширина
+    /// по умолчанию. Поле осталось от общей на машину ширины.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub width: u32,
+    /// Ширина панели по сессиям: у каждой своя. Пусто — состояние прежней
+    /// версии, ширина общая из `width`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub widths: Vec<FilesSessionWidth>,
 }
 
 /// Один коммит истории репозитория сессии — строка нижней панели Git, как в
@@ -406,17 +420,34 @@ pub struct CommitDetail {
     pub branches: Vec<CommitBranch>,
 }
 
-/// Состояние нижней панели Git: ширина панели подробностей и сессии, у которых
-/// эта панель открыта. Хранится у агента (`git.json`), поэтому панель стоит
-/// одинаково во всех браузерах, а у каждой сессии своя.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitState {
-    /// Ширина панели подробностей в точках; 0 — ширина по умолчанию.
+/// Размер панели Git, запомненный для одной сессии: высота самой панели и
+/// ширина панели подробностей.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitSessionSize {
+    pub session: String,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub width: u32,
-    /// Высота панели в точках; 0 — высота по умолчанию.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub height: u32,
+}
+
+/// Состояние нижней панели Git: размеры и сессии, у которых эта панель открыта.
+/// Хранится у агента (`git.json`), поэтому панель стоит одинаково во всех
+/// браузерах, а у каждой сессии своя.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitState {
+    /// Ширина панели подробностей в точках для сессий, которых нет в `sizes`;
+    /// 0 — ширина по умолчанию. Поле осталось от общего на машину размера.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub width: u32,
+    /// Высота панели в точках для сессий, которых нет в `sizes`; 0 — высота
+    /// по умолчанию.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub height: u32,
+    /// Размеры панели по сессиям: у каждой своя высота и ширина подробностей.
+    /// Пусто — состояние прежней версии, размер общий из `width` и `height`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sizes: Vec<GitSessionSize>,
     /// Ключи сессий, у которых панель Git открыта. Переключение на другую
     /// сессию не открывает её панель: у каждой сессии своё состояние.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1194,6 +1225,10 @@ pub const MAX_GIT_SESSIONS: usize = 100;
 
 /// Наибольшая ширина правой панели файлов, которую панель присылает агенту.
 pub const MAX_FILES_WIDTH: u32 = 2000;
+
+/// Сколько сессий с запомненным размером панелей держит агент. Больше — это
+/// уже не состояние интерфейса, а журнал.
+pub const MAX_PANEL_SIZES: usize = 100;
 
 /// Сколько веток коммита отдаёт одна подробность. Старый коммит бывает в
 /// сотне веток, но список длиннее — уже не список, а простыня.

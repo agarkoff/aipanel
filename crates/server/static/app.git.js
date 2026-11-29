@@ -84,6 +84,16 @@ function gitStateOf(agentName) {
   return agent && agent.git ? agent.git : null;
 }
 
+// Размер панели у сессии: у каждой он свой. Пустой список размеров — состояние
+// прежней версии, где размер был общий на машину.
+function gitSizeOf(state, session) {
+  const sizes = Array.isArray(state.sizes) ? state.sizes : [];
+  const own = sizes.find((size) => size.session === session);
+  if (own) return own;
+  if (!sizes.length) return { width: state.width || 0, height: state.height || 0 };
+  return { width: 0, height: 0 };
+}
+
 // Кнопка в шапке: есть только у открытой сессии в git-репозитории. В обычном
 // каталоге истории нет, и кнопка не появляется — как в IDEA без репозитория.
 function syncGitButton() {
@@ -102,11 +112,11 @@ function applyGitAgents() {
   if (!selected) return;
   const state = gitStateOf(selected.agent);
   if (!state) return;
-  // Ширину панели подробностей и высоту самой панели помнит агент: панель
-  // стоит одинаково во всех браузерах. Пока тянут край, чужим значением её не
-  // перебиваем.
-  if (!gitPanel.dragging) applyGitWidth(state.width || 0);
-  if (!gitPanel.heightDragging) applyGitHeight(state.height || 0);
+  // Размер панели помнит агент, причём у каждой сессии свой. Пока тянут край,
+  // чужим значением её не перебиваем.
+  const size = gitSizeOf(state, selected.session);
+  if (!gitPanel.dragging) applyGitWidth(size.width);
+  if (!gitPanel.heightDragging) applyGitHeight(size.height);
   const cur = current();
   const repo = Boolean(cur && cur.session.repo);
   const sessions = Array.isArray(state.sessions) ? state.sessions : [];
@@ -149,7 +159,9 @@ function applyGitWidth(width) {
   }
   gitPanel.detailWidth = value;
   const box = $('git-detail');
-  if (value) box.style.width = `${value}px`;
+  // На телефоне подробности накрывают список целиком: своя ширина им не нужна.
+  const phone = window.matchMedia('(max-width: 760px)').matches;
+  if (value && !phone) box.style.width = `${value}px`;
   else box.style.width = '';
   syncGitSplit();
 }
@@ -251,7 +263,8 @@ function onGitResizeKey(e) {
 function setGitWidth(width, save) {
   const { min, max } = gitWidthBounds();
   gitPanel.detailWidth = Math.round(Math.min(max, Math.max(min, width)));
-  $('git-detail').style.width = `${gitPanel.detailWidth}px`;
+  const phone = window.matchMedia('(max-width: 760px)').matches;
+  $('git-detail').style.width = phone ? '' : `${gitPanel.detailWidth}px`;
   syncGitSplit();
   if (save) saveGitState();
 }
