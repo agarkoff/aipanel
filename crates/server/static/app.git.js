@@ -763,7 +763,17 @@ function renderGitList() {
 // показывается со своим remote (`origin/master`), ветка без remote — именем.
 // Пометки — только этого коммита: каждая ветка стоит там, куда указывает.
 function gitBranchLabels(refs) {
-  const names = [...new Set(refs.map(String).map((name) => name.trim()).filter(Boolean))];
+  const names = [
+    ...new Set(
+      refs
+        .map(String)
+        .map((name) => name.trim())
+        .filter(Boolean)
+        // `origin/HEAD` — символическая ссылка на ветку по умолчанию, а не
+        // ветка: рядом уже стоит сама ветка. Старый агент ещё присылает её.
+        .filter((name) => !name.endsWith('/HEAD')),
+    ),
+  ];
   const used = new Set();
   const labels = [];
   // Своя копия — имя remote как есть; у ветки из другого remote — его префикс.

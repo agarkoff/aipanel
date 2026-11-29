@@ -586,7 +586,9 @@ try {
       JSON.stringify(await evaluate(`gitBranchLabels(['origin/feature/x', 'feature/x'])`)) ===
         JSON.stringify(['origin & feature/x']) &&
       JSON.stringify(await evaluate(`gitBranchLabels(['task/1', 'x'])`)) ===
-        JSON.stringify(['task/1', 'x']),
+        JSON.stringify(['task/1', 'x']) &&
+      JSON.stringify(await evaluate(`gitBranchLabels(['master', 'origin/master', 'origin/HEAD'])`)) ===
+        JSON.stringify(['origin & master']),
   );
   // Пометки стоят у правого края темы, а не вплотную к её тексту: колонка автора
   // общая для всех строк, поэтому правый край пометок совпадает у всех строк.
