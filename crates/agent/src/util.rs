@@ -300,6 +300,32 @@ const INLINE_JSON_CHARS: usize = 80;
 /// читают целиком, а разворот заметно увеличивает передачу.
 const MAX_JSON_BYTES: usize = 512 * 1024;
 
+/// Развёрнутая запись JSON-объекта или массива, если `text` — ровно одна
+/// такая запись в одну строку: многострочный JSON уже развёрнут, а не-JSON
+/// разбирать нельзя. `None` — разворачивать нечего.
+fn expanded_value(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.len() > MAX_JSON_BYTES
+        || t.contains('\n')
+        || !(t.starts_with('{') || t.starts_with('['))
+    {
+        return None;
+    }
+    match serde_json::from_str::<Value>(t) {
+        Ok(v @ (Value::Object(_) | Value::Array(_))) => serde_json::to_string_pretty(&v).ok(),
+        _ => None,
+    }
+}
+
+/// То же, но только для длинной записи: короткая и в одну строку читается
+/// нормально, а разворот делает её длиннее.
+fn long_json(text: &str) -> Option<String> {
+    if text.trim().chars().count() <= INLINE_JSON_CHARS {
+        return None;
+    }
+    expanded_value(text)
+}
+
 /// Однострочный JSON в выводе инструмента — развёрнутым. Длинную строку в
 /// ленте не читают, а горизонтальная прокрутка прячет её конец. Строку ломает
 /// агент: панель только подсвечивает готовый текст и не меняет его.
@@ -307,20 +333,81 @@ const MAX_JSON_BYTES: usize = 512 * 1024;
 /// Многострочный JSON уже развёрнут, короткий не мешает, а не-JSON разбирать
 /// нельзя — они остаются как есть.
 pub fn pretty_json(text: &str) -> String {
-    let t = text.trim();
-    if t.chars().count() <= INLINE_JSON_CHARS
-        || t.len() > MAX_JSON_BYTES
-        || t.contains('\n')
-        || !(t.starts_with('{') || t.starts_with('['))
-    {
-        return text.to_owned();
+    long_json(text).unwrap_or_else(|| text.to_owned())
+}
+
+/// Патч коммита для однострочного JSON — по развёрнутым версиям: обе стороны
+/// файла в git — одна строка, и обычный патч показывает её удалённой и
+/// добавленной целиком. Пересобираются только патчи, где каждая сторона —
+/// одна строка: у файла, уже разбитого на строки, патч читается как есть.
+/// `None` — патч оставить от git.
+pub fn pretty_json_patch(patch: &str) -> Option<String> {
+    let lines: Vec<&str> = patch.trim_end_matches('\n').split('\n').collect();
+    let hunk = lines.iter().position(|l| l.starts_with("@@ "))?;
+    if lines[hunk + 1..].iter().any(|l| l.starts_with("@@ ")) {
+        return None;
     }
-    match serde_json::from_str::<Value>(t) {
-        Ok(v) if v.is_object() || v.is_array() => {
-            serde_json::to_string_pretty(&v).unwrap_or_else(|_| text.to_owned())
+    // Стороны файла: по одной строке на сторону, плюс отметки git о конце
+    // файла без перевода строки. Всё остальное — контекст, его не пересобрать.
+    let (mut old, mut new) = (None, None);
+    for line in &lines[hunk + 1..] {
+        if line.starts_with('\\') {
+            continue;
         }
-        _ => text.to_owned(),
+        if let Some(rest) = line.strip_prefix('-') {
+            if old.replace(rest).is_some() {
+                return None;
+            }
+        } else {
+            let rest = line.strip_prefix('+')?;
+            if new.replace(rest).is_some() {
+                return None;
+            }
+        }
     }
+    let old_pretty = match old {
+        Some(text) => Some(expanded_value(text)?),
+        None => None,
+    };
+    let new_pretty = match new {
+        Some(text) => Some(expanded_value(text)?),
+        None => None,
+    };
+    // Развёрнутые версии совпали: менялось только форматирование, и патч git
+    // покажет это лучше, чем одинаковая пара строк.
+    if old_pretty.is_some() && old_pretty == new_pretty {
+        return None;
+    }
+    let long = [&old, &new]
+        .into_iter()
+        .flatten()
+        .any(|s| s.chars().count() > INLINE_JSON_CHARS);
+    if !long {
+        return None;
+    }
+    let count = |text: &Option<String>| text.as_deref().map_or(0, |s| s.lines().count());
+    let (old_count, new_count) = (count(&old_pretty), count(&new_pretty));
+    let from = |count: usize| i32::from(count > 0);
+    // Номера строк у развёрнутого патча — от развёрнутой версии: у мини-
+    // фицированного файла они всё равно не значили ничего, кроме «строка 1».
+    let mut out = lines[..hunk].join("\n");
+    out.push_str(&format!(
+        "\n@@ -{},{} +{},{} @@\n",
+        from(old_count),
+        old_count,
+        from(new_count),
+        new_count
+    ));
+    for (sign, text) in [('-', old_pretty), ('+', new_pretty)] {
+        if let Some(text) = text {
+            for line in text.lines() {
+                out.push(sign);
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    Some(out)
 }
 
 /// Дифф старого и нового фрагмента без готового патча. Общие строки в начале
@@ -527,6 +614,57 @@ mod tests {
         assert_eq!(pretty_json(multi), multi);
         // Массив скаляров и строка — не повод разворачивать.
         assert_eq!(pretty_json(r#""just a string""#), r#""just a string""#);
+    }
+
+    #[test]
+    fn one_line_json_patch_is_expanded() {
+        let old =
+            r#"[{"name":"aipanel","visibility":"PUBLIC","topics":["panel","agent","sessions"],"count":1}]"#;
+        let new = old.replace("\"count\":1", "\"count\":2");
+        let patch = format!(
+            "diff --git a/app.json b/app.json\nindex 1111111..2222222 100644\n--- a/app.json\n+++ b/app.json\n@@ -1 +1 @@\n-{old}\n+{new}\n"
+        );
+        let out = pretty_json_patch(&patch).expect("патч разворачивается");
+        // Заголовки файла остаются, хунк пересчитан по развёрнутым строкам.
+        assert!(out.starts_with("diff --git a/app.json b/app.json\n"), "{out}");
+        assert!(out.contains("@@ -1,12 +1,12 @@"), "{out}");
+        assert!(out.contains("\n-[\n-  {\n"), "{out}");
+        assert!(out.contains("\n+[\n+  {\n"), "{out}");
+        assert!(out.contains("\n-    \"count\": 1,\n"), "{out}");
+        assert!(out.contains("\n+    \"count\": 2,\n"), "{out}");
+    }
+
+    #[test]
+    fn json_patch_of_new_file_is_expanded() {
+        let text =
+            r#"[{"name":"aipanel","visibility":"PUBLIC","topics":["panel","agent","sessions"],"count":1}]"#;
+        let patch = format!(
+            "diff --git a/new.json b/new.json\nnew file mode 100644\n--- /dev/null\n+++ b/new.json\n@@ -0,0 +1 @@\n+{text}\n"
+        );
+        let out = pretty_json_patch(&patch).expect("патч нового файла разворачивается");
+        assert!(out.contains("@@ -0,0 +1,12 @@"), "{out}");
+        // Старой стороны нет — только добавленные развёрнутые строки.
+        assert!(!out.contains("\n-["), "{out}");
+    }
+
+    #[test]
+    fn readable_patches_are_left_to_git() {
+        // Контекстные строки: файл уже разбит на строки, патч читается как есть.
+        let patch = "--- a/p.json\n+++ b/p.json\n@@ -1,3 +1,3 @@\n {\n-  \"a\": 1,\n+  \"a\": 2,\n }\n";
+        assert_eq!(pretty_json_patch(patch), None);
+        // Одна строка, но не JSON.
+        let text = "старая строка, которая длиннее восьмидесяти символов и потому могла бы разворачиваться, но это не JSON";
+        let patch = format!("--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-{text}\n+{text}!\n");
+        assert_eq!(pretty_json_patch(&patch), None);
+        // Короткий JSON в одну строку в развороте не нуждается.
+        let patch = "--- a/a.json\n+++ b/a.json\n@@ -1 +1 @@\n-{\"a\":1}\n+{\"a\":2}\n";
+        assert_eq!(pretty_json_patch(patch), None);
+        // Менялось только форматирование: развёрнутые версии совпали, патч
+        // остаётся от git.
+        let spaced = r#"[ { "name": "aipanel", "visibility": "PUBLIC", "topics": ["panel","agent","sessions"], "count": 1 } ]"#;
+        let compact = r#"[{"name":"aipanel","visibility":"PUBLIC","topics":["panel","agent","sessions"],"count":1}]"#;
+        let patch = format!("--- a/a.json\n+++ b/a.json\n@@ -1 +1 @@\n-{spaced}\n+{compact}\n");
+        assert_eq!(pretty_json_patch(&patch), None);
     }
 
     #[test]

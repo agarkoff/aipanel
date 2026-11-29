@@ -110,6 +110,19 @@ fs.writeFileSync(
   path.join(CWD, 'src', 'defs.rs'),
   'fn target() -> i32 { 7 }\nfn caller() -> i32 { target() + 1 }\n',
 );
+// Минифицированный JSON: панель файлов и дифф коммита показывают его
+// развёрнутым — агент делает это до отправки, браузер только подсвечивает.
+const JSON_NAME = 'data.json';
+const JSON_TEXT = JSON.stringify({
+  name: 'e2e',
+  version: '20.44',
+  tags: ['panel', 'files', 'json', 'diff'],
+  sessions: [
+    { id: 'claude:1f4c2a9e', tool: 'claude', live: true },
+    { id: 'opencode:ses_dd8e2279', tool: 'opencode', live: false },
+  ],
+});
+fs.writeFileSync(path.join(CWD, JSON_NAME), JSON_TEXT);
 
 // Каталог сессии — настоящий git-репозиторий с одним коммитом: панель Git
 // спрашивает историю у агента, и в ней должен быть этот коммит. Без git
@@ -731,6 +744,26 @@ enabled = false
     ),
     await evaluate(`document.querySelector('#file-body')?.innerText || ''`),
   );
+  // Минифицированный JSON: агент отдаёт его развёрнутым, и вкладка показывает
+  // построчно, а не одной строкой с горизонтальной прокруткой.
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('#files-tree .tree-row')]
+      .find((r) => r.dataset.path === ${JSON.stringify(JSON_NAME)});
+    if (row) row.click();
+    return true;
+  })()`);
+  check(
+    'файлы проекта: однострочный JSON открылся развёрнутым',
+    await waitFor(
+      `(() => {
+         const text = document.getElementById('file-body')?.innerText || '';
+         return document.querySelectorAll('#file-body .code-line').length > 5
+           && text.includes('"name": "e2e"');
+       })()`,
+      15000,
+    ),
+    await evaluate(`(document.getElementById('file-body')?.innerText || '').slice(0, 300)`),
+  );
   await evaluate(`(() => { document.getElementById('file-back').click(); return true; })()`);
   check(
     'файлы проекта: возврат к сессии вернул поле ввода',
@@ -927,8 +960,14 @@ enabled = false
     );
     const gitFile = path.join(stateHome, 'git.json');
     // Подробности справа от истории: тот же коммит, но сообщение, автор и файлы
-    // читает `git show` — это второй, отдельный запрос к агенту.
-    await evaluate(`(() => { document.querySelector('#git-body .git-commit')?.click(); return true; })()`);
+    // читает `git show` — это второй, отдельный запрос к агенту. Коммит ищем по
+    // теме: у ветки `other` свой, более новый, и первым в истории может оказаться он.
+    await evaluate(`(() => {
+      const row = [...document.querySelectorAll('#git-body .git-commit')]
+        .find((r) => r.innerText.includes(${JSON.stringify(GIT_SUBJECT)}));
+      if (row) row.click();
+      return true;
+    })()`);
     check(
       'Git: справа подробности коммита — автор и файлы',
       await waitFor(
@@ -1035,6 +1074,30 @@ enabled = false
         15000,
       ),
       await evaluate(`document.querySelector('#file-tabs .file-tab.active')?.dataset.id || ''`),
+    );
+    // Дифф минифицированного JSON пересобран по развёрнутым версиям: видно,
+    // какие поля добавлены, а не одну строку файла целиком удалённой и
+    // добавленной. Заголовки файла и статус «новый» остаются от git.
+    const jsonRow = await evaluate(`(() => {
+      const row = [...document.querySelectorAll('#git-detail .git-file')]
+        .find((r) => r.querySelector('.git-file-name')?.textContent === ${JSON.stringify(JSON_NAME)});
+      if (row) row.click();
+      return !!row;
+    })()`);
+    check('Git: в подробностях есть data.json', jsonRow);
+    check(
+      'Git: дифф однострочного JSON развёрнут',
+      await waitFor(
+        `(() => {
+           const tab = document.querySelector('#file-tabs .file-tab.active');
+           const text = document.getElementById('file-body')?.innerText || '';
+           return !!tab && tab.textContent.includes(${JSON.stringify(JSON_NAME)})
+             && document.querySelectorAll('#file-body .diff-add').length > 5
+             && text.includes('"name": "e2e"');
+         })()`,
+        15000,
+      ),
+      await evaluate(`(document.getElementById('file-body')?.innerText || '').slice(0, 300)`),
     );
     await evaluate(`(() => {
       for (const x of document.querySelectorAll('#file-tabs .file-tab-x')) x.click();

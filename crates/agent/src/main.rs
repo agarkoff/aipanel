@@ -702,7 +702,9 @@ impl Agent {
                         Some(cwd) => match git::diff(cwd, &hash, &path, &orig) {
                             Ok(diff) => AgentMsg::CommitDiff {
                                 id,
-                                text: diff.text,
+                                // Однострочный JSON патч показывает две строки
+                                // целиком; развёрнутый — что именно изменилось.
+                                text: util::pretty_json_patch(&diff.text).unwrap_or(diff.text),
                                 truncated: diff.truncated,
                                 error: None,
                             },
@@ -793,7 +795,10 @@ impl Agent {
                         Some(cwd) => match git::file_at(cwd, &hash, &path) {
                             Ok(file) => AgentMsg::CommitFile {
                                 id,
-                                text: file.text,
+                                // Развёрнутая версия файла — та же, что в
+                                // патче: переход из патча по строке попадает
+                                // в неё же.
+                                text: util::pretty_json(&file.text),
                                 truncated: file.truncated,
                                 error: None,
                             },
@@ -895,7 +900,9 @@ impl Agent {
                             Ok(text) => AgentMsg::FileText {
                                 id,
                                 path,
-                                text: text.text,
+                                // Тот же разворот, что у вывода инструментов:
+                                // минифицированный JSON в панели не читается.
+                                text: util::pretty_json(&text.text),
                                 size: text.size,
                                 truncated: text.truncated,
                                 error: None,
