@@ -1056,6 +1056,30 @@ try {
     unfolded,
   );
 
+  // Открытая копия не мешает свернуть её ветку: строка выбрана, но стрелка на
+  // родителе должна остаться в силе, а не раскрывать ветку обратно.
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('#sessions .session-row')]
+      .find((r) => r.querySelector('.name')?.textContent === 'Копия');
+    row.querySelector('.session').click();
+  })()`);
+  await sleep(150);
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('#sessions .session-row')]
+      .find((r) => r.querySelector('.name')?.textContent === 'Родитель');
+    row.querySelector('.session-toggle').click();
+  })()`);
+  await sleep(120);
+  const openedChild = await evaluate(
+    `[...document.querySelectorAll('#sessions .session-row .name')].map((n) => n.textContent)`,
+  );
+  check(
+    'открытая копия не отменяет свёртывание своей ветки',
+    JSON.stringify(openedChild) === JSON.stringify(['Родитель']) &&
+      (await evaluate(`window.__state.collapsed.includes('claude:p')`)),
+    openedChild,
+  );
+
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
 } catch (error) {
   failures.push(String(error));

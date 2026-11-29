@@ -181,6 +181,19 @@ function unfoldSession(agent, key) {
   }
 }
 
+// Открытая сессия должна быть видна, поэтому свёрнутые родители раскрываются —
+// но один раз, когда сессию выбрали, а не при каждой перерисовке списка. Иначе
+// стрелка на родителе открытой сессии сворачивала бы ветку и тут же раскрывала
+// её обратно: свернуть её было бы нельзя.
+let unfoldedFor = '';
+
+function unfoldSelected(agent, session) {
+  const tag = sessionTag(agent.name, session);
+  if (tag === unfoldedFor) return;
+  unfoldedFor = tag;
+  unfoldSession(agent, session);
+}
+
 // Ключ состояния: у агента свой список, поэтому имя агента в него не входит.
 function sessionTag(agent, key) {
   return `${agent}\n${key}`;
@@ -825,9 +838,10 @@ function renderSessions() {
           continue;
         }
         // Открытая (или восстановленная) сессия должна быть видна: свёрнутые
-        // родители раскрываются до того, как строятся их строки.
+        // родители раскрываются до того, как строятся их строки. Открытую —
+        // один раз на выбор, восстановленную — один раз на пришедшее место.
         const mark = selected || lastViewed;
-        if (mark && mark.agent === a.name) unfoldSession(a, mark.session);
+        if (mark && mark.agent === a.name) unfoldSelected(a, mark.session);
         const wanted = listRestoreKey(a.name);
         if (wanted) unfoldSession(a, wanted);
         const collapsed = agentCollapsed(a);
