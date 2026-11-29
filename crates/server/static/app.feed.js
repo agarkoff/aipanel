@@ -42,6 +42,11 @@ function fmtElapsed(ms) {
   return `${Math.floor(h / 24)}д ${String(h % 24).padStart(2, '0')}ч`;
 }
 
+// Дата и время сообщения для отметки справа от ленты. Секунды в ней лишние:
+// в поле у края подпись шире и заметнее, чем стоит быть подсказке.
+const whenText = (ts) =>
+  new Date(ts).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+
 // Строка хода: время с запроса и токены, записанные в транскрипт. Токены
 // подагента показывает его панель: у открытой ленты своя шапка.
 function renderTurn() {
@@ -762,6 +767,16 @@ function buildItem(item, call, opts = {}) {
     if (actions.childElementCount) foot.append(actions);
     node.append(foot);
   }
+  // Отметка времени: справа от блока, в поле ленты, и только пока на блок
+  // наведена мышь. У вызова инструмента своё время в строке, поэтому здесь —
+  // сообщения и размышления.
+  if (item.ts && (item.kind === 'text' || item.kind === 'thinking')) {
+    const when = el('span', 'item-when', whenText(item.ts));
+    // У сообщения время уже написано в строке под ним — второй раз читать его
+    // незачем. У размышления такой строки нет: отметка остаётся его временем.
+    if (item.kind === 'text') when.setAttribute('aria-hidden', 'true');
+    node.append(when);
+  }
   return node;
 }
 
@@ -801,9 +816,17 @@ function refillItem(old, node) {
   if (followBody) wasBody.scrollTop = wasBody.scrollHeight;
   if (now.hlBuild) highlightOnOpen(was, wasBody, now.hlBuild);
   // Рядом с `<details>` стоит остальное: картинки вывода инструмента, таймер
-  // идущей команды. Берём их из нового узла, иначе они остались бы старыми.
-  for (const child of [...old.children]) if (child !== was) child.remove();
-  for (const child of [...node.children]) if (child !== now) old.append(child);
+  // идущей команды и отметка времени. Берём их из нового узла, иначе они
+  // остались бы старыми, — но отметку оставляем прежнюю: она не меняется, а
+  // новая гасла бы и зажигалась на каждом куске дописываемого текста.
+  const wasWhen = old.querySelector(':scope > .item-when');
+  for (const child of [...old.children]) if (child !== was && child !== wasWhen) child.remove();
+  for (const child of [...node.children]) {
+    if (child === now) continue;
+    // Время могло появиться у элемента позже — тогда его берут из нового узла.
+    if (child.classList.contains('item-when') && wasWhen) continue;
+    old.append(child);
+  }
   return true;
 }
 
