@@ -221,7 +221,10 @@ pub fn diff(cwd: &str, hash: &str, path: &str, orig: &str) -> Result<Diff, Strin
     if !orig.is_empty() && orig != path {
         args.push(orig);
     }
-    let text = git(cwd, &args).map_err(|e| detail_error(&e, cwd))?;
+    let bytes = git_bytes(cwd, &args).map_err(|e| detail_error(&e, cwd))?;
+    // Патч почти весь ASCII, а строки файла — в его кодировке: определяем её
+    // по всему выводу, и windows-1251 открывается читаемым текстом.
+    let text = crate::text::decode(&bytes, false);
     let max = usize::try_from(aipanel_proto::MAX_FILE_BYTES).unwrap_or(usize::MAX);
     let truncated = text.chars().count() > max;
     let text = if truncated {
@@ -245,7 +248,8 @@ pub fn file_at(cwd: &str, hash: &str, path: &str) -> Result<Diff, String> {
         return Err("не указан файл".into());
     }
     let spec = format!("{}:{}", hash.to_ascii_lowercase(), path);
-    let text = git(cwd, &["cat-file", "blob", &spec])?;
+    let bytes = git_bytes(cwd, &["cat-file", "blob", &spec])?;
+    let text = crate::text::decode(&bytes, false);
     let max = usize::try_from(aipanel_proto::MAX_FILE_BYTES).unwrap_or(usize::MAX);
     let truncated = text.chars().count() > max;
     let text = if truncated {
@@ -380,7 +384,14 @@ pub fn changed_files(cwd: &str, hash: &str) -> Result<Vec<String>, String> {
 }
 
 /// Запуск git в каталоге `cwd`; на ошибку — то, что написал git.
-fn git(cwd: &str, args: &[&str]) -> Result<String, String> {    let mut cmd = Command::new("git");
+fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
+    git_bytes(cwd, args).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Вывод git как есть, байтами: текст файла может быть в windows-1251, и
+/// терять его при разборе UTF-8 нельзя — кодировку определит `text::decode`.
+fn git_bytes(cwd: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut cmd = Command::new("git");
     // Раньше `-C`, чем подкоманда: так git понимает, чей это репозиторий.
     cmd.arg("-C").arg(cwd).arg("-c").arg("core.quotepath=false");
     cmd.args(args);
@@ -401,7 +412,7 @@ fn git(cwd: &str, args: &[&str]) -> Result<String, String> {    let mut cmd = Co
             _ => format!("не удалось запустить git: {e}"),
         })?;
     if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+        return Ok(out.stdout);
     }
     Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
 }
@@ -1124,6 +1135,53 @@ mod tests {
         );
         // Не хеш, а ревизия: в git она не уходит.
         assert_eq!(show(cwd, "HEAD").unwrap_err(), "некорректный хеш коммита");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Файл в windows-1251 читается и из коммита, и в его патче: кодировку
+    /// определяет агент, а не браузер.
+    #[test]
+    fn file_at_and_diff_read_windows_1251() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // без git проверять нечего
+        }
+        let base = project("win1251");
+        let cwd = base.to_str().unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(cwd)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", cwd)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(&["init", "-q", "-b", "master"]);
+        // «Привет» в windows-1251.
+        std::fs::write(base.join("a.txt"), [0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2]).unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=Тест",
+            "-c",
+            "user.email=t@example.ru",
+            "commit",
+            "-q",
+            "-m",
+            "Первый",
+        ]);
+        let hash = git(cwd, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+
+        let file = file_at(cwd, &hash, "a.txt").unwrap();
+        assert_eq!(file.text, "Привет");
+        let patch = diff(cwd, &hash, "a.txt", "").unwrap();
+        assert!(patch.text.contains("+Привет"), "{}", patch.text);
         let _ = std::fs::remove_dir_all(&base);
     }
 

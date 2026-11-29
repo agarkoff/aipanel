@@ -135,16 +135,9 @@ pub fn read(cwd: &str, rel: &str) -> Result<Content, String> {
     if bytes.contains(&0) {
         return Err("файл двоичный: в нём нет текста".into());
     }
-    let text = match String::from_utf8(bytes) {
-        Ok(text) => text,
-        // Предел показа разрезал многобайтный символ на конце — это не порча
-        // файла, а обрезка: берём всё, что успело прочитаться.
-        Err(e) if truncated && e.utf8_error().error_len().is_none() => {
-            let valid = e.utf8_error().valid_up_to();
-            String::from_utf8_lossy(&e.as_bytes()[..valid]).into_owned()
-        }
-        Err(_) => return Err("файл не текст: в нём не UTF-8".into()),
-    };
+    // Кодировку определяем здесь, на машине файла: в браузер уходит строка,
+    // поэтому панель показывает и UTF-8, и windows-1251.
+    let text = crate::text::decode(&bytes, truncated);
     Ok(Content {
         text,
         size,
@@ -332,6 +325,16 @@ mod tests {
         assert!(read(base.to_str().unwrap(), "bin")
             .unwrap_err()
             .contains("двоичный"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn read_decodes_windows_1251() {
+        let base = project("win1251");
+        // «Привет» в windows-1251 — не UTF-8, но и не двоичный файл.
+        std::fs::write(base.join("a.txt"), [0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2]).unwrap();
+        let text = read(base.to_str().unwrap(), "a.txt").unwrap();
+        assert_eq!(text.text, "Привет");
         let _ = std::fs::remove_dir_all(&base);
     }
 

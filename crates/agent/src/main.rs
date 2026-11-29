@@ -30,6 +30,7 @@ mod search;
 mod status;
 mod symbols;
 mod tasks;
+mod text;
 mod util;
 mod voice;
 

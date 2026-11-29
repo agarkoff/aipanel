@@ -15,6 +15,9 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "native-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Кодировка файлов в панели: UTF-8 проверяется строго, остальное читается как
+# windows-1251 — её таблица знает каждый байт.
+encoding_rs = "0.8"
 toml = "0.9"
 # Новый id копии сессии Claude Code: транскрипт называется `<uuid>.jsonl`.
 uuid = { version = "1", features = ["v4"] }
