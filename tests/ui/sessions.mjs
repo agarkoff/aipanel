@@ -1000,12 +1000,23 @@ try {
     tree,
   );
   check(
-    'у родителя стрелка, у листа она не видна, но место оставлено',
+    'у родителя стрелка, у листа она не видна',
     tree.parent.tree && !tree.parent.leaf && tree.parent.shown === 'visible' &&
       tree.child.tree && !tree.child.leaf && tree.child.shown === 'visible' &&
       tree.grand.tree && tree.grand.leaf && tree.grand.shown === 'hidden',
     tree,
   );
+  const arrowPos = await evaluate(`(() => {
+    const row = [...document.querySelectorAll('#sessions .session-row')]
+      .find((r) => r.querySelector('.name')?.textContent === 'Родитель');
+    const t = row.querySelector('.session-toggle').getBoundingClientRect();
+    const d = row.querySelector('.dot').getBoundingClientRect();
+    return {
+      dx: Math.abs(t.x + t.width / 2 - (d.x + d.width / 2)),
+      dy: t.y + t.height / 2 - (d.y + d.height / 2),
+    };
+  })()`);
+  check('стрелка стоит под кружочком состояния', arrowPos.dx <= 1 && arrowPos.dy > 4, arrowPos);
 
   await evaluate(`(() => {
     const row = [...document.querySelectorAll('#sessions .session-row')]
