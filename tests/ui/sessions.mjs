@@ -1010,13 +1010,20 @@ try {
     const row = [...document.querySelectorAll('#sessions .session-row')]
       .find((r) => r.querySelector('.name')?.textContent === 'Родитель');
     const t = row.querySelector('.session-toggle').getBoundingClientRect();
-    const d = row.querySelector('.dot').getBoundingClientRect();
+    const m = row.querySelector('.meta');
+    const mr = m.getBoundingClientRect();
+    const pad = parseFloat(getComputedStyle(m).paddingLeft) || 0;
     return {
-      dx: Math.abs(t.x + t.width / 2 - (d.x + d.width / 2)),
-      dy: t.y + t.height / 2 - (d.y + d.height / 2),
+      line: Math.abs(t.y + t.height / 2 - (mr.y + mr.height / 2)),
+      before: t.x >= mr.x - 0.5 && t.right <= mr.x + pad + 0.5,
+      dx: t.x - mr.x,
     };
   })()`);
-  check('стрелка стоит под кружочком состояния', arrowPos.dx <= 1 && arrowPos.dy > 4, arrowPos);
+  check(
+    'стрелка стоит в строке с инструментом и каталогом, перед текстом',
+    arrowPos.line <= 2 && arrowPos.before,
+    arrowPos,
+  );
 
   await evaluate(`(() => {
     const row = [...document.querySelectorAll('#sessions .session-row')]
