@@ -1809,7 +1809,6 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 .git-author {
   grid-area: author;
   max-width: 132px;
-  color: var(--muted);
   text-align: right;
   font-size: 11px;
   min-width: 0;
@@ -1819,7 +1818,6 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 }
 .git-when {
   grid-area: when;
-  color: var(--muted);
   font-size: 11px;
   text-align: right;
   white-space: nowrap;
