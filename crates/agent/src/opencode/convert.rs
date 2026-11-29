@@ -398,6 +398,21 @@ pub(super) fn older_page(v: &Value) -> (Vec<Item>, bool) {
     (items, data.len() >= PAGE)
 }
 
+/// Параметры страницы переписки: направление задаёт первая страница, дальше
+/// продолжает курсор. Вместе `order` и `cursor` opencode не принимает — отвечает
+/// 400 (`InvalidCursorError`, «Cursor cannot be combined with order»), поэтому
+/// рядом с курсором порядок не передаём.
+pub(super) fn page_query<'a>(
+    limit: &'a str,
+    order: &'a str,
+    cursor: Option<&'a str>,
+) -> Vec<(&'a str, &'a str)> {
+    match cursor {
+        Some(c) => vec![("limit", limit), ("cursor", c)],
+        None => vec![("limit", limit), ("order", order)],
+    }
+}
+
 pub(super) fn convert(m: &Value, out: &mut Vec<Item>) {
     let id = m["id"].as_str().unwrap_or_default();
     let ts = m["time"]["created"].as_i64().unwrap_or(0);

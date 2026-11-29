@@ -32,7 +32,7 @@ use crate::{
 };
 
 use convert::{
-    convert, form_prompt, last_context, models_from, older_page, permission_prompt,
+    convert, form_prompt, last_context, models_from, older_page, page_query, permission_prompt,
     prompt_session_ids, prompts_hash, queued_from_prompt, queued_items, session_model, split_model,
     text_hash, total_from_session, turn_from_messages,
 };
@@ -873,26 +873,10 @@ impl OpenCode {
                 }
                 let limit = PAGE.to_string();
                 let path = format!("/api/session/{id}/message");
-                let result = match cursor.as_deref() {
-                    Some(c) => {
-                        self.call_with(
-                            reqwest::Method::GET,
-                            &path,
-                            &[("limit", limit.as_str()), ("cursor", c)],
-                            None,
-                        )
-                        .await
-                    }
-                    None => {
-                        self.call_with(
-                            reqwest::Method::GET,
-                            &path,
-                            &[("limit", limit.as_str()), ("order", "desc")],
-                            None,
-                        )
-                        .await
-                    }
-                };
+                let query = page_query(&limit, "desc", cursor.as_deref());
+                let result = self
+                    .call_with(reqwest::Method::GET, &path, &query, None)
+                    .await;
                 let v = match result {
                     Ok(v) => v,
                     Err(e) => {
@@ -1380,10 +1364,7 @@ impl OpenCode {
         let mut cursor: Option<String> = None;
         for _ in 0..FORK_PAGES {
             let limit = PAGE.to_string();
-            let mut query = vec![("limit", limit.as_str()), ("order", "asc")];
-            if let Some(c) = cursor.as_deref() {
-                query.push(("cursor", c));
-            }
+            let query = page_query(&limit, "asc", cursor.as_deref());
             let v = self
                 .call_with(
                     reqwest::Method::GET,
@@ -2817,6 +2798,20 @@ mod tests {
         }));
         assert!(f.is_none());
         assert!(form_prompt(&json!({"id":"frm_3","fields":[]})).is_none());
+    }
+
+    #[test]
+    fn page_query_drops_order_with_cursor() {
+        // Порядок и курсор вместе opencode не принимает (400, InvalidCursorError):
+        // направление задаёт первая страница, курсор лишь продолжает её.
+        assert_eq!(
+            page_query("100", "asc", None),
+            [("limit", "100"), ("order", "asc")]
+        );
+        assert_eq!(
+            page_query("100", "asc", Some("cur")),
+            [("limit", "100"), ("cursor", "cur")]
+        );
     }
 
     #[test]

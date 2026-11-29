@@ -1341,7 +1341,19 @@ impl Agent {
             return Err("некорректный идентификатор сообщения".into());
         }
         let (backend, id) = self.session(session)?;
-        let key = backend.spawn(id, until).await?;
+        // Общая строка `finish` называет только текст ошибки: по логу не видно,
+        // какая это была копия и по какому сообщению, — а «Обсудить» отвечает
+        // ошибкой opencode, причину которой иначе не восстановить.
+        let key = match backend.spawn(id, until).await {
+            Ok(key) => key,
+            Err(e) => {
+                util::log(&format!(
+                    "копия {session} по сообщению {} не создана: {e}",
+                    until.unwrap_or("конец переписки")
+                ));
+                return Err(e);
+            }
+        };
         if let Some(key) = &key {
             // Родство копии: панель вложит её в список под исходной сессией.
             if let Err(e) = self.forks.lock().unwrap().set(key, session) {
