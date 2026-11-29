@@ -1813,8 +1813,8 @@ document.addEventListener('keydown', (e) => {
 $('handoff').addEventListener('click', () => {
   const cur = current();
   if (!cur || handoffId !== null) return;
-  const tool = cur.session.tool === 'claude' ? 'opencode' : 'claude';
-  const name = tool === 'claude' ? 'Claude Code' : 'opencode';
+  const tool = nextTool(cur.session.tool);
+  const name = toolName(tool);
   const id = String(++cmdSeq);
   // Снимок ключей: новая сессия ищется как появившаяся в этом каталоге.
   const keys = new Set(cur.agent.sessions.map((s) => s.key));
@@ -1848,7 +1848,13 @@ function onHandoffResult(msg) {
     keys: req.keys,
     until: Date.now() + (msg.session ? 90000 : 20000),
   };
-  setHint(req.tool === 'claude' ? 'Открываем окно Claude Code…' : 'Открываем окно opencode…');
+  setHint(
+    req.tool === 'claude'
+      ? 'Открываем окно Claude Code…'
+      : req.tool === 'codex'
+        ? 'Открываем сессию Codex…'
+        : 'Открываем окно opencode…',
+  );
   checkPendingLaunch();
 }
 

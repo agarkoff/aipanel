@@ -351,6 +351,7 @@ function onMessage(msg) {
       tool: msg.tool || '',
       claude: msg.claude || '',
       opencode: msg.opencode || '',
+      codex: msg.codex || '',
     });
     onLaunchPrefs(agent);
   } else if (msg.t === 'dirs') {

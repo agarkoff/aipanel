@@ -56,9 +56,9 @@ function slashItems() {
     return [];
   }
   const items = list.map((c) => ({ value: c.name, label: c.name, hint: c.description || '' }));
-  // Команды `/models` в API opencode нет — она живёт в его TUI. Зато модели
-  // можно менять из панели, поэтому пункт добавляем сами.
-  if (cur.session.tool === 'opencode' && !items.some((i) => i.value === 'models')) {
+  // Модель можно менять у opencode и Codex: `/models` — действие панели, а не
+  // команда инструмента, поэтому пункт добавляем сами.
+  if ((cur.session.tool === 'opencode' || cur.session.tool === 'codex') && !items.some((i) => i.value === 'models')) {
     items.push({ value: 'models', label: 'models', hint: 'Сменить модель сессии', action: 'models' });
     items.sort((a, b) => a.value.localeCompare(b.value));
   }
@@ -106,7 +106,7 @@ function slashEmptyText() {
 
 // ------------------------------------------------------------ модель сессии
 
-// `/models` — не команда opencode, а действие панели: список моделей приходит
+// `/models` — не команда инструмента, а действие панели: список моделей приходит
 // от агента, выбор уходит обратно и агент переключает сессию.
 function askModels(agent, session) {
   const key = commandKey(agent, session);
@@ -118,7 +118,7 @@ function askModels(agent, session) {
 
 function openModels() {
   const cur = current();
-  if (!cur || cur.session.tool !== 'opencode' || !cur.agent.online) return;
+  if (!cur || (cur.session.tool !== 'opencode' && cur.session.tool !== 'codex') || !cur.agent.online) return;
   modelsSession = { agent: cur.agent.name, session: cur.session.key, current: cur.session.model || '' };
   $('models-filter').value = '';
   setModelsHint('');
@@ -213,7 +213,7 @@ function onModelResult(msg) {
 // тот же список, что и `/models`: смена модели больше не спрятана в команде.
 function openModelsFromHeader() {
   const cur = current();
-  if (!cur || cur.session.tool !== 'opencode' || !cur.agent.online) return;
+  if (!cur || (cur.session.tool !== 'opencode' && cur.session.tool !== 'codex') || !cur.agent.online) return;
   setSessionMenu(false);
   openModels();
 }

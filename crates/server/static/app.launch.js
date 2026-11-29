@@ -4,10 +4,11 @@
 // каталога, которого на машине агента ещё нет.
 
 // Модель для новой сессии: у opencode — его список (провайдер/модель), у
-// Claude Code — алиасы, которые принимает `--model`. Значение можно выбрать
-// только из списка: подсказки открываются по клику, ищут по подстроке, а
-// недавние модели показываются первыми. Модель всегда явная: пустого пункта
-// «по умолчанию» нет, без выбора запуск не уходит.
+// Codex — идентификатор модели из каталога, у Claude Code — алиасы, которые
+// принимает `--model`. Значение можно выбрать только из списка: подсказки
+// открываются по клику, ищут по подстроке, а недавние модели показываются
+// первыми. Модель всегда явная: пустого пункта «по умолчанию» нет, без выбора
+// запуск не уходит.
 const launchModelSuggest = Suggest.attach($('launch-model'), {
   items: launchModelItems,
   // Клик по пустому полю тоже открывает весь список — иначе модель пришлось бы
@@ -54,7 +55,7 @@ let launchModelPrefill = '';
 
 // Параметры запуска выбранного компьютера; пустые строки — запусков не было.
 function launchPrefsOf(agent) {
-  return launchPrefs.get(agent) || { tool: '', claude: '', opencode: '' };
+  return launchPrefs.get(agent) || { tool: '', claude: '', opencode: '', codex: '' };
 }
 
 // Инструмент, которым запускали новую сессию на этом компьютере в прошлый раз.
@@ -67,9 +68,10 @@ function launchModelChoice(tool) {
   return launchPrefsOf($('launch-agent').value)[tool] || '';
 }
 
-// Значение поля модели: у Claude Code — алиас CLI, у opencode — «провайдер/модель».
+// Значение поля модели: у Claude Code и Codex — идентификатор, у opencode —
+// «провайдер/модель».
 function launchModelValue(tool, m) {
-  return tool === 'claude' ? m.id : `${m.provider}/${m.id}`;
+  return tool === 'opencode' ? `${m.provider}/${m.id}` : m.id;
 }
 
 function launchModelItems() {
@@ -81,7 +83,12 @@ function launchModelItems() {
     return {
       value,
       label: m.name || m.id,
-      hint: tool === 'claude' ? `claude --model ${m.id}` : value,
+      hint:
+        tool === 'claude'
+          ? `claude --model ${m.id}`
+          : tool === 'codex'
+            ? `codex -m ${m.id}`
+            : value,
       recent: recents.includes(value),
     };
   });
@@ -167,7 +174,9 @@ function syncLaunchModel() {
   $('launch-model').placeholder =
     tool === 'claude'
       ? 'Выберите модель из списка (например, sonnet)'
-      : 'Выберите модель из списка (провайдер/модель)';
+      : tool === 'codex'
+        ? 'Выберите модель из списка (например, gpt-6.1-sol)'
+        : 'Выберите модель из списка (провайдер/модель)';
   launchModelSuggest.close();
   requestLaunchModels();
 }
@@ -196,7 +205,7 @@ function openLaunch(prefill) {
   // Инструмент открытой сессии — самый вероятный выбор. Если сессии нет (на
   // телефоне её обычно и нет), берём тот, которым запускали здесь в прошлый
   // раз; пока агент не ответил, остаётся Claude Code — первый в списке.
-  launchToolPinned = Boolean(sameAgent && (cur.session.tool === 'claude' || cur.session.tool === 'opencode'));
+  launchToolPinned = Boolean(sameAgent && ['claude', 'opencode', 'codex'].includes(cur.session.tool));
   $('launch-tool').value = launchToolPinned ? cur.session.tool : launchToolChoice(agent) || 'claude';
   // Каталог проекта из плюсика, иначе каталог открытой сессии — самый вероятный
   // выбор, а без сессии самый свежий из списка.
@@ -364,7 +373,13 @@ function onLaunchResult(msg) {
     // каталоге бесполезно: окно могло остаться на вопросе про доверие.
     until: Date.now() + (msg.session ? 90000 : 20000),
   };
-  setHint(req.tool === 'claude' ? 'Открываем окно Claude Code…' : 'Открываем окно opencode…');
+  setHint(
+    req.tool === 'claude'
+      ? 'Открываем окно Claude Code…'
+      : req.tool === 'codex'
+        ? 'Открываем сессию Codex…'
+        : 'Открываем окно opencode…',
+  );
   checkPendingLaunch();
 }
 

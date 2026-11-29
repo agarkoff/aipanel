@@ -179,8 +179,8 @@ function renderHeader() {
   badge.title = limit ? limitHint(agent, session) : '';
   const busy = agent.online && ['busy', 'stalled'].includes(session.status);
   $('interrupt').hidden = !busy;
-  const target = session.tool === 'claude' ? 'opencode' : session.tool === 'opencode' ? 'claude' : null;
-  const targetName = target === 'claude' ? 'Claude Code' : 'opencode';
+  const target = nextTool(session.tool);
+  const targetName = target ? toolName(target) : '';
   $('handoff').hidden = !agent.online || !target;
   if (target) {
     $('handoff').querySelector('.label').textContent = `В ${targetName}`;
@@ -196,19 +196,19 @@ function renderHeader() {
   $('more').hidden = false;
   // Модель показывают и шапка, и панель под стрелкой; обе кнопки открывают
   // один список. У Claude Code менять модель сессии нельзя, поэтому там их нет.
-  const canModel = agent.online && session.tool === 'opencode';
+  const canModel = agent.online && (session.tool === 'opencode' || session.tool === 'codex');
   const modelName = session.model || '';
   $('model-btn').hidden = !canModel;
   $('model-btn').disabled = !canModel;
   $('model-btn-name').textContent = shortModel(modelName) || 'модель';
   $('model-btn').title = canModel
     ? `Модель: ${modelName || 'неизвестна'}. Нажмите, чтобы сменить`
-    : 'Смена модели есть только у сессий opencode';
+    : 'Смена модели есть только у сессий opencode и Codex';
   $('sm-model').textContent = modelName || 'неизвестна';
   $('sm-model-btn').disabled = !canModel;
   $('sm-model-btn').title = canModel
     ? 'Сменить модель сессии'
-    : 'Смена модели есть только у сессий opencode';
+    : 'Смена модели есть только у сессий opencode и Codex';
   renderLimits(agent, session);
   $('sm-id-text').textContent = sessionId(session.key);
   $('sm-handoff').hidden = $('handoff').hidden;

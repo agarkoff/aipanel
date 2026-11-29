@@ -341,6 +341,9 @@ trust_dirs = false
 
 [opencode]
 enabled = false
+
+[codex]
+enabled = false
 `,
     'utf8',
   );

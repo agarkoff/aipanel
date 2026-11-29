@@ -5,6 +5,7 @@ mod ask;
 mod attach;
 mod backend;
 mod claude;
+mod codex;
 mod config;
 mod dirs;
 mod drafts;
@@ -59,7 +60,9 @@ use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
 };
 
-use crate::{backend::Backend, claude::Claude, config::Config, opencode::OpenCode};
+use crate::{
+    backend::Backend, claude::Claude, codex::Codex, config::Config, opencode::OpenCode,
+};
 
 struct Agent {
     cfg: Config,
@@ -616,6 +619,7 @@ impl Agent {
                     tool: store.tool(),
                     claude: store.model("claude"),
                     opencode: store.model("opencode"),
+                    codex: store.model("codex"),
                 });
             }
             ServerMsg::Dirs { id, path } => {
@@ -1367,19 +1371,37 @@ impl Agent {
             .await
     }
 
-    /// ИИ-название копии: одна короткая генерация в opencode, без новой сессии
-    /// и без истории — только выделенный фрагмент. Не вышло — `None`, остаётся
-    /// название из текста.
-    async fn ai_title(&self, text: &str) -> Option<String> {
+    /// ИИ-название копии: одна короткая генерация, без новой сессии в списке.
+    /// Первым пробуем инструмент самой копии (`preferred`), затем остальные:
+    /// у opencode это stateless-запрос, у Codex — эфемерный поток. Не вышло —
+    /// `None`, остаётся название из текста. Общий срок — 8 секунд, чтобы
+    /// «Обсудить» не ждало дольше.
+    async fn ai_title(&self, text: &str, preferred: &str) -> Option<String> {
         if text.chars().count() < 3 {
             return None;
         }
-        let backend = self.tool("opencode").ok().filter(|b| b.enabled())?;
-        let raw = tokio::time::timeout(Duration::from_secs(8), backend.title(text))
-            .await
-            .ok()?
-            .ok()?;
-        clean_ai_title(&raw)
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut order = vec![preferred.to_owned()];
+        for tool in ["opencode", "codex"] {
+            if !order.iter().any(|t| t == tool) {
+                order.push(tool.to_owned());
+            }
+        }
+        for name in order {
+            let Some(backend) = self.tool(&name).ok().filter(|b| b.enabled()) else {
+                continue;
+            };
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            if let Ok(Ok(raw)) = tokio::time::timeout(left, backend.title(text)).await {
+                if let Some(title) = clean_ai_title(&raw) {
+                    return Some(title);
+                }
+            }
+        }
+        None
     }
 
     /// Копия сессии с выделенным текстом: инструмент копирует переписку сам, а
@@ -1390,7 +1412,7 @@ impl Agent {
     /// выделили текст в старом сообщении — копия кончается им, и спросить можно
     /// с того места, а не с конца сессии. Пусто — вся переписка.
     async fn spawn_session(
-        &self,
+        self: &Arc<Self>,
         session: &str,
         text: &str,
         until: Option<&str>,
@@ -1426,15 +1448,26 @@ impl Agent {
                     }
                 }
             }
-            // ИИ-название: одна короткая генерация, без новой сессии. Не вышло —
-            // остаётся название из выделенного текста.
-            if let Some(title) = self.ai_title(text).await {
-                if let Ok((_, sid)) = split_key(key) {
-                    if let Err(e) = backend.rename(sid, &title).await {
-                        util::log(&format!("spawn: ИИ-название не поставлено: {e}"));
-                    }
+            // ИИ-название — в фоне: «Обсудить» не должно ждать модель. Копия
+            // уже названа выделенным текстом, а модель поправит название, когда
+            // ответит; список обновится у панели сам.
+            let ai_text = text.to_owned();
+            let ai_tool = backend.tool().to_owned();
+            let ai_key = key.clone();
+            let me = Arc::clone(self);
+            tokio::spawn(async move {
+                let Some(title) = me.ai_title(&ai_text, &ai_tool).await else {
+                    return;
+                };
+                let Ok((backend, sid)) = me.session(&ai_key) else {
+                    return;
+                };
+                if let Err(e) = backend.rename(sid, &title).await {
+                    util::log(&format!("spawn: ИИ-название не поставлено: {e}"));
+                    return;
                 }
-            }
+                me.rescan.notify_one();
+            });
             let text: String = text.chars().take(MAX_DRAFT_TEXT).collect();
             if let Err(e) = self
                 .drafts
@@ -1999,6 +2032,7 @@ async fn run(cfg: Config) {
         backends: vec![
             Box::new(claude) as Box<dyn Backend>,
             Box::new(Arc::new(OpenCode::new(cfg.opencode.clone()))) as Box<dyn Backend>,
+            Box::new(Codex::new(cfg.codex.clone())) as Box<dyn Backend>,
         ],
         voice: voice::Voice::new(&cfg.voice),
         cfg,

@@ -68,6 +68,27 @@ max_sessions = 30
 #url = "http://127.0.0.1:4096"
 #password = ""
 
+[codex]
+# Сессии Codex CLI через его `codex app-server`: окон нет, панель говорит с
+# сервером Codex по stdio. Нужен установленный Codex CLI (десктопное приложение
+# тоже подходит: его CLI ищется в %LOCALAPPDATA%\OpenAI\Codex\bin).
+enabled = true
+# Программа Codex. Если её нет в PATH, ищется установка приложения.
+bin = "codex"
+# Каталог данных Codex (CODEX_HOME), если он не ~/.codex.
+#home = "C:\\Users\\me\\.codex"
+# Модель новой сессии. Пусто — модель по умолчанию из каталога Codex; модель из
+# его config.toml не берётся, потому что там бывает недоступная аккаунту.
+model = ""
+# Песочница Codex: "read-only", "workspace-write" (по умолчанию) или
+# "danger-full-access". На Windows песочница Codex требует рабочего окружения;
+# если команды падают с отказом доступа, проверьте её отдельно.
+sandbox = "workspace-write"
+# Когда Codex спрашивает разрешение: "on-request" (по умолчанию, карточки в
+# панели), "never" или "untrusted".
+approval = "on-request"
+max_sessions = 30
+
 [voice]
 # Голосовой ввод: запись из панели распознаётся на этой машине, модель — GigaAM v3.
 enabled = true

@@ -3414,6 +3414,7 @@ mod tests {
             tool: "opencode".into(),
             claude: "sonnet".into(),
             opencode: "prov/model".into(),
+            codex: "gpt-6".into(),
         };
         on_agent_msg(&app, "alice", "laptop", prefs.clone());
         assert!(

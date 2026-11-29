@@ -3,12 +3,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Описание одной сессии Claude Code или opencode.
+/// Описание одной сессии Claude Code, opencode или Codex.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
-    /// Уникальный ключ в пределах агента: `claude:<id>` или `opencode:<id>`.
+    /// Уникальный ключ в пределах агента: `claude:<id>`, `opencode:<id>` или `codex:<id>`.
     pub key: String,
-    /// `claude` или `opencode`.
+    /// `claude`, `opencode` или `codex`.
     pub tool: String,
     pub title: String,
     pub cwd: String,
@@ -174,9 +174,9 @@ fn is_false(v: &bool) -> bool {
 /// Лимиты подписки, которые агент проверяет на своей машине.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Limits {
-    /// `claude` или `opencode`.
+    /// `claude`, `opencode` или `codex`.
     pub tool: String,
-    /// Заголовок для панели: `Claude Code` или `OpenCode Go`.
+    /// Заголовок для панели: `Claude Code`, `OpenCode Go` или `Codex`.
     pub title: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub meters: Vec<Meter>,
@@ -454,7 +454,7 @@ pub struct GitState {
     pub sessions: Vec<String>,
 }
 
-/// Модель, доступная в сессии opencode. Панель показывает их списком по `/models`.
+/// Модель, доступная в сессии opencode или Codex. Панель показывает их списком по `/models`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelInfo {
     /// Провайдер: `opencode-go`, `openrouter`, `ollama`.
@@ -753,13 +753,15 @@ pub enum AgentMsg {
     /// Пустые поля — таких запусков ещё не было.
     LaunchState {
         id: String,
-        /// Последний выбранный инструмент: `claude` или `opencode`.
+        /// Последний выбранный инструмент: `claude`, `opencode` или `codex`.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         tool: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         claude: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         opencode: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        codex: String,
     },
     /// Содержимое каталога для дерева выбора папки в окне «Новая сессия».
     /// Пустой `path` — корни дерева (диски на Windows, `/` на остальных).
@@ -1827,7 +1829,7 @@ pub enum ServerMsg {
         id: String,
         session: String,
     },
-    /// Новая сессия: `tool` — `claude` или `opencode`, `cwd` — абсолютный путь,
+    /// Новая сессия: `tool` — `claude`, `opencode` или `codex`, `cwd` — абсолютный путь,
     /// `model` — выбранная модель (пусто — по умолчанию). `create` разрешает
     /// создать каталог, которого нет: панель спрашивает об этом после ответа
     /// «каталог не найден» и повторяет запуск с этим флагом.
@@ -1866,7 +1868,7 @@ pub enum ServerMsg {
         session: String,
         queue: String,
     },
-    /// Удалить сессию `session`: транскрипт Claude Code или сессию opencode.
+    /// Удалить сессию `session`: транскрипт Claude Code, сессию opencode или поток Codex.
     /// `close` — если сессия открыта или выполняется, сначала закрыть её
     /// (завершить процесс или окно), иначе удаление открытой сессии отклоняется.
     Delete {
@@ -1978,7 +1980,7 @@ pub enum ServerMsg {
         id: String,
         audio: String,
     },
-    /// Прислать модели, доступные сессии opencode `session`.
+    /// Прислать модели, доступные сессии `session` (opencode или Codex).
     Models {
         session: String,
     },

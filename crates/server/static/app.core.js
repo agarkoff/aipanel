@@ -106,6 +106,21 @@ const DELIVERY = {
 // инструмента, но вопрос к человеку не в этом — продолжать нечем до сброса.
 const LIMIT_STATUS = 'ждёт сброса лимита';
 
+// Названия инструментов и порядок переключения при продолжении сессии в
+// другом инструменте. Панель не знает, какие из них включены на машине: если
+// выбранный выключен, агент ответит ошибкой, и она будет видна в подсказке.
+const TOOL_NAMES = { claude: 'Claude Code', opencode: 'opencode', codex: 'Codex' };
+const TOOL_ORDER = ['claude', 'opencode', 'codex'];
+
+function toolName(tool) {
+  return TOOL_NAMES[tool] || tool;
+}
+
+function nextTool(tool) {
+  const i = TOOL_ORDER.indexOf(tool);
+  return i < 0 ? null : TOOL_ORDER[(i + 1) % TOOL_ORDER.length];
+}
+
 // Тратит ли сессия лимит инструмента: у opencode он относится только к моделям
 // подписки OpenCode Go, остальные модели её не расходуют. У Claude Code — всегда.
 function limitApplies(session) {

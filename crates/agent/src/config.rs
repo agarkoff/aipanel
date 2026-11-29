@@ -19,6 +19,7 @@ pub struct Config {
     pub terminal_window: String,
     pub claude: ClaudeCfg,
     pub opencode: OpenCodeCfg,
+    pub codex: CodexCfg,
     pub voice: VoiceCfg,
 }
 
@@ -65,6 +66,29 @@ pub struct OpenCodeCfg {
     pub password: Option<String>,
 }
 
+/// Codex CLI: сессии живут в его `app-server`, панель говорит с ним JSON-RPC
+/// по stdio — окон нет, как у opencode без окон.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CodexCfg {
+    pub enabled: bool,
+    /// Исполняемый файл Codex (`codex`). Если его нет в PATH, ищется установка
+    /// десктопного приложения: `%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe`.
+    pub bin: String,
+    /// Каталог данных Codex (`CODEX_HOME`), если он не по умолчанию (`~/.codex`).
+    pub home: Option<PathBuf>,
+    /// Модель по умолчанию: пусто — модель из каталога (`model/list`), которая
+    /// помечена как модель по умолчанию. Модель из `config.toml` Codex не берётся:
+    /// там бывает недоступная аккаунту.
+    pub model: String,
+    /// Песочница: `read-only`, `workspace-write` или `danger-full-access`.
+    pub sandbox: String,
+    /// Когда Codex спрашивает разрешение: `on-request`, `never` или `untrusted`.
+    pub approval: String,
+    /// Не больше стольких сессий в списке.
+    pub max_sessions: usize,
+}
+
 /// Голосовой ввод: запись из панели распознаётся на этой машине (GigaAM v3).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -93,6 +117,7 @@ impl Default for Config {
             terminal_window: "tab".into(),
             claude: ClaudeCfg::default(),
             opencode: OpenCodeCfg::default(),
+            codex: CodexCfg::default(),
             voice: VoiceCfg::default(),
         }
     }
@@ -123,6 +148,20 @@ impl Default for OpenCodeCfg {
             max_sessions: 30,
             url: None,
             password: None,
+        }
+    }
+}
+
+impl Default for CodexCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            bin: "codex".into(),
+            home: None,
+            model: String::new(),
+            sandbox: "workspace-write".into(),
+            approval: "on-request".into(),
+            max_sessions: 30,
         }
     }
 }
@@ -221,6 +260,8 @@ impl Config {
             return Err("server must start with ws:// or wss://".into());
         }
         cfg.terminal_window = terminal_window(&cfg.terminal_window)?.to_owned();
+        cfg.codex.sandbox = codex_sandbox(&cfg.codex.sandbox)?.to_owned();
+        cfg.codex.approval = codex_approval(&cfg.codex.approval)?.to_owned();
         Ok(cfg)
     }
 
@@ -238,6 +279,32 @@ fn terminal_window(value: &str) -> Result<&'static str, String> {
         "window" | "new" => Ok("window"),
         other => Err(format!(
             "terminal_window: ожидается \"tab\" или \"window\", получено \"{other}\""
+        )),
+    }
+}
+
+/// Песочница Codex: те же значения, что у CLI (`-s`).
+fn codex_sandbox(value: &str) -> Result<&'static str, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "workspace-write" => Ok("workspace-write"),
+        "read-only" => Ok("read-only"),
+        "danger-full-access" => Ok("danger-full-access"),
+        other => Err(format!(
+            "codex.sandbox: ожидается \"read-only\", \"workspace-write\" или \
+             \"danger-full-access\", получено \"{other}\""
+        )),
+    }
+}
+
+/// Когда Codex спрашивает разрешение: значения `-a` у CLI.
+fn codex_approval(value: &str) -> Result<&'static str, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "on-request" => Ok("on-request"),
+        "never" => Ok("never"),
+        "untrusted" => Ok("untrusted"),
+        other => Err(format!(
+            "codex.approval: ожидается \"on-request\", \"never\" или \"untrusted\", \
+             получено \"{other}\""
         )),
     }
 }
@@ -265,5 +332,26 @@ mod tests {
     #[test]
     fn opencode_works_without_windows_by_default() {
         assert!(!Config::default().opencode.windows);
+    }
+
+    #[test]
+    fn codex_defaults_are_safe() {
+        let cfg = Config::default().codex;
+        assert!(cfg.enabled);
+        assert_eq!(cfg.bin, "codex");
+        assert_eq!(cfg.sandbox, "workspace-write");
+        assert_eq!(cfg.approval, "on-request");
+        // Модель не задана: берётся каталожная по умолчанию, а не из config.toml Codex.
+        assert!(cfg.model.is_empty());
+    }
+
+    #[test]
+    fn codex_values_are_checked() {
+        assert_eq!(codex_sandbox("").unwrap(), "workspace-write");
+        assert_eq!(codex_sandbox("Read-Only").unwrap(), "read-only");
+        assert!(codex_sandbox("danger").is_err());
+        assert_eq!(codex_approval("").unwrap(), "on-request");
+        assert_eq!(codex_approval("NEVER").unwrap(), "never");
+        assert!(codex_approval("always").is_err());
     }
 }
