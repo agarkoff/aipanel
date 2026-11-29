@@ -1460,8 +1460,12 @@ function diffUnifiedRow(row, lang) {
   // Номер строки в новом файле: по нему клик по имени ищет определение в
   // текущей рабочей копии, а не в патче.
   line.dataset.line = String(row.newNo || row.oldNo || '');
-  line.append(el('span', 'code-num', row.oldNo ? String(row.oldNo) : ''));
-  line.append(el('span', 'code-num', row.newNo ? String(row.newNo) : ''));
+  // Номера старого и нового файла прилипают к левому краю вместе: порознь они
+  // при горизонтальной прокрутке наезжали бы друг на друга.
+  const nums = el('span', 'diff-nums');
+  nums.append(el('span', 'code-num', row.oldNo ? String(row.oldNo) : ''));
+  nums.append(el('span', 'code-num', row.newNo ? String(row.newNo) : ''));
+  line.append(nums);
   line.append(el('span', 'diff-sign', row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' '));
   const text = el('span', 'code-text');
   text.append(diffToken(row.text, lang));
@@ -1501,10 +1505,14 @@ function diffPairs(rows) {
   return out;
 }
 
-function diffSide(line, lang) {
+function diffSide(line, lang, right) {
   const side = el('div', line ? `diff-side diff-${line.kind}` : 'diff-side');
   if (line) side.dataset.line = String(line.newNo || line.oldNo || '');
-  side.append(el('span', 'code-num', line ? String(line.oldNo || line.newNo || '') : ''));
+  // Колонка слева — старый файл, справа — новый. У неизменённой строки номера
+  // расходятся на число добавленных выше, поэтому номер берётся со своей
+  // стороны: иначе правая колонка отстаёт от своих же добавленных строк.
+  const no = line ? (right ? line.newNo : line.oldNo) : 0;
+  side.append(el('span', 'code-num', no ? String(no) : ''));
   const text = el('span', 'code-text');
   if (line) text.append(diffToken(line.text, lang));
   side.append(text);
@@ -1515,7 +1523,7 @@ function diffSplitRow(row, lang) {
   if (row.kind === 'hunk') return el('div', 'diff-hunk', row.text);
   if (row.kind === 'meta') return el('div', 'diff-meta', row.text);
   const pair = el('div', 'diff-pair');
-  pair.append(diffSide(row.left, lang), diffSide(row.right, lang));
+  pair.append(diffSide(row.left, lang, false), diffSide(row.right, lang, true));
   return pair;
 }
 

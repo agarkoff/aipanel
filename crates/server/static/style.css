@@ -1396,6 +1396,18 @@ input, textarea, select {
 .diff-del { background: var(--diff-del); }
 .diff-sign { flex: none; width: 12px; text-align: center; user-select: none; color: var(--muted); }
 .diff-code .code-num { min-width: 34px; }
+/* Два номера диффа прилипают к левому краю одной колонкой: по отдельности
+   каждый вставал бы на left: 0, и при горизонтальной прокрутке новый номер
+   накрывал бы старый. */
+.diff-nums {
+  flex: none;
+  display: flex;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg);
+}
+.diff-nums .code-num { position: static; background: none; }
 .diff-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .diff-side { display: flex; min-width: 0; overflow: hidden; }
 .diff-side + .diff-side { border-left: 1px solid var(--line); }

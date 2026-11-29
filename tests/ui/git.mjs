@@ -227,8 +227,12 @@ const stub = `
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
   const details = ${JSON.stringify(DETAILS)};
-  // Патч для вкладки диффа: одна изменённая строка в файле.
-  const DIFF = '@@ -1,3 +1,3 @@\\n line1\\n-old line\\n+new line\\n line3\\n';
+  // Патч для вкладки диффа: заменённая строка и удаление. Удаление нужно, чтобы
+  // в side-by-side номер неизменённой строки в старой и новой колонках
+  // расходился — иначе перепутанные колонки незаметны. Длинная добавленная
+  // строка нужна для горизонтальной прокрутки: по ней проверяются липкие номера.
+  const DIFF = '@@ -1,4 +1,3 @@\\n line1\\n-old line\\n-old line2\\n+new line ' +
+    'x'.repeat(200) + '\\n line3\\n';
   // Длинная история для проверки порций: 250 коммитов, порядок — от новых.
   const longHash = (i) => 'e' + String(i).padStart(39, '0');
   const long = Array.from({ length: 250 }, (_, i) => ({
@@ -305,7 +309,7 @@ const stub = `
           definitions: msg.name === 'line1'
             ? [{ path: 'crates/server/static/app.git.js', line: 1, column: 1, name: 'line1', kind: 'function', changed: true }]
             : msg.name === 'line3'
-              ? [{ path: 'crates/server/static/app.git.js', line: 4, column: 1, name: 'line3', kind: 'function', changed: true }]
+              ? [{ path: 'crates/server/static/app.git.js', line: 6, column: 1, name: 'line3', kind: 'function', changed: true }]
               : [],
           error: null,
         });
@@ -956,7 +960,7 @@ try {
   check('строки с именем и хешем над патчем нет', diff.metaHidden && diff.meta === '', diff);
   check(
     'вкладка диффа: номера строк, добавление и удаление',
-    diff.hunk === 1 && diff.added === 1 && diff.removed === 1 && diff.numbers.includes('2'),
+    diff.hunk === 1 && diff.added === 1 && diff.removed === 2 && diff.numbers.includes('2'),
     diff,
   );
   check(
@@ -970,6 +974,27 @@ try {
     diff.modes,
   );
 
+  // Горизонтальная прокрутка: номера старого и нового файла липнут к левому
+  // краю парой — второй не наезжает на первый.
+  const sticky = await evaluate(`(() => {
+    const box = document.getElementById('file-body');
+    const code = box.querySelector('.diff-code');
+    code.scrollLeft = 120;
+    const line = box.querySelector('.code-line.diff-add');
+    const nums = [...line.querySelectorAll('.code-num')].map((n) =>
+      Math.round(n.getBoundingClientRect().left),
+    );
+    const left = Math.round(code.getBoundingClientRect().left);
+    const scrolled = code.scrollLeft;
+    code.scrollLeft = 0;
+    return { nums, left, scrolled };
+  })()`);
+  check(
+    'у прокрученного диффа номера липнут парой, а не друг на друге',
+    sticky.scrolled > 0 && sticky.nums[0] === sticky.left && sticky.nums[1] > sticky.nums[0] + 10,
+    sticky,
+  );
+
   await evaluate(`document.querySelectorAll('#file-modes .diff-mode-btn')[1].click()`);
   await sleep(150);
   const splitView = await evaluate(`(() => {
@@ -978,6 +1003,9 @@ try {
       pairs: body.querySelectorAll('.diff-pair').length,
       sides: body.querySelectorAll('.diff-side').length,
       lines: [...body.querySelectorAll('.diff-side')].map((s) => s.dataset.line || ''),
+      nums: [...body.querySelectorAll('.diff-pair')].map((p) =>
+        [...p.querySelectorAll('.diff-side')].map((s) => s.querySelector('.code-num').textContent),
+      ),
       split: body.querySelector('.diff-code')?.classList.contains('diff-split'),
       modes: [...document.querySelectorAll('#file-modes .diff-mode-btn')].map(
         (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
@@ -993,6 +1021,11 @@ try {
     'у колонок side-by-side тоже есть номер строки',
     splitView.lines.some((line) => line !== ''),
     splitView.lines,
+  );
+  check(
+    'side-by-side: справа у неизменённой строки номер нового файла',
+    JSON.stringify(splitView.nums[splitView.nums.length - 1]) === JSON.stringify(['4', '3']),
+    splitView.nums,
   );
   check(
     'переключатель отметил side-by-side',
@@ -1075,8 +1108,8 @@ try {
     'строки нет в патче — в той же вкладке подгрузился полный файл',
     loaded.tab === 'app.git.js · HEAD' &&
       loaded.hunk === 0 &&
-      loaded.text.includes('fn line4') &&
-      loaded.line === 4 &&
+      loaded.text.includes('fn line6') &&
+      loaded.line === 6 &&
       loaded.tabs === 2,
     loaded,
   );
