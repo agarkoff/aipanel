@@ -926,7 +926,8 @@ input, textarea, select {
 .badge.waiting { border-color: var(--wait); color: var(--wait); }
 .badge.limit { border-color: var(--limit); color: var(--limit); }
 
-/* Закреплённое сообщение: полоса под шапкой, нажатие ведёт к нему в ленте. */
+/* Закреплённое сообщение: полоса внутри вкладки «Сессия», под полосой вкладок;
+   нажатие ведёт к нему в ленте. */
 .pin {
   flex: none;
   display: flex;
