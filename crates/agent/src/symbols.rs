@@ -3,7 +3,8 @@
 //!
 //! Разбор настоящий (AST), а не поиск по тексту: грамматики языков — готовые
 //! крейты tree-sitter (`tree-sitter-rust`, `tree-sitter-kotlin-ng`,
-//! `tree-sitter-java`, `tree-sitter-javascript`, `tree-sitter-typescript`),
+//! `tree-sitter-java`, `tree-sitter-javascript`, `tree-sitter-typescript`,
+//! `tree-sitter-go`, `tree-sitter-python`, `tree-sitter-c`, `tree-sitter-cpp`),
 //! здесь только таблица «узел → род объявления». Версии грамматик закреплены
 //! в `Cargo.lock`: новые конструкции языка, которых грамматика ещё не знает,
 //! дают узел ERROR, но остальной файл разбирается, поэтому определения в нём
@@ -567,6 +568,8 @@ enum Lang {
     Tsx,
     Go,
     Python,
+    C,
+    Cpp,
 }
 
 fn lang_of(path: &Path) -> Option<(Lang, Language)> {
@@ -580,6 +583,11 @@ fn lang_of(path: &Path) -> Option<(Lang, Language)> {
         "tsx" => (Lang::Tsx, tree_sitter_typescript::LANGUAGE_TSX.into()),
         "go" => (Lang::Go, tree_sitter_go::LANGUAGE.into()),
         "py" | "pyi" => (Lang::Python, tree_sitter_python::LANGUAGE.into()),
+        "c" => (Lang::C, tree_sitter_c::LANGUAGE.into()),
+        // Заголовок `.h` бывает и у C, и у C++: грамматика C++ понимает
+        // объявления C, поэтому общий заголовок разбирается ею.
+        "h" | "cpp" | "cc" | "cxx" | "c++" | "hpp" | "hh" | "hxx" | "h++" | "ipp" | "tpp"
+        | "inl" | "ixx" | "cppm" => (Lang::Cpp, tree_sitter_cpp::LANGUAGE.into()),
         _ => return None,
     };
     Some(pair)
@@ -749,7 +757,82 @@ fn definition_of(node: Node, lang: Lang) -> Option<(Node, &'static str)> {
             "class_definition" => name_node(node).map(|n| (n, "class")),
             _ => None,
         },
+        Lang::C | Lang::Cpp => match kind {
+            "function_definition" => node
+                .child_by_field_name("declarator")
+                .and_then(declarator_name)
+                .map(|n| (n, c_callable_kind(n))),
+            // `struct Foo;` без тела — упоминание типа, а не его объявление.
+            "struct_specifier" => c_type_definition(node, "struct"),
+            "union_specifier" => c_type_definition(node, "union"),
+            "enum_specifier" => c_type_definition(node, "enum"),
+            "class_specifier" => c_type_definition(node, "class"),
+            "enumerator" => name_node(node).map(|n| (n, "variant")),
+            "preproc_def" | "preproc_function_def" => name_node(node).map(|n| (n, "macro")),
+            "namespace_definition" => name_node(node).map(|n| (n, "module")),
+            "alias_declaration" => name_node(node).map(|n| (n, "type")),
+            "type_parameter_declaration" => first_ident(node).map(|n| (n, "type")),
+            _ => None,
+        },
     }
+}
+
+/// Имя типа C/C++ только у объявления с телом: `struct Point { … }` да,
+/// `struct Point *p` — нет.
+fn c_type_definition<'a>(node: Node<'a>, kind: &'static str) -> Option<(Node<'a>, &'static str)> {
+    node.child_by_field_name("body")?;
+    name_node(node).map(|n| (n, kind))
+}
+
+/// Имя внутри декларатора C/C++: `*p`, `(*cb)(int)`, `Foo::run`, `~Foo`.
+fn declarator_name(node: Node) -> Option<Node> {
+    match node.kind() {
+        "identifier" | "type_identifier" | "field_identifier" => Some(node),
+        "qualified_identifier" => node.child_by_field_name("name").and_then(declarator_name),
+        "template_function" => node.child_by_field_name("name"),
+        "destructor_name" => node.named_child(0),
+        "parenthesized_declarator" => node.named_child(0).and_then(declarator_name),
+        _ => node.child_by_field_name("declarator").and_then(declarator_name),
+    }
+}
+
+/// Декларатор описывает функцию, а не переменную. `int (*cb)(int)` — указатель
+/// на функцию (скобки вокруг указателя), `int *foo(int)` — функция.
+fn declarator_is_function(node: Node) -> bool {
+    match node.kind() {
+        "function_declarator" => node
+            .child_by_field_name("declarator")
+            .is_some_and(|inner| !declarator_is_pointer_wrapped(inner)),
+        "init_declarator" | "pointer_declarator" | "reference_declarator" | "array_declarator" => {
+            node.child_by_field_name("declarator")
+                .is_some_and(declarator_is_function)
+        }
+        _ => false,
+    }
+}
+
+fn declarator_is_pointer_wrapped(node: Node) -> bool {
+    matches!(node.kind(), "parenthesized_declarator" | "pointer_declarator")
+}
+
+/// Функция в теле класса или структуры, а также `Foo::bar` — метод.
+fn c_callable_kind(name: Node) -> &'static str {
+    let mut cur = name.parent();
+    while let Some(parent) = cur {
+        match parent.kind() {
+            "qualified_identifier"
+            | "class_specifier"
+            | "struct_specifier"
+            | "union_specifier" => return "method",
+            "translation_unit"
+            | "namespace_definition"
+            | "declaration_list"
+            | "linkage_specification" => return "function",
+            _ => {}
+        }
+        cur = parent.parent();
+    }
+    "function"
 }
 
 fn push_def(out: &mut Vec<RawDef>, node: Node, decl: Node, src: &[u8], kind: &'static str) {
@@ -810,6 +893,18 @@ fn is_scope(kind: &str) -> bool {
             | "arrow_function"
             | "closure_expression"
             | "lambda_expression"
+            // C/C++
+            | "translation_unit"
+            | "compound_statement"
+            | "function_definition"
+            | "class_specifier"
+            | "struct_specifier"
+            | "union_specifier"
+            | "enum_specifier"
+            | "namespace_definition"
+            | "linkage_specification"
+            | "for_statement"
+            | "for_range_loop"
     )
 }
 
@@ -953,6 +1048,46 @@ fn collect(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut FileData) {
             _ => {}
         }
     }
+    if matches!(lang, Lang::C | Lang::Cpp) {
+        match node.kind() {
+            // `int x, *y;` — деклараторов в объявлении бывает несколько, а имя
+            // спрятано в указателях, массивах и скобках.
+            "declaration" | "field_declaration" => {
+                let field = node.kind() == "field_declaration";
+                let mut cursor = node.walk();
+                for declarator in node.children_by_field_name("declarator", &mut cursor) {
+                    c_bindings(declarator, node, src, field, &mut out.defs);
+                }
+            }
+            "parameter_declaration"
+            | "optional_parameter_declaration"
+            | "variadic_parameter_declaration" => {
+                if let Some(name) = node
+                    .child_by_field_name("declarator")
+                    .and_then(declarator_name)
+                {
+                    push_def(&mut out.defs, name, node, src, "parameter");
+                }
+            }
+            // `typedef int A, *B;`
+            "type_definition" => {
+                let mut cursor = node.walk();
+                for declarator in node.children_by_field_name("declarator", &mut cursor) {
+                    if let Some(name) = declarator_name(declarator) {
+                        push_def(&mut out.defs, name, node, src, "type");
+                    }
+                }
+            }
+            // `for (int x : items)`.
+            "for_range_loop" => {
+                if let Some(name) = node.child_by_field_name("declarator").and_then(declarator_name)
+                {
+                    push_def(&mut out.defs, name, node, src, "variable");
+                }
+            }
+            _ => {}
+        }
+    }
     collect_imports(node, lang, src, rel, &mut out.imports);
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
@@ -1002,6 +1137,32 @@ fn go_bindings(node: Node, decl: Node, src: &[u8], out: &mut Vec<RawDef>) {
         }
         _ => {}
     }
+}
+
+/// Объявление C/C++: поле структуры или класса, переменная, прототип функции.
+/// Указатель на функцию остаётся переменной, функция в классе — методом.
+fn c_bindings(declarator: Node, decl: Node, src: &[u8], field: bool, out: &mut Vec<RawDef>) {
+    // `auto [id, name] = row;`
+    if declarator.kind() == "structured_binding_declarator" {
+        let mut cursor = declarator.walk();
+        for child in declarator.named_children(&mut cursor) {
+            if child.kind() == "identifier" {
+                push_def(out, child, decl, src, "variable");
+            }
+        }
+        return;
+    }
+    let Some(name) = declarator_name(declarator) else {
+        return;
+    };
+    let kind = if declarator_is_function(declarator) {
+        c_callable_kind(name)
+    } else if field {
+        "field"
+    } else {
+        "variable"
+    };
+    push_def(out, name, decl, src, kind);
 }
 
 /// Привязки Python: `x = …`, `a, b = …`, `with … as f`, `for x in …`.
@@ -1098,6 +1259,7 @@ fn collect_imports(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut Impo
         Lang::Js | Lang::Ts | Lang::Tsx => kind == "import_statement",
         Lang::Go => kind == "import_spec",
         Lang::Python => matches!(kind, "import_statement" | "import_from_statement"),
+        Lang::C | Lang::Cpp => kind == "preproc_include",
     };
     if !is_import {
         return;
@@ -1111,6 +1273,10 @@ fn collect_imports(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut Impo
             python_import(node, src, rel, out);
             return;
         }
+        Lang::C | Lang::Cpp => {
+            c_include(node, src, rel, out);
+            return;
+        }
         _ => {}
     }
     let Ok(text) = node.utf8_text(src) else {
@@ -1120,7 +1286,7 @@ fn collect_imports(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut Impo
         Lang::Rust => rust_use(text, rel, out),
         Lang::Kotlin | Lang::Java => dotted_import(text, out),
         Lang::Js | Lang::Ts | Lang::Tsx => js_import(node, src, rel, out),
-        Lang::Go | Lang::Python => {}
+        Lang::Go | Lang::Python | Lang::C | Lang::Cpp => {}
     }
 }
 
@@ -1374,6 +1540,71 @@ fn module_candidates(dir: &str, segments: &[String]) -> Vec<String> {
         out.push(format!("{path}/mod.rs"));
     }
     out
+}
+
+/// `#include "util.h"`: заголовок рядом с файлом и от корня проекта.
+/// Угловые скобки — системный заголовок, в проекте его не ищем.
+fn c_include(node: Node, src: &[u8], rel: &str, out: &mut Imports) {
+    let Some(path) = node.child_by_field_name("path") else {
+        return;
+    };
+    if path.kind() != "string_literal" {
+        return;
+    }
+    let Ok(raw) = path.utf8_text(src) else {
+        return;
+    };
+    let spec = raw.trim().trim_matches('"').replace('\\', "/");
+    if spec.is_empty() {
+        return;
+    }
+    for candidate in include_candidates(rel, &spec) {
+        out.files.insert(candidate);
+    }
+    // `util.h` → `util`: так одноимённые `util.c` и `util.h` идут первыми.
+    let file = spec.rsplit('/').next().unwrap_or(&spec);
+    let stem = file.split('.').next().unwrap_or("");
+    if is_ident(stem) {
+        out.names.insert(stem.to_owned());
+    }
+}
+
+/// Пути заголовка: рядом с файлом (`src/util.h`) и от корня проекта
+/// (`#include "src/util.h"`).
+fn include_candidates(rel: &str, spec: &str) -> Vec<String> {
+    let dir = rel.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let mut out = Vec::new();
+    if let Some(joined) = join_relative(dir, spec) {
+        out.push(joined);
+    }
+    // `../include/util.h` от корня не считается: он ведёт за пределы проекта.
+    if !spec.split('/').any(|part| part == "..") {
+        let root = spec.strip_prefix("./").unwrap_or(spec);
+        if !root.is_empty() {
+            out.push(root.to_owned());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn join_relative(dir: &str, spec: &str) -> Option<String> {
+    let mut parts: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
+    for segment in spec.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
+    }
 }
 
 /// `'./lib'` рядом с файлом → `src/lib.ts`, `src/lib.tsx`, …, `src/lib/index.ts`.
@@ -1653,6 +1884,8 @@ mod tests {
             Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Lang::Go => tree_sitter_go::LANGUAGE.into(),
             Lang::Python => tree_sitter_python::LANGUAGE.into(),
+            Lang::C => tree_sitter_c::LANGUAGE.into(),
+            Lang::Cpp => tree_sitter_cpp::LANGUAGE.into(),
         };
         let data = parse_source(code, lang, &language, "src/main.rs");
         data.defs
@@ -1668,6 +1901,8 @@ mod tests {
             Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Lang::Go => tree_sitter_go::LANGUAGE.into(),
             Lang::Python => tree_sitter_python::LANGUAGE.into(),
+            Lang::C => tree_sitter_c::LANGUAGE.into(),
+            Lang::Cpp => tree_sitter_cpp::LANGUAGE.into(),
         };
         let mut parser = Parser::new();
         parser.set_language(&language).unwrap();
@@ -1815,6 +2050,56 @@ mod tests {
     }
 
     #[test]
+    fn c_definitions_are_found() {
+        let got = parse(
+            Lang::C,
+            "#include \"util.h\"\n\n#define MAX(a, b) ((a) > (b) ? (a) : (b))\n\ntypedef struct Point { int x; int y; } Point;\ntypedef int (*Callback)(int);\n\nenum Color { RED, GREEN };\n\nstatic int helper(int value) {\n    int total = value * 2;\n    return total;\n}\n\nint main(void) {\n    Point p = { .x = 1, .y = 2 };\n    for (int i = 0; i < 3; i++) { total += i; }\n    return helper(p.x);\n}\n",
+        );
+        let names = names(&got);
+        assert!(names.contains(&("MAX".into(), "macro", 3)), "{names:?}");
+        assert!(names.contains(&("Point".into(), "struct", 5)), "{names:?}");
+        assert!(names.contains(&("Point".into(), "type", 5)), "{names:?}");
+        assert!(names.contains(&("x".into(), "field", 5)), "{names:?}");
+        assert!(names.contains(&("y".into(), "field", 5)), "{names:?}");
+        assert!(names.contains(&("Callback".into(), "type", 6)), "{names:?}");
+        assert!(names.contains(&("Color".into(), "enum", 8)), "{names:?}");
+        assert!(names.contains(&("RED".into(), "variant", 8)), "{names:?}");
+        assert!(names.contains(&("GREEN".into(), "variant", 8)), "{names:?}");
+        assert!(names.contains(&("helper".into(), "function", 10)), "{names:?}");
+        assert!(names.contains(&("value".into(), "parameter", 10)), "{names:?}");
+        assert!(names.contains(&("total".into(), "variable", 11)), "{names:?}");
+        assert!(names.contains(&("main".into(), "function", 15)), "{names:?}");
+        assert!(names.contains(&("p".into(), "variable", 16)), "{names:?}");
+        assert!(names.contains(&("i".into(), "variable", 17)), "{names:?}");
+    }
+
+    #[test]
+    fn cpp_definitions_are_found() {
+        let got = parse(
+            Lang::Cpp,
+            "#include \"shape.h\"\n\nnamespace demo {\nclass Shape {\npublic:\n    int sides = 0;\n    virtual double area() const = 0;\n    void reset(int value) { sides = value; }\n};\n\nstruct Point { int x; int y; };\n\nenum class Color { Red, Green };\n\ndouble Shape::measure() const { return area() * 2; }\n\ntemplate <typename T>\nT twice(T value) { return value * 2; }\n\nusing Alias = Point;\n}\n",
+        );
+        let names = names(&got);
+        assert!(names.contains(&("demo".into(), "module", 3)), "{names:?}");
+        assert!(names.contains(&("Shape".into(), "class", 4)), "{names:?}");
+        assert!(names.contains(&("sides".into(), "field", 6)), "{names:?}");
+        assert!(names.contains(&("area".into(), "method", 7)), "{names:?}");
+        assert!(names.contains(&("reset".into(), "method", 8)), "{names:?}");
+        assert!(names.contains(&("value".into(), "parameter", 8)), "{names:?}");
+        assert!(names.contains(&("Point".into(), "struct", 11)), "{names:?}");
+        assert!(names.contains(&("x".into(), "field", 11)), "{names:?}");
+        assert!(names.contains(&("y".into(), "field", 11)), "{names:?}");
+        assert!(names.contains(&("Color".into(), "enum", 13)), "{names:?}");
+        assert!(names.contains(&("Red".into(), "variant", 13)), "{names:?}");
+        assert!(names.contains(&("Green".into(), "variant", 13)), "{names:?}");
+        assert!(names.contains(&("measure".into(), "method", 15)), "{names:?}");
+        assert!(names.contains(&("T".into(), "type", 17)), "{names:?}");
+        assert!(names.contains(&("twice".into(), "function", 18)), "{names:?}");
+        assert!(names.contains(&("value".into(), "parameter", 18)), "{names:?}");
+        assert!(names.contains(&("Alias".into(), "type", 20)), "{names:?}");
+    }
+
+    #[test]
     fn modern_samples_parse_without_errors() {
         assert_clean(
             Lang::Rust,
@@ -1843,6 +2128,14 @@ mod tests {
         assert_clean(
             Lang::Python,
             "import asyncio\nfrom typing import Iterable\n\nclass Repo:\n    def __init__(self, items: Iterable[int]) -> None:\n        self.items = list(items)\n\n    async def load(self) -> list[int]:\n        await asyncio.sleep(0)\n        return [x * 2 for x in self.items]\n\n\ndef top(a: int, b: int = 3, *args, **kwargs) -> int:\n    match a:\n        case 1:\n            return b\n        case _:\n            return 0\n",
+        );
+        assert_clean(
+            Lang::C,
+            "#include <stdio.h>\n#define MIN(a, b) ((a) < (b) ? (a) : (b))\n\ntypedef struct Point { int x; int y; } Point;\n\nstatic int add(int a, int b) { return a + b; }\n\nint main(void) {\n    Point p = { .x = 1, .y = 2 };\n    int values[] = { 1, 2, 3 };\n    for (int i = 0; i < 3; i++) { p.x = add(p.x, values[i]); }\n    printf(\"%d\\n\", p.x);\n    return 0;\n}\n",
+        );
+        assert_clean(
+            Lang::Cpp,
+            "#include <iostream>\n#include <vector>\n\nnamespace demo {\ntemplate <typename T>\nclass Box {\npublic:\n    explicit Box(T value) : value_(value) {}\n    ~Box() = default;\n    T get() const noexcept { return value_; }\nprivate:\n    T value_;\n};\n\nstruct Point { int x = 0; int y = 0; };\n\nenum class Color { Red, Green };\n\ntemplate <typename T>\nT twice(T value) { return value * 2; }\n\nusing Alias = Point;\n\nvoid run(const std::vector<int>& items) {\n    for (const int item : items) { std::cout << item; }\n    auto fn = [](int a, int b) { return a + b; };\n    auto point = Point{ .x = 1, .y = 2 };\n    auto [first, second] = std::pair{1, 2};\n    std::cout << twice(point.x) + fn(first, second);\n}\n}\n",
         );
     }
 
@@ -1937,6 +2230,43 @@ mod tests {
         assert_eq!(got.len(), 1, "чужое объявление не показываем: {got:?}");
         assert_eq!(got[0].path, "src/lib.ts", "импорт первым: {got:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn c_include_goes_first() {
+        let dir = temp_dir("cinclude");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/util.h"),
+            "int compute(int value);\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("src/util.c"), "int compute(int value) { return value; }\n").unwrap();
+        std::fs::write(
+            dir.join("src/other.h"),
+            "int compute(int value);\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/main.c"),
+            "#include \"util.h\"\n\nint main(void) { return compute(1); }\n",
+        )
+        .unwrap();
+        let index = Index::default();
+        let got = index
+            .find(dir.to_str().unwrap(), "src/main.c", "compute", Place { line: 3, column: 0, member: false })
+            .unwrap();
+        assert!(got.iter().all(|d| d.path != "src/other.h"), "чужой заголовок не показываем: {got:?}");
+        assert_eq!(got[0].path, "src/util.h", "заголовок из include первым: {got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn header_is_parsed_as_cpp() {
+        assert!(matches!(lang_of(Path::new("src/a.h")), Some((Lang::Cpp, _))));
+        assert!(matches!(lang_of(Path::new("src/a.c")), Some((Lang::C, _))));
+        assert!(matches!(lang_of(Path::new("src/a.cpp")), Some((Lang::Cpp, _))));
+        assert!(matches!(lang_of(Path::new("src/a.hpp")), Some((Lang::Cpp, _))));
     }
 
     #[test]
