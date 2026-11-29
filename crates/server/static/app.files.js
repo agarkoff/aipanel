@@ -23,6 +23,8 @@ const filesPanel = {
   shown: false,
   pinned: false,
   open: false,
+  width: 0, // ширина панели; 0 — по умолчанию
+  dragging: false, // тянут левый край панели
   expanded: new Set(),
   nodes: new Map(), // путь -> { entries, error, loading, timer }
   reqs: new Map(), // id команды -> { path, timer }
@@ -79,6 +81,84 @@ function filesCoversFeed() {
   return filesPanel.shown && !filesColumn();
 }
 
+// Ширина панели: 0 — по умолчанию из стилей. Сохранённая ширина не должна
+// оставить ленте меньше ~360 точек, а панели — места для дерева.
+function filesWidthBounds() {
+  const wrap = document.querySelector('.feed-wrap');
+  const room = Math.max(0, (wrap ? wrap.clientWidth : 0) - 360);
+  return { min: 180, max: Math.max(180, Math.min(640, room)) };
+}
+
+function applyFilesWidth(width) {
+  let value = Number(width) > 0 ? Math.min(Math.round(Number(width)), 2000) : 0;
+  const box = $('files-view');
+  const phone = window.matchMedia('(max-width: 760px)').matches;
+  if (value && filesPanel.shown) {
+    const { min, max } = filesWidthBounds();
+    value = Math.min(max, Math.max(min, value));
+  }
+  filesPanel.width = value;
+  if (value && !phone) box.style.width = `${value}px`;
+  else box.style.width = '';
+  syncFilesSplit();
+}
+
+// Разделитель ширины виден только на компьютере: на телефоне панель занимает
+// весь блок ленты и своего края не имеет.
+function syncFilesSplit() {
+  const split = $('files-resize');
+  const shown = filesPanel.shown && !window.matchMedia('(max-width: 760px)').matches;
+  split.hidden = !shown;
+  if (shown) {
+    split.setAttribute(
+      'aria-valuenow',
+      String(Math.round($('files-view').getBoundingClientRect().width)),
+    );
+  }
+}
+
+function setFilesWidth(width, save) {
+  const { min, max } = filesWidthBounds();
+  filesPanel.width = Math.round(Math.min(max, Math.max(min, width)));
+  $('files-view').style.width = `${filesPanel.width}px`;
+  syncFilesSplit();
+  if (save) saveFilesState();
+}
+
+// Ширина тянется мышью за левый край: тянем влево — панель шире.
+function startFilesResize(e) {
+  if (e.button !== 0) return;
+  const box = $('files-view');
+  if (box.hidden) return;
+  e.preventDefault();
+  filesPanel.dragging = true;
+  $('files-resize').classList.add('dragging');
+  document.body.classList.add('files-resizing');
+  const startX = e.clientX;
+  const startWidth = box.getBoundingClientRect().width;
+  const move = (ev) => setFilesWidth(startWidth - (ev.clientX - startX), false);
+  const done = () => {
+    filesPanel.dragging = false;
+    $('files-resize').classList.remove('dragging');
+    document.body.classList.remove('files-resizing');
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', done);
+    document.removeEventListener('pointercancel', done);
+    saveFilesState();
+  };
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', done);
+  document.addEventListener('pointercancel', done);
+}
+
+// С клавиатуры то же самое: стрелка влево — шире, вправо — уже.
+function onFilesResizeKey(e) {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  const width = $('files-view').getBoundingClientRect().width;
+  setFilesWidth(width + (e.key === 'ArrowLeft' ? 24 : -24), true);
+}
+
 function filesStateOf(agentName) {
   const agent = agents.find((a) => a.name === agentName);
   return agent && agent.files ? agent.files : null;
@@ -105,6 +185,9 @@ function applyFilesAgents() {
   filesPanel.stateAgent = selected.agent;
   filesPanel.synced = true;
   filesPanel.pinned = Boolean(state.pinned);
+  // Ширину панели помнит агент: панель стоит одинаково во всех браузерах.
+  // Пока тянут край, чужим значением её не перебиваем.
+  if (!filesPanel.dragging) applyFilesWidth(state.width || 0);
   if (first) {
     filesPanel.open = Boolean(state.open);
     if (filesPanel.open && wideScreen()) showFilesPanel(false);
@@ -120,6 +203,7 @@ function saveFilesState() {
     t: 'files_state_set',
     open: filesPanel.open,
     pinned: filesPanel.pinned,
+    width: filesPanel.width,
   });
 }
 
@@ -282,6 +366,8 @@ function syncFilesLayout() {
   $('app').classList.toggle('file-open', Boolean(fileTab));
   // Закреплённая колонка ленту не закрывает: закреп сообщения в ней остаётся.
   $('app').classList.toggle('files-cover', filesCoversFeed());
+  // Сохранённая ширина не должна оставить ленте ноль места после смены окна.
+  applyFilesWidth(filesPanel.width);
 }
 
 // Сессия открыта или сменилась: у неё свой каталог и своё дерево.
@@ -1886,6 +1972,14 @@ $('files-close').addEventListener('click', () => hideFilesPanel(true));
 $('files-back').addEventListener('click', () => hideFilesPanel(true));
 $('files-pin').addEventListener('click', toggleFilesPin);
 $('files-refresh').addEventListener('click', refreshFilesTree);
+// Ширину панели тянут за левый край; двойной щелчок возвращает ширину по
+// умолчанию, стрелки на разделителе — по 24 точки.
+$('files-resize').addEventListener('pointerdown', startFilesResize);
+$('files-resize').addEventListener('keydown', onFilesResizeKey);
+$('files-resize').addEventListener('dblclick', () => {
+  applyFilesWidth(0);
+  saveFilesState();
+});
 $('file-back').addEventListener('click', () => {
   activateSessionTab();
   // Кнопка вернула к ленте — фокус уходит к вкладке сессии, а не в пустоту.

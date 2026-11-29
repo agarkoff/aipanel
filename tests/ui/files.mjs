@@ -89,7 +89,7 @@ const TEXT = {
 const stub = `
 (() => {
   const sent = [];
-  const state = { open: false, pinned: false };
+  const state = { open: false, pinned: false, width: 0 };
   let sessions = [];
   const trees = ${JSON.stringify(TREES)};
   const texts = ${JSON.stringify(TEXT)};
@@ -143,6 +143,7 @@ const stub = `
       } else if (msg.t === 'files_state_set') {
         state.open = msg.open;
         state.pinned = msg.pinned;
+        if (typeof msg.width === 'number') state.width = msg.width;
         this.emitAgents();
       } else if (msg.t === 'file_icons') {
         window.__icons.push(msg.keys);
@@ -156,7 +157,7 @@ const stub = `
         t: 'agents',
         agents: [{
           name: 'pc', online: true, os: 'windows', version: '19.22.0',
-          limits: [], pins: [], closed: [], files: { open: state.open, pinned: state.pinned },
+          limits: [], pins: [], closed: [], files: { open: state.open, pinned: state.pinned, width: state.width },
           sessions,
         }],
       });
@@ -698,13 +699,63 @@ try {
       pressed: document.getElementById('files-pin').getAttribute('aria-pressed'),
     };
   })()`);
-  check('закреп делает панель колонкой', pinned.position === 'static' && pinned.width === 300, pinned);
+  check('закреп делает панель колонкой', pinned.position !== 'absolute' && pinned.width === 300, pinned);
   check('закреп отмечен на кнопке', pinned.pressed === 'true', pinned);
   check(
     'состояние панели сохраняется у агента',
     JSON.stringify(pinned.sent.at(-1)) === JSON.stringify([true, true]),
     pinned.sent,
   );
+
+  // Ширину панели тянут за левый край; двойной щелчок возвращает по умолчанию.
+  const split = await evaluate(`(() => {
+    const s = document.getElementById('files-resize');
+    return { hidden: s.hidden, width: Math.round(s.getBoundingClientRect().width), cursor: getComputedStyle(s).cursor };
+  })()`);
+  check(
+    'левый край панели файлов — разделитель ширины',
+    !split.hidden && split.width >= 5 && split.cursor === 'col-resize',
+    split,
+  );
+
+  const dragged = await evaluate(`(() => {
+    const s = document.getElementById('files-resize');
+    const box = document.getElementById('files-view');
+    const r = s.getBoundingClientRect();
+    const before = Math.round(box.getBoundingClientRect().width);
+    s.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: r.left + 3 }));
+    document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left - 57 }));
+    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    return {
+      before,
+      after: Math.round(box.getBoundingClientRect().width),
+      saved: window.__sent.filter((m) => m.t === 'files_state_set').map((m) => m.width),
+    };
+  })()`);
+  check('ширина панели тянется мышью', dragged.after - dragged.before >= 50, dragged);
+  check('новая ширина ушла агенту', dragged.saved.includes(dragged.after), dragged);
+
+  const restoredWidth = await evaluate(`(() => {
+    window.__state.width = 340;
+    window.__socket.emitAgents();
+    return Math.round(document.getElementById('files-view').getBoundingClientRect().width);
+  })()`);
+  check('ширина из состояния агента применяется', restoredWidth === 340, restoredWidth);
+
+  const keyed = await evaluate(`(() => {
+    const s = document.getElementById('files-resize');
+    const box = document.getElementById('files-view');
+    const before = Math.round(box.getBoundingClientRect().width);
+    s.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    return { before, after: Math.round(box.getBoundingClientRect().width) };
+  })()`);
+  check('стрелка влево расширяет панель', keyed.after === keyed.before + 24, keyed);
+
+  const resetWidth = await evaluate(`(() => {
+    document.getElementById('files-resize').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    return document.getElementById('files-view').style.width;
+  })()`);
+  check('двойной щелчок возвращает ширину по умолчанию', resetWidth === '', resetWidth);
 
   // Закрытие панели: и закреп, и открытость уходят агенту.
   await evaluate(`document.getElementById('files-close').click()`);
@@ -744,6 +795,10 @@ try {
   })()`);
   check('на телефоне панель во всю ширину ленты', phone.width === phone.wrap, phone);
   check('на телефоне закрепа нет, а возврат есть', phone.pin === 'none' && phone.back !== 'none', phone);
+  check(
+    'на телефоне ширина панели не тянется',
+    await evaluate(`document.getElementById('files-resize').hidden`),
+  );
   check('строка дерева компактна и попадает под палец', phone.row >= 27 && phone.row <= 30, phone);
 
   await clickRow('#files-tree .tree-row', 'README.md');

@@ -607,10 +607,11 @@ impl Agent {
                 session,
                 open,
                 width,
+                height,
             } => {
                 let saved = {
                     let mut store = self.git.lock().unwrap();
-                    store.set(&session, open, width)
+                    store.set(&session, open, width, height)
                 };
                 match saved {
                     Ok(true) => {

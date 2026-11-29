@@ -206,6 +206,10 @@ pub mod state {
         open: bool,
         #[serde(default)]
         pinned: bool,
+        /// Ширина панели; 0 — по умолчанию. Старые файлы без поля читаются
+        /// как 0.
+        #[serde(default)]
+        width: u32,
     }
 
     pub struct Store {
@@ -237,6 +241,7 @@ pub mod state {
             FilesState {
                 open: file.open,
                 pinned: file.pinned,
+                width: file.width,
             }
         }
 
@@ -244,11 +249,13 @@ pub mod state {
         /// на каждое нажатие, а диск должен отдыхать.
         pub fn set(&mut self, state: FilesState) -> Result<bool, String> {
             let mut file = self.read();
-            if state.open == file.open && state.pinned == file.pinned {
+            let width = state.width.min(aipanel_proto::MAX_FILES_WIDTH);
+            if state.open == file.open && state.pinned == file.pinned && width == file.width {
                 return Ok(false);
             }
             file.open = state.open;
             file.pinned = state.pinned;
+            file.width = width;
             self.save(&file)?;
             Ok(true)
         }
@@ -453,36 +460,59 @@ mod tests {
         assert!(store
             .set(FilesState {
                 open: true,
-                pinned: true
+                pinned: true,
+                width: 360
             })
             .unwrap());
         // Ничего не изменилось — файл повторно не пишется.
         assert!(!store
             .set(FilesState {
                 open: true,
-                pinned: true
+                pinned: true,
+                width: 360
             })
             .unwrap());
         assert_eq!(
             state::Store::at(path.clone()).state(),
             FilesState {
                 open: true,
-                pinned: true
+                pinned: true,
+                width: 360
             }
         );
         store
             .set(FilesState {
                 open: true,
                 pinned: false,
+                width: 360,
             })
             .unwrap();
         assert_eq!(
             state::Store::at(path.clone()).state(),
             FilesState {
                 open: true,
-                pinned: false
+                pinned: false,
+                width: 360
             }
         );
+        // Мусор из чужого браузера не раздувает файл состояния.
+        store
+            .set(FilesState {
+                open: true,
+                pinned: false,
+                width: u32::MAX,
+            })
+            .unwrap();
+        assert_eq!(store.state().width, aipanel_proto::MAX_FILES_WIDTH);
+        // Ширина без открытости тоже сохраняется, 0 — снова по умолчанию.
+        store
+            .set(FilesState {
+                open: false,
+                pinned: false,
+                width: 0,
+            })
+            .unwrap();
+        assert_eq!(state::Store::at(path.clone()).state(), FilesState::default());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

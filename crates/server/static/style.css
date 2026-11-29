@@ -1088,6 +1088,35 @@ input, textarea, select {
   box-shadow: -10px 0 30px rgba(0, 0, 0, .14);
 }
 .files-view[hidden] { display: none; }
+/* Разделитель ширины: на левом краю панели, тянется мышью. */
+.files-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  z-index: 4;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.files-resize[hidden] { display: none; }
+.files-resize::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: var(--line);
+}
+.files-resize:hover::after,
+.files-resize.dragging::after,
+.files-resize:focus-visible::after {
+  width: 2px;
+  background: var(--accent);
+}
+.files-resize:focus-visible { outline: none; }
+body.files-resizing { cursor: col-resize; user-select: none; }
 .files-head {
   flex: none;
   display: flex;
@@ -1426,7 +1455,7 @@ input, textarea, select {
   .feed-wrap.files-pinned .feed-main { min-width: 0; }
   .feed-wrap.files-pinned #feed { min-width: 0; }
   .feed-wrap.files-pinned .files-view {
-    position: static;
+    position: relative;
     inset: auto;
     flex: none;
     width: 300px;
@@ -1544,6 +1573,36 @@ input, textarea, select {
 }
 .git-split:focus-visible { outline: none; }
 body.git-resizing { cursor: col-resize; user-select: none; }
+/* Разделитель высоты: на верхнем краю панели, тянется мышью. */
+.git-view { position: relative; }
+.git-resize {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  height: 8px;
+  cursor: row-resize;
+  touch-action: none;
+}
+.git-resize[hidden] { display: none; }
+.git-resize::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--line);
+}
+.git-resize:hover::after,
+.git-resize.dragging::after,
+.git-resize:focus-visible::after {
+  height: 2px;
+  background: var(--accent);
+}
+.git-resize:focus-visible { outline: none; }
+body.git-height-resizing { cursor: row-resize; user-select: none; }
 .git-detail {
   flex: none;
   display: flex;
@@ -1840,6 +1899,7 @@ body.git-resizing { cursor: col-resize; user-select: none; }
 @media (max-width: 760px) {
   .files-btn { width: 40px; height: 40px; }
   .files-view { left: 0; width: auto; border-left: 0; box-shadow: none; }
+  .files-resize { display: none; }
   .files-head { padding: 4px 8px; }
   .files-back { display: inline-flex; width: 40px; height: 40px; }
   .files-back svg { width: 18px; height: 18px; }
@@ -1878,6 +1938,7 @@ body.git-resizing { cursor: col-resize; user-select: none; }
   .git-detail-back { display: inline-flex; width: 36px; height: 36px; }
   .git-detail-body { padding: 10px 12px 12px; }
   .git-split { display: none; }
+  .git-resize { display: none; }
   .git-dir-row { padding: 2px 0 2px calc(var(--depth, 0) * 12px); font-size: 12.5px; }
   .git-file { padding: 4px 10px 4px calc(18px + var(--depth, 0) * 12px); font-size: 12.5px; }
   /* Граф на телефоне узкий (дорожки по 9 точек), но нарисован: по нему видно

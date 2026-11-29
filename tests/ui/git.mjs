@@ -226,7 +226,7 @@ const DETAILS = Object.fromEntries(
 const stub = `
 (() => {
   const sent = [];
-  const state = { width: 0, sessions: [] };
+  const state = { width: 0, height: 0, sessions: [] };
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
   const details = ${JSON.stringify(DETAILS)};
@@ -320,6 +320,7 @@ const stub = `
         state.sessions = state.sessions.filter((key) => key !== msg.session);
         if (msg.open) state.sessions.push(msg.session);
         if (typeof msg.width === 'number') state.width = msg.width;
+        if (typeof msg.height === 'number') state.height = msg.height;
         this.emitAgents();
       }
     }
@@ -331,7 +332,7 @@ const stub = `
         agents: [{
           name: 'pc', online: true, os: 'windows', version: '19.28.0',
           limits: [], pins: [], closed: [],
-          git: { width: state.width, sessions: state.sessions },
+          git: { width: state.width, height: state.height, sessions: state.sessions },
           sessions,
         }],
       });
@@ -1289,6 +1290,56 @@ try {
   })()`);
   check('двойной щелчок возвращает ширину по умолчанию', reset === '', reset);
 
+  // Высоту панели тянут за верхний край; двойной щелчок возвращает по умолчанию.
+  const top = await evaluate(`(() => {
+    const s = document.getElementById('git-resize');
+    return { hidden: s.hidden, height: Math.round(s.getBoundingClientRect().height), cursor: getComputedStyle(s).cursor };
+  })()`);
+  check(
+    'верх панели Git — разделитель высоты',
+    !top.hidden && top.height >= 5 && top.cursor === 'row-resize',
+    top,
+  );
+
+  const raised = await evaluate(`(() => {
+    const s = document.getElementById('git-resize');
+    const box = document.getElementById('git-view');
+    const r = s.getBoundingClientRect();
+    const before = Math.round(box.getBoundingClientRect().height);
+    s.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientY: r.top + 3 }));
+    document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientY: r.top - 57 }));
+    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    return {
+      before,
+      after: Math.round(box.getBoundingClientRect().height),
+      saved: window.__sent.filter((m) => m.t === 'git_state_set').map((m) => m.height),
+    };
+  })()`);
+  check('высота панели тянется вверх', raised.after - raised.before >= 50, raised);
+  check('новая высота ушла агенту', raised.saved.includes(raised.after), raised);
+
+  const restoredHeight = await evaluate(`(() => {
+    window.__state.height = 250;
+    window.__socket.emitAgents();
+    return Math.round(document.getElementById('git-view').getBoundingClientRect().height);
+  })()`);
+  check('высота из состояния агента применяется', restoredHeight === 250, restoredHeight);
+
+  const keyedHeight = await evaluate(`(() => {
+    const s = document.getElementById('git-resize');
+    const box = document.getElementById('git-view');
+    const before = Math.round(box.getBoundingClientRect().height);
+    s.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    return { before, after: Math.round(box.getBoundingClientRect().height) };
+  })()`);
+  check('стрелка вверх увеличивает высоту панели', keyedHeight.after === keyedHeight.before + 24, keyedHeight);
+
+  const resetHeight = await evaluate(`(() => {
+    document.getElementById('git-resize').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    return document.getElementById('git-view').style.height;
+  })()`);
+  check('двойной щелчок возвращает высоту по умолчанию', resetHeight === '', resetHeight);
+
   // Строки стали ниже: одна строка истории — около 23 точек, не 27.
   check('строка истории стала ниже', line.height <= 26, line);
 
@@ -1522,6 +1573,10 @@ try {
   check(
     'на телефоне разделителя ширины нет',
     await evaluate(`document.getElementById('git-split').hidden`),
+  );
+  check(
+    'на телефоне высота панели не тянется',
+    await evaluate(`document.getElementById('git-resize').hidden`),
   );
   // Граф на телефоне не пропадает: дорожки узкие (9 точек), но видны.
   const phoneGraph = await evaluate(`(() => {

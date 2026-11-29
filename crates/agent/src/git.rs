@@ -684,6 +684,9 @@ pub mod state {
         /// читаются как 0.
         #[serde(default)]
         width: u32,
+        /// Высота самой панели; 0 — по умолчанию.
+        #[serde(default)]
+        height: u32,
         /// Ключи сессий, у которых панель Git открыта. У каждой сессии своя
         /// панель: переключение не тащит её на соседнюю.
         #[serde(default)]
@@ -718,15 +721,23 @@ pub mod state {
             let file = self.read();
             GitState {
                 width: file.width,
+                height: file.height,
                 sessions: file.sessions,
             }
         }
 
-        /// Открыть или закрыть панель у сессии `session` и запомнить ширину.
-        /// Неизменённое состояние не пишется: панель шлёт его на каждое
-        /// нажатие, а диск должен отдыхать.
-        pub fn set(&mut self, session: &str, open: bool, width: u32) -> Result<bool, String> {
+        /// Открыть или закрыть панель у сессии `session` и запомнить ширину
+        /// подробностей и высоту панели. Неизменённое состояние не пишется:
+        /// панель шлёт его на каждое нажатие, а диск должен отдыхать.
+        pub fn set(
+            &mut self,
+            session: &str,
+            open: bool,
+            width: u32,
+            height: u32,
+        ) -> Result<bool, String> {
             let width = width.min(aipanel_proto::MAX_GIT_WIDTH);
+            let height = height.min(aipanel_proto::MAX_GIT_HEIGHT);
             let mut file = self.read();
             let mut sessions = file.sessions.clone();
             sessions.retain(|s| s != session);
@@ -738,11 +749,12 @@ pub mod state {
                 let extra = sessions.len() - aipanel_proto::MAX_GIT_SESSIONS;
                 sessions.drain(0..extra);
             }
-            if sessions == file.sessions && width == file.width {
+            if sessions == file.sessions && width == file.width && height == file.height {
                 return Ok(false);
             }
             file.sessions = sessions;
             file.width = width;
+            file.height = height;
             self.save(&file)?;
             Ok(true)
         }
@@ -934,30 +946,32 @@ mod tests {
         let path = project("state").join("git.json");
         let mut store = state::Store::at(path.clone());
         assert_eq!(store.state(), GitState::default());
-        assert!(store.set("claude:a", true, 320).unwrap());
+        assert!(store.set("claude:a", true, 320, 260).unwrap());
         // Повтор того же — диск не трогаем.
-        assert!(!store.set("claude:a", true, 320).unwrap());
+        assert!(!store.set("claude:a", true, 320, 260).unwrap());
         assert_eq!(
             state::Store::at(path.clone()).state(),
             GitState {
                 width: 320,
+                height: 260,
                 sessions: vec!["claude:a".into()],
             }
         );
         // Панель у каждой сессии своя: вторая открывается, первая остаётся.
-        assert!(store.set("claude:b", true, 320).unwrap());
+        assert!(store.set("claude:b", true, 320, 260).unwrap());
         assert_eq!(store.state().sessions, ["claude:a", "claude:b"]);
         // Закрыли у первой — у второй панель остаётся открытой.
-        assert!(store.set("claude:a", false, 320).unwrap());
+        assert!(store.set("claude:a", false, 320, 260).unwrap());
         assert_eq!(store.state().sessions, ["claude:b"]);
         // Удалённая сессия уходит из состояния.
         assert!(store.remove_session("claude:b").unwrap());
         assert!(store.state().sessions.is_empty());
         // Мусор из чужого браузера не раздувает файл состояния.
-        assert!(store.set("claude:a", true, u32::MAX).unwrap());
+        assert!(store.set("claude:a", true, u32::MAX, u32::MAX).unwrap());
         assert_eq!(store.state().width, aipanel_proto::MAX_GIT_WIDTH);
+        assert_eq!(store.state().height, aipanel_proto::MAX_GIT_HEIGHT);
         // Ширина без открытости тоже сохраняется, 0 — снова по умолчанию.
-        assert!(store.set("claude:a", false, 0).unwrap());
+        assert!(store.set("claude:a", false, 0, 0).unwrap());
         assert_eq!(state::Store::at(path.clone()).state(), GitState::default());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

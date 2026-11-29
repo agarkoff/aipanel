@@ -729,6 +729,7 @@ mod tests {
             BrowserMsg::FilesStateSet {
                 open: true,
                 pinned: true,
+                width: 360,
             },
         );
         // Панель видит своё состояние сразу: следующее обновление списка агентов
@@ -737,10 +738,12 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
         assert_eq!(json["agents"][0]["files"]["open"], true);
         assert_eq!(json["agents"][0]["files"]["pinned"], true);
+        assert_eq!(json["agents"][0]["files"]["width"], 360);
         // Диск есть только у агента: состояние уходит ему на хранение.
         match arx.try_recv().unwrap() {
             ServerMsg::FilesStateSet { state } => {
                 assert!(state.open && state.pinned);
+                assert_eq!(state.width, 360);
             }
             other => panic!("{other:?}"),
         }
@@ -781,6 +784,7 @@ mod tests {
                 session: "claude:s1".into(),
                 open: true,
                 width: 320,
+                height: 260,
             },
         );
         // Панель видит своё состояние сразу: следующее обновление списка
@@ -788,6 +792,7 @@ mod tests {
         let sent = brx.try_recv().expect("нет рассылки браузерам");
         let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
         assert_eq!(json["agents"][0]["git"]["width"], 320);
+        assert_eq!(json["agents"][0]["git"]["height"], 260);
         assert_eq!(json["agents"][0]["git"]["sessions"][0], "claude:s1");
         // Диск есть только у агента: состояние уходит ему на хранение.
         match arx.try_recv().unwrap() {
@@ -795,10 +800,12 @@ mod tests {
                 session,
                 open,
                 width,
+                height,
             } => {
                 assert_eq!(session, "claude:s1");
                 assert!(open);
                 assert_eq!(width, 320);
+                assert_eq!(height, 260);
             }
             other => panic!("{other:?}"),
         }
@@ -812,6 +819,7 @@ mod tests {
                 session: "claude:s2".into(),
                 open: true,
                 width: 320,
+                height: 260,
             },
         );
         let _ = brx.try_recv();
@@ -823,6 +831,7 @@ mod tests {
                 session: "claude:s1".into(),
                 open: false,
                 width: 320,
+                height: 260,
             },
         );
         let sent = brx.try_recv().unwrap();

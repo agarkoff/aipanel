@@ -73,6 +73,8 @@ const gitPanel = {
   detailPending: new Map(),
   prefetchTimer: null,
   dragging: false, // тянут разделитель ширины
+  panelHeight: 0, // высота панели; 0 — по умолчанию
+  heightDragging: false, // тянут верхний край панели
   collapsed: new Set(), // свёрнутые папки дерева файлов (полные пути)
   fileSelected: '', // выделенный файл в дереве подробностей (путь)
 };
@@ -100,9 +102,11 @@ function applyGitAgents() {
   if (!selected) return;
   const state = gitStateOf(selected.agent);
   if (!state) return;
-  // Ширину панели подробностей помнит агент: панель стоит одинаково во всех
-  // браузерах. Пока тянут разделитель, чужим значением её не перебиваем.
+  // Ширину панели подробностей и высоту самой панели помнит агент: панель
+  // стоит одинаково во всех браузерах. Пока тянут край, чужим значением её не
+  // перебиваем.
   if (!gitPanel.dragging) applyGitWidth(state.width || 0);
+  if (!gitPanel.heightDragging) applyGitHeight(state.height || 0);
   const cur = current();
   const repo = Boolean(cur && cur.session.repo);
   const sessions = Array.isArray(state.sessions) ? state.sessions : [];
@@ -128,6 +132,7 @@ function saveGitState() {
     t: 'git_state_set',
     open: gitPanel.shown,
     width: gitPanel.detailWidth,
+    height: gitPanel.panelHeight,
     session: selected.session,
   });
 }
@@ -169,6 +174,78 @@ function gitWidthBounds() {
   const main = document.querySelector('.git-main');
   const room = Math.max(0, main.clientWidth - 420);
   return { min: 200, max: Math.max(200, Math.min(720, room)) };
+}
+
+// Высота панели: 0 — по умолчанию из стилей. Сохранённая высота не должна
+// оставить ленте меньше ~240 точек, а самой панели — место для шапки и строки.
+function gitHeightBounds() {
+  const max = Math.max(140, Math.min(640, window.innerHeight - 240));
+  return { min: 140, max };
+}
+
+function applyGitHeight(height) {
+  let value = Number(height) > 0 ? Math.min(Math.round(Number(height)), 2000) : 0;
+  const box = $('git-view');
+  const phone = window.matchMedia('(max-width: 760px)').matches;
+  if (value && !box.hidden) {
+    const { min, max } = gitHeightBounds();
+    value = Math.min(max, Math.max(min, value));
+  }
+  gitPanel.panelHeight = value;
+  if (value && !phone) box.style.height = `${value}px`;
+  else box.style.height = '';
+  syncGitResize();
+}
+
+// Разделитель высоты виден только на компьютере: на телефоне панель занимает
+// свою долю экрана и край не тянется.
+function syncGitResize() {
+  const split = $('git-resize');
+  const shown = !$('git-view').hidden && !window.matchMedia('(max-width: 760px)').matches;
+  split.hidden = !shown;
+  if (shown) split.setAttribute('aria-valuenow', String(Math.round($('git-view').getBoundingClientRect().height)));
+}
+
+function setGitHeight(height, save) {
+  const { min, max } = gitHeightBounds();
+  gitPanel.panelHeight = Math.round(Math.min(max, Math.max(min, height)));
+  $('git-view').style.height = `${gitPanel.panelHeight}px`;
+  syncGitResize();
+  if (save) saveGitState();
+}
+
+// Высота тянется мышью за верхний край: тянем вверх — панель выше.
+function startGitPanelResize(e) {
+  if (e.button !== 0) return;
+  const box = $('git-view');
+  if (box.hidden) return;
+  e.preventDefault();
+  gitPanel.heightDragging = true;
+  $('git-resize').classList.add('dragging');
+  document.body.classList.add('git-height-resizing');
+  const startY = e.clientY;
+  const startHeight = box.getBoundingClientRect().height;
+  const move = (ev) => setGitHeight(startHeight - (ev.clientY - startY), false);
+  const done = () => {
+    gitPanel.heightDragging = false;
+    $('git-resize').classList.remove('dragging');
+    document.body.classList.remove('git-height-resizing');
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', done);
+    document.removeEventListener('pointercancel', done);
+    saveGitState();
+  };
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', done);
+  document.addEventListener('pointercancel', done);
+}
+
+// С клавиатуры то же самое: стрелка вверх — выше, вниз — ниже.
+function onGitResizeKey(e) {
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  e.preventDefault();
+  const height = $('git-view').getBoundingClientRect().height;
+  setGitHeight(height + (e.key === 'ArrowUp' ? 24 : -24), true);
 }
 
 function setGitWidth(width, save) {
@@ -252,8 +329,11 @@ function showGitPanel(sync) {
   gitPanel.shown = true;
   $('git-view').hidden = false;
   // Ширину могли сохранить на широком экране: здесь она не должна оставить
-  // списку ноль места.
+  // списку ноль места. То же с высотой: на узком экране лента не должна
+  // остаться без места.
   if (gitPanel.detailWidth) setGitWidth(gitPanel.detailWidth, false);
+  if (gitPanel.panelHeight) setGitHeight(gitPanel.panelHeight, false);
+  syncGitResize();
   syncGitButton();
   // Открытие панели — повод прочитать историю заново: пока её не показывали,
   // в репозитории могли появиться коммиты.
@@ -269,6 +349,7 @@ function hideGitPanel(sync) {
   gitPanel.detailOpen = false;
   renderGitDetail();
   $('git-view').hidden = true;
+  syncGitResize();
   syncGitButton();
   if (sync) saveGitState();
 }
@@ -1423,6 +1504,14 @@ $('git-split').addEventListener('dblclick', () => {
   applyGitWidth(0);
   saveGitState();
 });
+// Высоту панели тянут за верхний край; двойной щелчок возвращает высоту по
+// умолчанию.
+$('git-resize').addEventListener('pointerdown', startGitPanelResize);
+$('git-resize').addEventListener('keydown', onGitResizeKey);
+$('git-resize').addEventListener('dblclick', () => {
+  applyGitHeight(0);
+  saveGitState();
+});
 // На телефоне подробности накрывают список: сначала возврат к истории.
 $('git-detail-back').addEventListener('click', () => {
   gitPanel.detailOpen = false;
@@ -1433,6 +1522,8 @@ $('git-detail-back').addEventListener('click', () => {
 window.addEventListener('resize', () => {
   if (!gitPanel.shown) return;
   if (gitPanel.detailWidth) setGitWidth(gitPanel.detailWidth, false);
+  if (gitPanel.panelHeight) setGitHeight(gitPanel.panelHeight, false);
+  syncGitResize();
   renderGitDetail();
 });
 // Дорожки графа на телефоне уже: при переходе через границу перерисовываем

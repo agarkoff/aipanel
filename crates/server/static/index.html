@@ -221,6 +221,9 @@
            она выезжает поверх ленты и убирается, когда файл открыли; с
            закрепом стоит отдельной колонкой справа. -->
       <aside id="files-view" class="files-view" role="region" aria-label="Файлы проекта" hidden>
+        <!-- Разделитель: ширину панели тянут мышью за левый край, с клавиатуры
+             меняют стрелками; двойной щелчок возвращает ширину по умолчанию. -->
+        <div id="files-resize" class="files-resize" role="separator" aria-orientation="vertical" aria-label="Изменить ширину панели файлов" tabindex="0" hidden></div>
         <header class="files-head">
           <button id="files-back" class="files-back" type="button" aria-label="К сессии" title="К сессии">
             <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -265,6 +268,9 @@
     <!-- Панель Git: история коммитов внизу, как окно Git в IDEA. Открывается
          кнопкой в шапке, состояние помнит агент (`git.json`). -->
     <section id="git-view" class="git-view" role="region" aria-label="Git" hidden>
+      <!-- Разделитель: высоту панели тянут мышью за верхний край, с клавиатуры
+           меняют стрелками; двойной щелчок возвращает высоту по умолчанию. -->
+      <div id="git-resize" class="git-resize" role="separator" aria-orientation="horizontal" aria-label="Изменить высоту панели Git" tabindex="0" hidden></div>
       <header class="git-head">
         <div class="git-titles">
           <span class="git-title">Git</span>
