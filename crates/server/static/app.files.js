@@ -260,8 +260,9 @@ function renderFilesPin() {
   pin.setAttribute('aria-label', pin.title);
 }
 
-// Шапка панели: ветка с dashed-подчёркиванием и адрес origin. Если веток нет
-// (не репозиторий или список ещё не пришёл), показываем «машина · каталог».
+// Шапка панели: ветка с dashed-подчёркиванием и адрес удалённого (origin, а
+// без него — первого). Если веток нет (не репозиторий или список ещё не
+// пришёл), показываем «машина · каталог».
 function renderFilesHead() {
   const chip = $('files-branch');
   const remote = $('files-remote');

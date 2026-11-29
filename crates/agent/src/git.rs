@@ -354,14 +354,36 @@ pub fn grep_name(cwd: &str, hash: &str, name: &str) -> Vec<String> {    if cwd.t
     }
 }
 
-/// Ветки репозитория и адрес `origin`: имя, кончик, текущая ли и удалённая.
+/// Адрес `origin`, а без него — первого удалённого: remote в репозитории может
+/// зваться иначе (`upstream`), и адрес в шапке панели не должен пропадать.
+/// Имя в командную строку приходит из `git remote`, поэтому в кавычки не берётся.
+fn remote_url(cwd: &str) -> String {
+    let list = git(cwd, &["remote"]).unwrap_or_default();
+    let names: Vec<&str> = list
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    let chosen = names
+        .iter()
+        .copied()
+        .find(|name| *name == "origin")
+        .or_else(|| names.first().copied());
+    let Some(name) = chosen else {
+        return String::new();
+    };
+    git(cwd, &["remote", "get-url", name])
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// Ветки репозитория и адрес (`origin`, а без него первого): имя, кончик,
+/// текущая ли и удалённая.
 pub fn list_branches(cwd: &str) -> (String, Vec<BranchInfo>) {
     if cwd.trim().is_empty() {
         return (String::new(), Vec::new());
     }
-    let remote = git(cwd, &["remote", "get-url", "origin"])
-        .map(|text| text.trim().to_owned())
-        .unwrap_or_default();
+    let remote = remote_url(cwd);
     let out = git(
         cwd,
         &[
@@ -1547,6 +1569,41 @@ mod tests {
         assert!(current.hash.len() >= 7, "{current:?}");
         let feature = branches.iter().find(|b| b.name == "feature").unwrap();
         assert!(!feature.current);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Remote может зваться не `origin` (`upstream`): адрес в шапке панели
+    /// берётся у первого из `git remote`, а `origin` остаётся в приоритете.
+    #[test]
+    fn remote_url_falls_back_to_first_remote() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // без git проверять нечего
+        }
+        let base = project("remote-first");
+        let cwd = base.to_str().unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(cwd)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", cwd)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(&["init", "-q", "-b", "master"]);
+        run(&["remote", "add", "upstream", "https://example.com/up.git"]);
+        assert_eq!(remote_url(cwd), "https://example.com/up.git");
+        assert_eq!(list_branches(cwd).0, "https://example.com/up.git");
+        run(&["remote", "add", "origin", "https://example.com/me.git"]);
+        assert_eq!(remote_url(cwd), "https://example.com/me.git");
+        run(&["remote", "remove", "origin"]);
+        assert_eq!(remote_url(cwd), "https://example.com/up.git");
         let _ = std::fs::remove_dir_all(&base);
     }
 
