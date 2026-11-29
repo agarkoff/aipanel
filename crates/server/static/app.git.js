@@ -1400,7 +1400,11 @@ function renderCommitFile(file, depth) {
   row.append(where);
 
   const stat = el('span', 'git-file-stat');
-  if (file.binary) {
+  // У картинки git не считает строки: в столбце изменений — её вид. У SVG
+  // строки есть, поэтому там остаются счётчики, как у текста.
+  if (isImagePath(file.path) && file.binary) {
+    stat.append(el('span', 'git-file-bin', 'рисунок'));
+  } else if (file.binary) {
     stat.append(el('span', 'git-file-bin', 'двоичный'));
   } else {
     if (file.additions) stat.append(el('span', 'add', `+${file.additions}`));
@@ -1414,19 +1418,22 @@ function renderCommitFile(file, depth) {
   row.addEventListener('click', (e) => {
     e.stopPropagation();
     selectGitFile(file.path);
-    // Вкладка диффа этого файла в коммите — как редактор в IDEA.
     const commit = gitPanel.detail;
-    if (commit && commit.hash) {
-      openFileDiff({
-        hash: commit.hash,
-        short: commit.short || '',
-        label: diffTabLabel(commit),
-        path: file.path,
-        orig: file.orig || '',
-        agent: gitPanel.agent,
-        session: gitPanel.session,
-      });
-    }
+    if (!commit || !commit.hash) return;
+    const label = diffTabLabel(commit);
+    // Вкладка диффа этого файла в коммите — как редактор в IDEA. У рисунка
+    // патча нет: вкладка показывает версию до правки и после, рядом.
+    openFileDiff({
+      hash: commit.hash,
+      short: commit.short || '',
+      label,
+      path: file.path,
+      orig: file.orig || '',
+      status,
+      image: isImagePath(file.path) && Boolean(file.binary),
+      agent: gitPanel.agent,
+      session: gitPanel.session,
+    });
   });
   return row;
 }

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/proto", "crates/server", "crates/agent"]
 
 [workspace.package]
-version = "20.43.0"
+version = "21.0.0"
 edition = "2021"
 rust-version = "1.88"
 
@@ -35,3 +35,12 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Декодер фотографий iPhone и сжатие в JPEG — код, который считает пиксели:
+# на opt-level "z" снимок с телефона открывался бы в разы дольше, а размер
+# выигрывает копейки. Остальное дерево остаётся компактным.
+[profile.release.package.heic-rs]
+opt-level = 3
+
+[profile.release.package.jpeg-encoder]
+opt-level = 3

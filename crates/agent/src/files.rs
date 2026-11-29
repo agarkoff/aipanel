@@ -156,7 +156,7 @@ fn display(rel: &str) -> &str {
 
 /// Путь внутри проекта: `root` — настоящий каталог сессии, `target` — то, что
 /// просили. `..`, абсолютные пути и ссылки наружу отклоняются.
-fn resolve(cwd: &str, rel: &str) -> Result<(PathBuf, PathBuf), String> {
+pub(crate) fn resolve(cwd: &str, rel: &str) -> Result<(PathBuf, PathBuf), String> {
     let root =
         std::fs::canonicalize(cwd).map_err(|_| format!("каталог проекта не найден: {cwd}"))?;
     let mut target = root.clone();

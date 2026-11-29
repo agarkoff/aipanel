@@ -2966,6 +2966,33 @@ mod tests {
             rx.try_recv().unwrap().is_err(),
             "пропущен не-картиночный тип"
         );
+
+        // Фотография iPhone, которую агент не смог пережать в JPEG, уходит как
+        // есть: Safari такие показывает сам.
+        let (tx, mut rx) = oneshot::channel();
+        app.lock().images.insert(
+            "img:3".into(),
+            ImageWait {
+                owner: "alice".into(),
+                agent: "pc".into(),
+                tx,
+            },
+        );
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Image {
+                id: "img:3".into(),
+                mime: "image/heic".into(),
+                data: "AAAA".into(),
+                error: None,
+            },
+        );
+        assert_eq!(
+            rx.try_recv().unwrap().map(|(mime, _)| mime),
+            Ok("image/heic".to_string())
+        );
     }
 
     /// Распознанный текст — ответ на команду одного браузера: другому агенту и

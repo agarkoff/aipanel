@@ -62,12 +62,19 @@ const sessions = () => [
 // Дерево, каким его прислал бы агент: пути относительные, разделитель `/`.
 const TREES = {
   '': [
+    { name: 'shots', path: 'shots', dir: true, size: 0, icon: 'dir' },
     { name: 'src', path: 'src', dir: true, size: 0, icon: 'dir' },
     { name: 'README.md', path: 'README.md', dir: false, size: 12, icon: 'ext:md' },
   ],
   src: [
     { name: 'lib.rs', path: 'src/lib.rs', dir: false, size: 30, icon: 'ext:rs' },
     { name: 'main.rs', path: 'src/main.rs', dir: false, size: 40, icon: 'ext:rs' },
+  ],
+  // Картинки: панель показывает их рисунком, а не текстом.
+  shots: [
+    { name: 'logo.svg', path: 'shots/logo.svg', dir: false, size: 60, icon: 'ext:svg' },
+    { name: 'photo.heic', path: 'shots/photo.heic', dir: false, size: 2400, icon: 'ext:heic' },
+    { name: 'shot.webp', path: 'shots/shot.webp', dir: false, size: 900, icon: 'ext:webp' },
   ],
   // Дерево ветки feature: в рабочей копии этого файла нет.
   'rev:feature:': [
@@ -82,6 +89,7 @@ const TEXT = {
   'src/main.rs': 'fn main() {\n    println!("hi");\n}\n',
   'src/lib.rs': 'pub fn add(a: i32, b: i32) -> i32 {\n    obj.compute(a)\n}\n',
   'README.md': '# Проект\n\nТекст с `код`.\n\n- раз\n- два\n\n| a | b |\n|---|---|\n| 1 | 2 |\n',
+  'shots/logo.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>\n',
 };
 
 // Патч README.md из коммита и новый файл этой версии: по ним видно, что у
@@ -203,13 +211,26 @@ const stub = `
   window.__sent = sent;
   window.__icons = [];
   window.__state = state;
-  window.fetch = (url, opts) =>
-    String(url) === '/api/me'
-      ? Promise.resolve(new Response(JSON.stringify({ user: 'owner', version: 'test' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }))
-      : new Response('', { status: 404 });
+  window.fetch = (url, opts) => {
+    const href = String(url);
+    if (href === '/api/me') {
+      return Promise.resolve(new Response(JSON.stringify({ user: 'owner', version: 'test' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+    }
+    // Рисунок отдаёт /api/image: тесту важно, что спросили и с какими параметрами.
+    if (href.startsWith('/api/image?')) {
+      window.__images.push(Object.fromEntries(new URLSearchParams(href.slice(href.indexOf('?') + 1))));
+      const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+      return Promise.resolve(new Response(bytes, {
+        status: 200,
+        headers: { 'Content-Type': 'image/png' },
+      }));
+    }
+    return new Response('', { status: 404 });
+  };
+  window.__images = [];
 })();
 `;
 
@@ -419,9 +440,10 @@ try {
   const roots = await evaluate(treeView);
   check(
     'в дереве папки и файлы, папка раскрыта кликом',
-    JSON.stringify(roots.map((r) => r.path)) === JSON.stringify(['src', 'README.md']) &&
+    JSON.stringify(roots.map((r) => r.path)) === JSON.stringify(['shots', 'src', 'README.md']) &&
       roots[0].dir &&
-      !roots[1].dir,
+      roots[1].dir &&
+      !roots[2].dir,
     roots,
   );
 
@@ -447,8 +469,8 @@ try {
   check(
     'папка раскрывается, внутри свои файлы',
     JSON.stringify(expanded.map((r) => r.path)) ===
-      JSON.stringify(['src', 'src/lib.rs', 'src/main.rs', 'README.md']) &&
-      expanded[0].open === 'true',
+      JSON.stringify(['shots', 'src', 'src/lib.rs', 'src/main.rs', 'README.md']) &&
+      expanded[1].open === 'true',
     expanded,
   );
   const nested = await evaluate(
@@ -547,6 +569,104 @@ try {
   );
   await clickRow('#files-tree .tree-row', 'src');
   await sleep(150);
+
+  // Картинки: панель показывает рисунок, а не двоичный текст. Файл отдаёт
+  // `/api/image`, путь к нему — точный (в дереве проекта искать по концу пути
+  // незачем), а фотография iPhone приходит уже пережатой в JPEG.
+  await clickRow('#files-tree .tree-row', 'shots');
+  await sleep(150);
+  await clickRow('#files-tree .tree-row', 'shot.webp');
+  check(
+    'рисунок открылся картинкой',
+    await waitFor(`!!document.querySelector('#file-body img.file-image-img')`),
+  );
+  const image = await evaluate(`(() => ({
+    src: document.querySelector('#file-body img.file-image-img')?.src || '',
+    lines: document.querySelectorAll('#file-body .code-line').length,
+    meta: document.getElementById('file-meta').textContent,
+    asked: window.__images,
+    readText: window.__sent.some((m) => m.t === 'read_file' && m.path === 'shots/shot.webp'),
+  }))()`);
+  check(
+    'картинка взята байтами, а не прочитана текстом',
+    image.src.startsWith('blob:') && image.lines === 0 && !image.readText,
+    image,
+  );
+  check(
+    'путь картинки спрошен точный и в своей сессии',
+    image.asked.length === 1 &&
+      image.asked[0].path === 'shots/shot.webp' &&
+      image.asked[0].exact === 'true' &&
+      image.asked[0].agent === 'pc' &&
+      image.asked[0].session === 'opencode:a',
+    image.asked,
+  );
+  check('в шапке вкладки сказано, что это рисунок', image.meta.includes('рисунок'), image.meta);
+
+  // Кадр открывается тем же просмотром с увеличением, что и снимок экрана.
+  await evaluate(`document.querySelector('#file-body .file-image-img').click()`);
+  check(
+    'щелчок по рисунку открывает просмотр с увеличением',
+    await evaluate(`document.getElementById('shot').open === true`),
+  );
+  await evaluate(`document.getElementById('shot').close()`);
+  await sleep(100);
+
+  await evaluate(`document.getElementById('files-btn').click()`);
+  await sleep(100);
+  await clickRow('#files-tree .tree-row', 'photo.heic');
+  check(
+    'фотография iPhone тоже открылась рисунком',
+    await waitFor(
+      `document.querySelector('#file-tabs .file-tab.active')?.textContent.trim() === 'photo.heic'
+        && !!document.querySelector('#file-body img.file-image-img')`,
+    ),
+  );
+  const iphone = await evaluate(
+    `window.__images.filter((q) => q.path === 'shots/photo.heic').slice(-1)[0]`,
+  );
+  check(
+    'снимок с телефона спрошен у агента своим пунктом',
+    Boolean(iphone) && iphone.exact === 'true' && iphone.rev === undefined,
+    iphone,
+  );
+
+  // SVG — и рисунок, и исходник: переключатель в полосе вкладок.
+  await evaluate(`document.getElementById('files-btn').click()`);
+  await sleep(100);
+  await clickRow('#files-tree .tree-row', 'logo.svg');
+  check(
+    'svg открылся рисунком',
+    await waitFor(`!!document.querySelector('#file-body img.file-image-img')`),
+  );
+  const svgModes = await evaluate(
+    `[...document.querySelectorAll('#file-modes .file-mode-btn')].map(
+      (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''))`,
+  );
+  check(
+    'у svg есть переключатель рисунок/исходник',
+    JSON.stringify(svgModes) === JSON.stringify(['Рисунок:on', 'Исходник:']),
+    svgModes,
+  );
+  await evaluate(`document.querySelectorAll('#file-modes .file-mode-btn')[1].click()`);
+  await sleep(200);
+  const svgSource = await evaluate(`(() => ({
+    img: document.querySelectorAll('#file-body img.file-image-img').length,
+    lines: document.querySelectorAll('#file-body .code-line').length,
+    text: document.querySelector('#file-body .code-text')?.textContent || '',
+  }))()`);
+  check(
+    'исходник svg показан текстом',
+    svgSource.img === 0 && svgSource.lines >= 1 && svgSource.text.startsWith('<svg'),
+    svgSource,
+  );
+  await evaluate(`(() => {
+    for (const x of document.querySelectorAll('#file-tabs .file-tab .file-tab-x')) x.click();
+    return true;
+  })()`);
+  await sleep(150);
+  await evaluate(`document.getElementById('files-btn').click()`);
+  await sleep(100);
 
   // Файл открывается вкладкой: текст, номера строк и подсветка.
   await clickRow('#files-tree .tree-row', 'main.rs');

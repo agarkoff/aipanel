@@ -24,9 +24,15 @@ pub(crate) struct ImageQuery {
     agent: String,
     session: String,
     path: String,
+    /// Коммит: картинка берётся из его дерева, а не из рабочей копии.
+    #[serde(default)]
+    rev: String,
+    /// Путь точный — файл из дерева проекта в панели, а не путь из ленты.
+    #[serde(default)]
+    exact: bool,
 }
 
-/// Картинка с машины агента по пути из ленты сессии.
+/// Картинка с машины агента по пути из ленты сессии или из дерева проекта.
 pub(crate) async fn image(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -36,10 +42,12 @@ pub(crate) async fn image(
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let path = q.path.trim().to_owned();
+    let rev = q.rev.trim().to_owned();
     if path.is_empty()
         || path.len() > 4096
         || path.chars().any(char::is_control)
         || q.session.len() > 256
+        || (!rev.is_empty() && !aipanel_proto::valid_image_rev(&rev))
     {
         return image_error(StatusCode::BAD_REQUEST, "некорректный путь");
     }
@@ -57,6 +65,8 @@ pub(crate) async fn image(
             id: id.clone(),
             session: q.session,
             path,
+            rev,
+            exact: q.exact,
         };
         if !inner.to_agent(&owner, &q.agent, msg) {
             return image_error(StatusCode::BAD_GATEWAY, "агент не в сети");

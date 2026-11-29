@@ -244,6 +244,47 @@ pub fn diff(cwd: &str, hash: &str, path: &str, orig: &str) -> Result<Diff, Strin
     Ok(Diff { text, truncated })
 }
 
+/// Байты файла `path` из дерева коммита `rev` — для картинок в панели Git:
+/// показывать надо версию того коммита, а не рабочую копию. `rev` с `^` в конце
+/// — версия до правки, то есть родитель коммита. Размер ограничен
+/// `MAX_IMAGE_BYTES`: больше панель всё равно не покажет.
+pub fn blob(cwd: &str, rev: &str, path: &str) -> Result<Vec<u8>, String> {
+    if cwd.trim().is_empty() {
+        return Err("у сессии нет каталога".into());
+    }
+    if !aipanel_proto::valid_image_rev(rev) {
+        return Err("некорректный хеш коммита".into());
+    }
+    if !valid_blob_path(path) {
+        return Err("некорректный путь".into());
+    }
+    let spec = format!("{}:{}", rev.to_ascii_lowercase(), path);
+    // Обычный случай ошибки — файла в этой версии нет: он добавлен или удалён
+    // именно этим коммитом, а у корневого коммита нет и родителя.
+    let Ok(bytes) = git_bytes(cwd, &["cat-file", "blob", &spec]) else {
+        return Err(format!("файла {path} нет в этой версии коммита"));
+    };
+    if bytes.len() as u64 > aipanel_proto::MAX_IMAGE_BYTES {
+        return Err(format!(
+            "картинка больше {} МБ",
+            aipanel_proto::MAX_IMAGE_BYTES >> 20
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Путь файла в дереве git: относительный, через `/`, без `..` и управляющих
+/// символов. Строка приходит из браузера, поэтому дальше неё git не пускаем.
+fn valid_blob_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 4096
+        && !path.chars().any(char::is_control)
+        && !path.contains('\\')
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
 /// Содержимое файла `path` в коммите `hash` — для перехода из диффа: показывать
 /// надо файл той ветки, а не рабочую копию. Текст ограничен `MAX_FILE_BYTES`.
 pub fn file_at(cwd: &str, hash: &str, path: &str) -> Result<Diff, String> {
@@ -901,6 +942,8 @@ mod tests {
     /// Настоящий репозиторий: коммит, его тема, автор, время и ветка в ответе.
     #[test]
     fn log_reads_a_real_repository() {
+        // Картинка в том же коммите: байты из дерева коммита приходят как есть.
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n rest";
         if Command::new("git").arg("--version").output().is_err() {
             return; // без git проверять нечего
         }
@@ -923,6 +966,7 @@ mod tests {
         };
         run(&["init", "-q", "-b", "master"]);
         std::fs::write(base.join("a.txt"), "x").unwrap();
+        std::fs::write(base.join("logo.png"), PNG).unwrap();
         run(&[
             "-c",
             "user.name=Тест",
@@ -930,6 +974,7 @@ mod tests {
             "user.email=t@example.ru",
             "add",
             "a.txt",
+            "logo.png",
         ]);
         run(&[
             "-c",
@@ -950,6 +995,17 @@ mod tests {
         assert_eq!(history.commits[0].refs, ["master"]);
         assert!(history.commits[0].parents.is_empty());
         assert!(history.commits[0].ts > 0);
+
+        // Картинка из коммита — байтами, а не текстом: панель показывает версию
+        // того коммита, а не рабочую копию.
+        let first = history.commits[0].hash.clone();
+        assert_eq!(blob(cwd, &first, "logo.png").unwrap(), PNG);
+        assert!(blob(cwd, &first, "nope.png")
+            .unwrap_err()
+            .contains("нет в этой версии"));
+        assert_eq!(blob(cwd, &first, "../a.txt").unwrap_err(), "некорректный путь");
+        assert!(blob(cwd, "не-хеш", "logo.png").is_err());
+        assert!(blob(cwd, &format!("{first}^^"), "logo.png").is_err());
 
         // Коммит на другой ветке тоже виден: история читается по всем веткам,
         // как «All branches» в IDEA.
@@ -978,6 +1034,68 @@ mod tests {
         let older = log(cwd, 10, 1).unwrap();
         assert_eq!(older.commits.len(), 1);
         assert_ne!(older.commits[0].hash, history.commits[0].hash);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Дифф рисунка: версия до правки — родитель коммита (`<хеш>^`), а не
+    /// рабочая копия и не сам коммит.
+    #[test]
+    fn blob_reads_the_version_before_the_change() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // без git проверять нечего
+        }
+        let base = project("blob-parent");
+        let cwd = base.to_str().unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(cwd)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", cwd)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        let old: &[u8] = b"\x89PNG\r\n\x1a\n old";
+        let new: &[u8] = b"\x89PNG\r\n\x1a\n new";
+        run(&["init", "-q", "-b", "master"]);
+        std::fs::write(base.join("shot.png"), old).unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=Тест",
+            "-c",
+            "user.email=t@example.ru",
+            "commit",
+            "-q",
+            "-m",
+            "Было",
+        ]);
+        std::fs::write(base.join("shot.png"), new).unwrap();
+        run(&["add", "-A"]);
+        run(&[
+            "-c",
+            "user.name=Тест",
+            "-c",
+            "user.email=t@example.ru",
+            "commit",
+            "-q",
+            "-m",
+            "Стало",
+        ]);
+
+        let history = log(cwd, 5, 0).unwrap();
+        let head = history.commits[0].hash.clone();
+        let root = history.commits[1].hash.clone();
+        assert_eq!(blob(cwd, &head, "shot.png").unwrap(), new);
+        assert_eq!(blob(cwd, &format!("{head}^"), "shot.png").unwrap(), old);
+        // У корневого коммита родителя нет: версия до правки не находится.
+        assert!(blob(cwd, &format!("{root}^"), "shot.png").is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 

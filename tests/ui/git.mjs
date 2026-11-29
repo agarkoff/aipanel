@@ -54,6 +54,9 @@ yesterdayAt.setHours(9, 15, 0, 0);
 const olderAt = new Date(2020, 0, 5, 14, 5, 0, 0);
 const WORK = 'C:\\work\\api';
 
+// 1×1 PNG: тесту важно, что картинка доехала и встала на место, а не её вид.
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
 const sessions = () => [
   {
     key: 'claude:a',
@@ -230,6 +233,8 @@ const stub = `
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
   const details = ${JSON.stringify(DETAILS)};
+  // 1×1 PNG: тесту важно, что картинка доехала и встала на место, а не её вид.
+  const png = ${JSON.stringify(PNG)};
   // Патч для вкладки диффа: заменённая строка и удаление. Удаление нужно, чтобы
   // в side-by-side номер неизменённой строки в старой и новой колонках
   // расходился — иначе перепутанные колонки незаметны. Длинная добавленная
@@ -352,13 +357,26 @@ const stub = `
   };
   window.__sent = sent;
   window.__state = state;
-  window.fetch = (url) =>
-    String(url) === '/api/me'
-      ? Promise.resolve(new Response(JSON.stringify({ user: 'owner', version: 'test' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }))
-      : new Response('', { status: 404 });
+  window.fetch = (url) => {
+    const href = String(url);
+    if (href === '/api/me') {
+      return Promise.resolve(new Response(JSON.stringify({ user: 'owner', version: 'test' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+    }
+    // Рисунок отдаёт /api/image: тест смотрит, что спросили и с какими параметрами.
+    if (href.startsWith('/api/image?')) {
+      window.__images.push(Object.fromEntries(new URLSearchParams(href.slice(href.indexOf('?') + 1))));
+      const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+      return Promise.resolve(new Response(bytes, {
+        status: 200,
+        headers: { 'Content-Type': 'image/png' },
+      }));
+    }
+    return new Response('', { status: 404 });
+  };
+  window.__images = [];
 })();
 `;
 
@@ -898,11 +916,11 @@ try {
   check('у коммита без тегов блока тегов нет', detail.tags === null, detail.tags);
   const byName = Object.fromEntries(detail.files.map((f) => [f.name, f]));
   check(
-    'файлы коммита: имя, статистика и двоичный файл',
+    'файлы коммита: имя, статистика и рисунок вместо двоичного',
     detail.files.length === 4 &&
       detail.files.every((f) => f.name) &&
       byName['app.git.js'].stat === '+120−3' &&
-      byName['logo.png'].bin === 'двоичный' &&
+      byName['logo.png'].bin === 'рисунок' &&
       byName['name.rs'].orig === 'old-name.rs',
     detail.files,
   );
@@ -1203,6 +1221,56 @@ try {
     );
   })()`);
   check('выделение переходит на другой файл', JSON.stringify(moved) === JSON.stringify(['git.md']), moved);
+
+  // Картинка из коммита: патча у неё нет, поэтому вкладка показывает версию до
+  // правки и после — двумя кадрами рядом, и каждый открывается с увеличением.
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('#git-detail .git-file')]
+      .find((r) => r.querySelector('.git-file-name')?.textContent === 'logo.png');
+    row.click();
+    return true;
+  })()`);
+  check(
+    'рисунок из коммита открылся картинкой',
+    await waitFor(`document.querySelectorAll('#file-body .file-image-img').length === 2`),
+  );
+  const gitImage = await evaluate(`(() => ({
+    tab: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
+    labels: [...document.querySelectorAll('#file-body .file-image-label')].map((l) => l.textContent),
+    asked: window.__images.filter((q) => q.path === 'logo.png').slice(-2),
+    diff: window.__sent.some((m) => m.t === 'commit_diff' && m.path === 'logo.png'),
+    modes: document.querySelectorAll('#file-modes button').length,
+  }))()`);
+  check(
+    'у рисунка было и стало рядом, а патч не читался',
+    gitImage.tab === 'logo.png · HEAD' &&
+      !gitImage.diff &&
+      JSON.stringify(gitImage.labels) === JSON.stringify(['Было', 'Стало']) &&
+      gitImage.modes === 0,
+    gitImage,
+  );
+  check(
+    'кадры спрошены из дерева коммита и его родителя',
+    gitImage.asked.length === 2 &&
+      gitImage.asked.some((q) => q.rev === H0 && q.path === 'logo.png') &&
+      gitImage.asked.some((q) => q.rev === H0 + '^' && q.path === 'logo.png'),
+    gitImage.asked,
+  );
+  await evaluate(`document.querySelectorAll('#file-body .file-image-img')[1].click()`);
+  check(
+    'щелчок по кадру открывает просмотр с увеличением',
+    await evaluate(`document.getElementById('shot').open === true`),
+  );
+  await evaluate(`document.getElementById('shot').close()`);
+  await sleep(100);
+  check(
+    'в столбце изменений у картинки сказано «рисунок»',
+    (await evaluate(`[...document.querySelectorAll('#git-detail .git-file')]
+      .find((r) => r.querySelector('.git-file-name')?.textContent === 'logo.png')
+      ?.querySelector('.git-file-stat')?.textContent.trim()`)) === 'рисунок',
+  );
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(150);
   check(
     'в шапке файлов число и общий итог изменений',
     detail.head.includes('4 файла') && detail.head.includes('+161') && detail.head.includes('−4'),

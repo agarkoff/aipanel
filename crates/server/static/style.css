@@ -1355,6 +1355,40 @@ body.files-resizing { cursor: col-resize; user-select: none; }
 .file-read .file-doc h2 { font-size: 1.35em; }
 .file-read .file-doc h3 { font-size: 1.15em; }
 .file-doc .file-cut { padding: 8px 0; }
+/* Рисунок: по центру, с прокруткой, если не влез; прозрачность видна на фоне
+   панели. Щелчок открывает просмотр с увеличением — как у снимка экрана. */
+.file-image { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; }
+.file-image-pane {
+  margin: auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* Дифф рисунков: «Было» слева, «Стало» справа — как две колонки патча. */
+.file-image-diff {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.file-image-diff .file-image-pane { flex: 1 1 0; }
+.file-image-diff.one .file-image-pane { flex: 0 1 auto; margin: 0 auto; }
+.file-image-label { color: var(--muted); font-size: 11px; }
+.file-image-note { color: var(--muted); font-size: 12px; padding: 8px 2px; }
+.file-image-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--tool);
+  cursor: zoom-in;
+}
+.file-image-img:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Переход к определению: список найденных объявлений и замечание, если его нет. */
 .def-menu {
@@ -1939,6 +1973,10 @@ body.git-height-resizing { cursor: row-resize; user-select: none; }
     padding: 12px 14px calc(20px + env(safe-area-inset-bottom));
     font-size: 13.5px;
   }
+  .file-image { padding: 8px; }
+  /* На телефоне «Было» и «Стало» не влезают рядом: они встают друг под друга. */
+  .file-image-diff { flex-direction: column; padding: 8px; }
+  .file-image-diff .file-image-pane { flex: 0 0 auto; width: 100%; }
   .code-num { min-width: 32px; }
   /* Нижняя панель Git на телефоне: строки под палец, высота — меньше половины
      экрана, чтобы лента осталась видна. */

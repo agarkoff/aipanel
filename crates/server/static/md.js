@@ -36,9 +36,9 @@ const renderMarkdown = (() => {
     'gi',
   );
 
-  const RE_IMAGE_PATH = /\.(png|jpe?g|gif|webp|avif|bmp|svg|ico)$/i;
+  const RE_IMAGE_PATH = /\.(png|jpe?g|gif|webp|avif|bmp|svg|ico|heic|heif)$/i;
   // Путь целиком (в `коде` или в ссылке): тут допустимы и пробелы.
-  const RE_LOCAL_PATH = /^(?:file:\/\/\/?)?[^<>"|*?\n]*[^\s<>"|*?\\/]\.(png|jpe?g|gif|webp|avif|bmp|svg|ico)$/i;
+  const RE_LOCAL_PATH = /^(?:file:\/\/\/?)?[^<>"|*?\n]*[^\s<>"|*?\\/]\.(png|jpe?g|gif|webp|avif|bmp|svg|ico|heic|heif)$/i;
 
   // Адрес картинки с машины агента; задаётся на время одного вызова renderMarkdown.
   let localImage = null;

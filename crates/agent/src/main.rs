@@ -1046,11 +1046,17 @@ impl Agent {
                     me.finish(id, result.map(|()| None));
                 });
             }
-            ServerMsg::ReadImage { id, session, path } => {
+            ServerMsg::ReadImage {
+                id,
+                session,
+                path,
+                rev,
+                exact,
+            } => {
                 let cwd = self.cwds.lock().unwrap().get(&session).cloned();
                 let out = self.out.clone();
                 tokio::task::spawn_blocking(move || {
-                    let msg = match image::read(cwd.as_deref(), &path) {
+                    let msg = match image::read_at(cwd.as_deref(), &path, &rev, exact) {
                         Ok((mime, data)) => AgentMsg::Image {
                             id,
                             mime: mime.into(),

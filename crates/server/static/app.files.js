@@ -10,6 +10,31 @@
 // разметка каждой строки — это узел в документе.
 const MAX_FILE_LINES = 20000;
 const FILES_TIMEOUT = 15000;
+// Картинку агент читает (а снимок с телефона ещё и пережимает в JPEG) дольше,
+// чем текст, и сервер ждёт её до 20 секунд.
+const IMAGE_TIMEOUT = 30000;
+
+// Файлы, которые вкладка показывает рисунком, а не текстом. Содержимое у них
+// двоичное, поэтому читает их не `read_file`, а `/api/image`: агент отдаёт
+// готовые байты (фотографию iPhone — уже в JPEG).
+const IMAGE_EXTS = [
+  'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico', 'svg', 'heic', 'heif',
+];
+
+function fileExt(path) {
+  const name = String(path || '');
+  const dot = name.lastIndexOf('.');
+  return dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
+}
+
+function isImagePath(path) {
+  return IMAGE_EXTS.includes(fileExt(path));
+}
+
+// SVG — и рисунок, и исходник: у такой вкладки виден переключатель вида.
+function hasSourceView(path) {
+  return fileExt(path) === 'svg';
+}
 
 // Markdown читается документом, а не строками исходника: разметку строит
 // md.js — тот же, что у ленты и Release Notes. У таких вкладок два вида:
@@ -907,6 +932,7 @@ function resetTab(tab, next) {
     clearTimeout(req.timer);
     commitFileReqs.delete(id);
   }
+  releaseTabImage(tab);
   Object.assign(tab, {
     id: next.id,
     kind: next.kind,
@@ -926,6 +952,10 @@ function resetTab(tab, next) {
     box: null,
     scroll: 0,
     ...docState(next.path),
+    image: next.image === undefined ? isImagePath(next.path) : Boolean(next.image),
+    status: next.status || '',
+    imgUrl: '',
+    imgSeq: tab.imgSeq || 0,
   });
 }
 
@@ -966,6 +996,11 @@ function openFile(path) {
       loaded: false,
       box: null,
       ...docState(path),
+      // Рисунок показывается картинкой, пока у вкладки не выбран исходник.
+      image: isImagePath(path),
+      imgUrl: '', // готовые байты от агента, пока вкладка открыта
+      imgSeq: 0, // номер запроса: ответ прежнего уже не нужен
+      status: '',
     };
     fileTabs.push(tab);
   }
@@ -974,9 +1009,150 @@ function openFile(path) {
   renderFileTabs();
   renderFileBody();
   refreshFilesMarks();
-  if (!tab.loaded && !tab.loading) loadFileText(tab);
+  loadFileTab(tab);
   // Без закрепа панель уезжает: файл открыт, и место теперь у него.
   if (filesPanel.shown && !filesColumn()) hideFilesPanel(true);
+}
+
+// Содержимое вкладки: рисунок агент отдаёт байтами, текст — строкой.
+function loadFileTab(tab) {
+  if (tab.image) {
+    if (tab.loading || tab.imgDone) return;
+    if (tab.kind === 'diff') loadImageDiff(tab);
+    else loadFileImage(tab);
+    return;
+  }
+  if (tab.loaded || tab.loading) return;
+  if (tab.kind === 'diff') loadDiff(tab);
+  else if (tab.kind === 'snapshot') loadCommitFile(tab);
+  else loadFileText(tab);
+}
+
+// Рисунок приходит из `/api/image` blob'ом: адрес проверен, а причину отказа
+// (файла нет, агент не в сети) видно текстом, а не сломанной картинкой.
+function fetchImage(url) {
+  return fetch(url, { credentials: 'same-origin' }).then(async (response) => {
+    if (!response.ok) {
+      throw new Error((await response.text()).trim() || `ошибка ${response.status}`);
+    }
+    return URL.createObjectURL(await response.blob());
+  });
+}
+
+// Рисунок файла целиком: один кадр во всю панель.
+function loadFileImage(tab) {
+  const seq = (tab.imgSeq || 0) + 1;
+  tab.imgSeq = seq;
+  tab.loading = true;
+  tab.error = '';
+  tab.box = null;
+  const finish = (error) => {
+    if (tab.imgSeq !== seq) return;
+    tab.loading = false;
+    tab.imgDone = true;
+    tab.error = error;
+    tab.box = null;
+    if (tab.id === fileTab) renderFileBody();
+  };
+  // Снимок с телефона агент декодирует и сжимает на месте: это дольше, чем
+  // прочитать скриншот, поэтому времени на ответ больше.
+  const timer = setTimeout(() => finish('Агент не ответил.'), IMAGE_TIMEOUT);
+  fetchImage(fileImageUrl(tab))
+    .then((url) => {
+      clearTimeout(timer);
+      if (tab.imgSeq !== seq) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      if (tab.imgUrl) URL.revokeObjectURL(tab.imgUrl);
+      tab.imgUrl = url;
+      finish('');
+    })
+    .catch((e) => {
+      clearTimeout(timer);
+      finish(`Не удалось показать рисунок: ${e.message}`);
+    });
+  if (tab.id === fileTab) renderFileBody();
+}
+
+// Дифф рисунка: слева версия до правки (родитель коммита), справа — после.
+// У нового файла пары нет, у удалённого — тоже: тогда показывается один кадр.
+function loadImageDiff(tab) {
+  const seq = (tab.imgSeq || 0) + 1;
+  tab.imgSeq = seq;
+  tab.loading = true;
+  tab.error = '';
+  tab.imgError = '';
+  tab.oldError = '';
+  tab.box = null;
+  const oldPath = tab.orig || tab.path;
+  const jobs = [];
+  if (tab.status !== 'D') {
+    jobs.push(
+      fetchImage(imageUrl(tab, tab.path, tab.hash)).then(
+        (url) => {
+          if (tab.imgSeq !== seq) URL.revokeObjectURL(url);
+          else tab.imgUrl = url;
+        },
+        (e) => {
+          if (tab.imgSeq === seq) tab.imgError = e.message;
+        },
+      ),
+    );
+  }
+  if (tab.status !== 'A') {
+    jobs.push(
+      fetchImage(imageUrl(tab, oldPath, `${tab.hash}^`)).then(
+        (url) => {
+          if (tab.imgSeq !== seq) URL.revokeObjectURL(url);
+          else tab.oldUrl = url;
+        },
+        (e) => {
+          if (tab.imgSeq === seq) tab.oldError = e.message;
+        },
+      ),
+    );
+  }
+  const finish = () => {
+    if (tab.imgSeq !== seq) return;
+    tab.loading = false;
+    tab.imgDone = true;
+    tab.box = null;
+    if (tab.id === fileTab) renderFileBody();
+  };
+  const timer = setTimeout(finish, IMAGE_TIMEOUT);
+  Promise.allSettled(jobs).then(() => {
+    clearTimeout(timer);
+    finish();
+  });
+  if (tab.id === fileTab) renderFileBody();
+}
+
+// Адрес рисунка: пустой `rev` — файл рабочей копии проекта (точный путь, не
+// поиск по концу пути), иначе файл из дерева коммита; `rev` с `^` — версия до
+// правки.
+function imageUrl(tab, path, rev) {
+  const query = new URLSearchParams({ agent: tab.agent, session: tab.session, path });
+  if (rev) query.set('rev', rev);
+  else query.set('exact', 'true');
+  return `/api/image?${query}`;
+}
+
+function fileImageUrl(tab) {
+  return imageUrl(tab, tab.path, tab.kind === 'snapshot' ? tab.hash : '');
+}
+
+// Запрос прежнего рисунка больше не нужен, а готовые object URL освобождаются:
+// иначе при переходе по вкладкам память браузера копила бы целые картинки.
+function releaseTabImage(tab) {
+  tab.imgSeq = (tab.imgSeq || 0) + 1;
+  if (tab.imgUrl) URL.revokeObjectURL(tab.imgUrl);
+  if (tab.oldUrl) URL.revokeObjectURL(tab.oldUrl);
+  tab.imgUrl = '';
+  tab.oldUrl = '';
+  tab.imgDone = false;
+  tab.imgError = '';
+  tab.oldError = '';
 }
 
 function loadFileText(tab) {
@@ -1041,6 +1217,7 @@ function openFileDiff(info) {
   // обратно к патчу, а не открывают вторую с тем же коммитом в имени.
   const id = `commit:${info.hash}:${info.path}`;
   let tab = findFileTab(id);
+  const image = Boolean(info.image);
   if (tab && tab.kind === 'snapshot') {
     resetTab(tab, {
       id,
@@ -1051,6 +1228,8 @@ function openFileDiff(info) {
       agent: info.agent,
       session: info.session,
       orig: info.orig || '',
+      image,
+      status: info.status || '',
     });
   }
   if (!tab) {
@@ -1073,6 +1252,12 @@ function openFileDiff(info) {
       loaded: false,
       box: null,
       ...docState(info.path),
+      // Рисунок патчем не покажешь: у него видно версию до и после правки.
+      image,
+      status: info.status || '',
+      imgUrl: '',
+      oldUrl: '',
+      imgSeq: 0,
     };
     fileTabs.push(tab);
   }
@@ -1080,7 +1265,7 @@ function openFileDiff(info) {
   showFileView();
   renderFileTabs();
   renderFileBody();
-  if (!tab.loaded && !tab.loading) loadDiff(tab);
+  loadFileTab(tab);
   // Без закрепа панель уезжает: дифф занимает место.
   if (filesPanel.shown && !filesColumn()) hideFilesPanel(true);
 }
@@ -1190,6 +1375,10 @@ function openFileAtCommit(hash, path, line, label, agent, session) {
       loaded: false,
       box: null,
       ...docState(path),
+      image: isImagePath(path),
+      imgUrl: '',
+      imgSeq: 0,
+      status: '',
     };
     fileTabs.push(tab);
   }
@@ -1200,7 +1389,7 @@ function openFileAtCommit(hash, path, line, label, agent, session) {
   showFileView();
   renderFileTabs();
   renderFileBody();
-  if (!tab.loaded && !tab.loading) loadCommitFile(tab);
+  loadFileTab(tab);
   if (filesPanel.shown && !filesColumn()) hideFilesPanel(true);
 }
 
@@ -1302,6 +1491,7 @@ function showFileView() {
 
 // Закрывает все вкладки: файлы относятся к сессии, как и её панель подагентов.
 function closeFileView(sync) {
+  for (const tab of fileTabs) releaseTabImage(tab);
   clearFileRequests();
   fileTabs.length = 0;
   fileTab = '';
@@ -1335,6 +1525,7 @@ function closeFileTab(id) {
   const at = fileTabs.findIndex((tab) => tab.id === id);
   if (at < 0) return;
   const closing = fileTabs[at];
+  releaseTabImage(closing);
   for (const [reqId, req] of fileReqs) {
     if (req.tab !== closing) continue;
     clearTimeout(req.timer);
@@ -1462,8 +1653,14 @@ function renderFileTabs() {
     }
   }
 
-  // Раскладка патча — только когда видны его строки.
-  if (active && active.kind === 'diff' && !(isMarkdownPath(active.path) && active.view === 'read')) {
+  // Раскладка патча — только когда видны его строки: у рисунка их нет вовсе,
+  // у Markdown их прячет «Чтение».
+  if (
+    active &&
+    active.kind === 'diff' &&
+    !active.image &&
+    !(isMarkdownPath(active.path) && active.view === 'read')
+  ) {
     for (const [mode, label] of [
       ['unified', 'Unified'],
       ['split', 'Side-by-side'],
@@ -1477,6 +1674,31 @@ function renderFileTabs() {
         active.box = null;
         renderFileTabs();
         if (active.id === fileTab) renderFileBody();
+      });
+      modes.append(button);
+    }
+  }
+  // SVG — и рисунок, и текст: переключатель стоит там же, где вид патча.
+  if (active && active.kind !== 'diff' && hasSourceView(active.path)) {
+    for (const [shown, label] of [
+      [true, 'Рисунок'],
+      [false, 'Исходник'],
+    ]) {
+      const button = el(
+        'button',
+        `file-mode-btn${Boolean(active.image) === shown ? ' on' : ''}`,
+        label,
+      );
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(Boolean(active.image) === shown));
+      button.addEventListener('click', () => {
+        if (Boolean(active.image) === shown) return;
+        active.image = shown;
+        active.box = null;
+        active.error = '';
+        renderFileTabs();
+        if (active.id === fileTab) renderFileBody();
+        loadFileTab(active);
       });
       modes.append(button);
     }
@@ -1523,7 +1745,9 @@ function renderFileBody() {
   } else {
     meta.hidden = false;
     const parts = [tab.path];
-    if (tab.kind === 'file' && tab.size) {
+    if (tab.image) {
+      parts.push('рисунок');
+    } else if (tab.kind === 'file' && tab.size) {
       parts.push(tab.truncated ? `${fmtFileSize(tab.size)}, показано начало` : fmtFileSize(tab.size));
     }
     meta.textContent = parts.join(' · ');
@@ -1548,25 +1772,31 @@ function renderFileBody() {
     return;
   }
 
-  if (tab.loading || !tab.loaded) {
-    const text = tab.kind === 'diff'
-      ? 'Загрузка патча…'
-      : tab.kind === 'snapshot'
-        ? 'Загрузка файла из коммита…'
-        : 'Загрузка файла…';
+  // Готовность у рисунка своя: байты пришли от агента и лежат в object URL.
+  const ready = tab.image ? Boolean(tab.imgDone) : tab.loaded;
+  if (tab.loading || !ready) {
+    const text = tab.image
+      ? 'Загрузка рисунка…'
+      : tab.kind === 'diff'
+        ? 'Загрузка патча…'
+        : tab.kind === 'snapshot'
+          ? 'Загрузка файла из коммита…'
+          : 'Загрузка файла…';
     body.replaceChildren(el('div', 'empty', tab.error || text));
     if (tab.error) body.lastChild.classList.add('error');
     return;
   }
   if (!tab.box) {
-    tab.box = tab.kind === 'diff' ? diffBox(tab) : fileBox(tab);
+    if (tab.kind === 'diff') tab.box = tab.image ? imageDiffBox(tab) : diffBox(tab);
+    else if (tab.image) tab.box = imageBox(tab);
+    else tab.box = fileBox(tab);
     tab.scroll = 0;
   }
   body.replaceChildren(tab.box);
   tab.box.scrollTop = tab.scroll || 0;
-  if (tab.kind === 'diff') {
+  if (tab.kind === 'diff' && !tab.image) {
     applyDiffGoto(tab);
-  } else if (tab.gotoLine) {
+  } else if (tab.gotoLine && !tab.image) {
     scrollTabToLine(tab, tab.gotoLine);
     tab.gotoLine = 0;
   }
@@ -1648,6 +1878,67 @@ function fileBox(tab) {
     tab.scroll = box.scrollTop;
   });
   return box;
+}
+
+// Рисунок открывается целиком: щелчок по нему — тот же просмотр, что у снимка
+// экрана (щипок, колесо, панорама), поэтому мелкий текст на схеме читается.
+function imageBox(tab) {
+  const box = el('div', 'file-image');
+  box.append(imagePane(tab.imgUrl, '', tab.error, tab.name));
+  box.addEventListener('scroll', () => {
+    tab.scroll = box.scrollTop;
+  });
+  return box;
+}
+
+// Дифф рисунка: «Было» и «Стало» рядом, как две колонки патча. Кадр
+// открывается тем же просмотром с увеличением, что и снимок экрана.
+function imageDiffBox(tab) {
+  const box = el('div', 'file-image-diff');
+  const panes = [];
+  if (tab.status !== 'A') {
+    panes.push(imagePane(tab.oldUrl, 'Было', tab.oldError, `${tab.name} до правки`));
+  }
+  if (tab.status !== 'D') {
+    panes.push(imagePane(tab.imgUrl, 'Стало', tab.imgError, `${tab.name} после правки`));
+  }
+  // У нового или удалённого файла пара не нужна: один кадр во всю ширину.
+  if (panes.length < 2) box.classList.add('one');
+  box.append(...panes);
+  box.addEventListener('scroll', () => {
+    tab.scroll = box.scrollTop;
+  });
+  return box;
+}
+
+// Один кадр: подпись сверху, картинка целиком и просмотр с увеличением по
+// щелчку и Enter. Ошибка вместо картинки говорит, почему её нет.
+function imagePane(url, label, error, alt) {
+  const pane = el('div', 'file-image-pane');
+  if (label) pane.append(el('div', 'file-image-label', label));
+  if (!url) {
+    pane.append(el('div', 'file-image-note', error || 'Загрузка рисунка…'));
+    return pane;
+  }
+  const img = el('img', 'file-image-img');
+  img.src = url;
+  img.alt = alt || label;
+  img.decoding = 'async';
+  img.referrerPolicy = 'no-referrer';
+  img.title = 'Открыть на весь экран';
+  img.tabIndex = 0;
+  const open = () => {
+    if (typeof viewImage === 'function') viewImage(url, alt || label);
+  };
+  img.addEventListener('click', open);
+  img.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      open();
+    }
+  });
+  pane.append(img);
+  return pane;
 }
 
 // ------------------------------------------------------------ дифф коммита

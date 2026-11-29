@@ -1261,6 +1261,36 @@ pub fn valid_commit_hash(hash: &str) -> bool {
         && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Коммит для картинки: хеш, а у диффа ещё и родитель (`<хеш>^`) — версия до
+/// правки. Строка приходит из браузера, поэтому кроме `^` ничего не пускаем.
+pub fn valid_image_rev(rev: &str) -> bool {
+    match rev.strip_suffix('^') {
+        Some(hash) => valid_commit_hash(hash),
+        None => valid_commit_hash(rev),
+    }
+}
+
+#[cfg(test)]
+mod rev_tests {
+    use super::{valid_commit_hash, valid_image_rev};
+
+    #[test]
+    fn image_rev_allows_only_a_hash_and_its_parent() {
+        let hash = "9f442cd0123456789abcdef0123456789abcdef0";
+        assert!(valid_image_rev(hash));
+        assert!(valid_image_rev(&format!("{hash}^")));
+        // Родителя родителя и другие ревизии git не принимаем: это уже путь к
+        // чужому дереву, а не к версии файла.
+        assert!(!valid_image_rev(&format!("{hash}^^")));
+        assert!(!valid_image_rev("HEAD^"));
+        assert!(!valid_image_rev("HEAD~3"));
+        assert!(!valid_image_rev("^"));
+        assert!(!valid_image_rev(""));
+        assert!(!valid_image_rev("--output=/tmp/x"));
+        assert!(valid_commit_hash(hash));
+    }
+}
+
 /// Имя ветки для чтения её дерева: без пробелов, управляющих символов и того,
 /// что git не пускает в ссылки (`..`, `~`, `^`, `:`, `?`, `*`, `[`, `\`).
 pub fn valid_rev(rev: &str) -> bool {
@@ -1658,6 +1688,8 @@ mod attach_tests {
 pub const MAX_TITLE: usize = 200;
 
 /// Типы картинок, которые агент отдаёт и сервер пропускает в браузер.
+/// `image/heic` и `image/heif` — фотографии iPhone: агент обычно превращает их
+/// в JPEG, но если декодер не справился, отдаёт как есть (их показывает Safari).
 pub const IMAGE_MIMES: &[&str] = &[
     "image/png",
     "image/jpeg",
@@ -1667,6 +1699,8 @@ pub const IMAGE_MIMES: &[&str] = &[
     "image/bmp",
     "image/x-icon",
     "image/svg+xml",
+    "image/heic",
+    "image/heif",
 ];
 
 /// Base64 (стандартный алфавит, с `=`) для картинок в `AgentMsg::Image`.
@@ -1887,11 +1921,17 @@ pub enum ServerMsg {
         query: String,
     },
     /// Прочитать картинку `path` с машины агента: путь из ленты сессии `session`,
-    /// относительный считается от её каталога. Ответ — `AgentMsg::Image`.
+    /// относительный считается от её каталога. `rev` — коммит: тогда `path` лежит
+    /// в его дереве, а не в рабочей копии. `exact` — путь точный (файл из дерева
+    /// проекта), а не поиск по концу пути. Ответ — `AgentMsg::Image`.
     ReadImage {
         id: String,
         session: String,
         path: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        rev: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        exact: bool,
     },
     /// Сохранить вложение в каталог сессии `session`. Файл идёт частями:
     /// `AttachBegin` называет имя и полный размер, `AttachChunk` приносит
