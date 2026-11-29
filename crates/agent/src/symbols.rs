@@ -37,7 +37,7 @@ const MAX_HITS: usize = 200;
 /// Сколько объявлений отдавать панели.
 pub const MAX_DEFINITIONS: usize = 30;
 /// Версия файла кэша: при несовпадении старый кэш просто отбрасывается.
-const STORE_VERSION: u8 = 5;
+const STORE_VERSION: u8 = 6;
 /// Больше файлов в кэше не держим.
 const STORE_FILES: usize = 20_000;
 
@@ -718,9 +718,10 @@ fn definition_of(node: Node, lang: Lang) -> Option<(Node, &'static str)> {
             "interface_declaration" => name_node(node).map(|n| (n, "interface")),
             "type_alias_declaration" => name_node(node).map(|n| (n, "type")),
             "enum_declaration" => name_node(node).map(|n| (n, "enum")),
-            "public_field_definition" | "field_definition" | "property_signature" => {
-                name_node(node).map(|n| (n, "field"))
-            }
+            "public_field_definition" | "field_definition" | "property_signature" => node
+                .child_by_field_name("name")
+                .or_else(|| node.child_by_field_name("property"))
+                .map(|n| (n, "field")),
             "required_parameter" | "optional_parameter" => node
                 .child_by_field_name("pattern")
                 .filter(|n| is_ident_node(*n))
@@ -820,8 +821,7 @@ fn collect(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut FileData) {
     // имена лежат в шаблоне, поэтому разбираем их здесь.
     if matches!(lang, Lang::Js | Lang::Ts | Lang::Tsx) {
         match node.kind() {
-            "formal_parameters" => {
-                let mut cursor = node.walk();
+            "formal_parameters" => {                let mut cursor = node.walk();
                 for child in node.named_children(&mut cursor) {
                     match child.kind() {
                         "identifier" => push_def(&mut out.defs, child, node, src, "parameter"),
@@ -851,6 +851,20 @@ fn collect(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut FileData) {
                 if let Some(pattern) = node.child_by_field_name("pattern") {
                     if !is_ident_node(pattern) {
                         js_bindings(pattern, node, src, "parameter", &mut out.defs);
+                    }
+                }
+            }
+            // `this.name = …` в конструкторе — поле класса, а не переменная.
+            "assignment_expression" => {
+                if let Some(left) = node.child_by_field_name("left") {
+                    if left.kind() == "member_expression"
+                        && left
+                            .child_by_field_name("object")
+                            .is_some_and(|object| matches!(object.kind(), "this" | "super"))
+                    {
+                        if let Some(prop) = left.child_by_field_name("property") {
+                            push_def(&mut out.defs, prop, node, src, "field");
+                        }
                     }
                 }
             }
@@ -909,7 +923,22 @@ fn collect(node: Node, lang: Lang, src: &[u8], rel: &str, out: &mut FileData) {
         match node.kind() {
             "assignment" | "for_statement" => {
                 if let Some(left) = node.child_by_field_name("left") {
-                    python_bindings(left, node, src, &mut out.defs, "variable");
+                    if node.kind() == "assignment" && left.kind() == "attribute" {
+                        // `self.x = …` — поле класса.
+                        if let Some(prop) = left.child_by_field_name("attribute") {
+                            let class_item = python_class_kind(node, src);
+                            if class_item != "variable" {
+                                push_def(&mut out.defs, prop, node, src, class_item);
+                            }
+                        }
+                    } else {
+                        let kind = if node.kind() == "assignment" {
+                            python_scope_kind(node, src)
+                        } else {
+                            "variable"
+                        };
+                        python_bindings(left, node, src, &mut out.defs, kind);
+                    }
                 }
             }
             // `with open(...) as fh`.
@@ -1002,8 +1031,7 @@ fn python_bindings(
 }
 
 /// Параметры Python: `a`, `b=1`, `c: int`, `*args`, `**kwargs`.
-fn python_parameters(node: Node, src: &[u8], out: &mut Vec<RawDef>) {
-    let mut cursor = node.walk();
+fn python_parameters(node: Node, src: &[u8], out: &mut Vec<RawDef>) {    let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
         let name = match child.kind() {
             "identifier" => Some(child),
@@ -1016,6 +1044,46 @@ fn python_parameters(node: Node, src: &[u8], out: &mut Vec<RawDef>) {
         if let Some(name) = name {
             push_def(out, name, node, src, "parameter");
         }
+    }
+}
+
+/// Род привязки Python по месту: в теле класса — поле (или вариант enum),
+/// внутри функции — переменная.
+fn python_scope_kind(node: Node, src: &[u8]) -> &'static str {
+    let mut cur = node.parent();
+    while let Some(parent) = cur {
+        match parent.kind() {
+            "class_definition" => return python_class_item(parent, src),
+            "function_definition" | "lambda" => return "variable",
+            _ => {}
+        }
+        cur = parent.parent();
+    }
+    "variable"
+}
+
+/// Ближайший класс, даже через функцию: для `self.x = …`.
+fn python_class_kind(node: Node, src: &[u8]) -> &'static str {
+    let mut cur = node.parent();
+    while let Some(parent) = cur {
+        if parent.kind() == "class_definition" {
+            return python_class_item(parent, src);
+        }
+        cur = parent.parent();
+    }
+    "variable"
+}
+
+/// Класс с `Enum`/`Flag` в предках даёт варианты, остальные — поля.
+fn python_class_item(class: Node, src: &[u8]) -> &'static str {
+    let enumish = class
+        .child_by_field_name("superclasses")
+        .and_then(|args| args.utf8_text(src).ok())
+        .is_some_and(|text| text.contains("Enum") || text.contains("Flag"));
+    if enumish {
+        "variant"
+    } else {
+        "field"
     }
 }
 
@@ -1730,7 +1798,7 @@ mod tests {
         );
         let names = names(&got);
         assert!(names.contains(&("Shape".into(), "class", 1)), "{names:?}");
-        assert!(names.contains(&("attr".into(), "variable", 2)), "{names:?}");
+        assert!(names.contains(&("attr".into(), "field", 2)), "{names:?}");
         assert!(names.contains(&("area".into(), "function", 3)), "{names:?}");
         assert!(names.contains(&("self".into(), "parameter", 3)), "{names:?}");
         assert!(names.contains(&("scale".into(), "parameter", 3)), "{names:?}");
@@ -2076,6 +2144,98 @@ mod tests {
         assert_eq!(red.len(), 1, "{red:?}");
         assert_eq!(red[0].line, 4, "{red:?}");
         assert_eq!(red[0].kind, "variant", "{red:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn go_members_and_constants() {
+        let dir = temp_dir("go-members");
+        std::fs::write(
+            dir.join("main.go"),
+            "package demo\n\ntype Point struct { X int }\n\nfunc (p Point) Len() int { return p.X }\n\nconst Max = 10\n\nfunc use(p Point) {\n\t_ = p.X\n\t_ = p.Len()\n\t_ = Max\n}\n",
+        )
+        .unwrap();
+        let index = Index::default();
+        let field = index
+            .find(dir.to_str().unwrap(), "main.go", "X", Place { line: 10, column: 0, member: true })
+            .unwrap();
+        assert_eq!(field.len(), 1, "{field:?}");
+        assert_eq!(field[0].line, 3, "{field:?}");
+        assert_eq!(field[0].kind, "field", "{field:?}");
+        let method = index
+            .find(dir.to_str().unwrap(), "main.go", "Len", Place { line: 11, column: 0, member: true })
+            .unwrap();
+        assert_eq!(method.len(), 1, "{method:?}");
+        assert_eq!(method[0].kind, "method", "{method:?}");
+        let constant = index
+            .find(dir.to_str().unwrap(), "main.go", "Max", Place { line: 12, column: 0, member: false })
+            .unwrap();
+        assert_eq!(constant.len(), 1, "{constant:?}");
+        assert_eq!(constant[0].kind, "constant", "{constant:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn python_members_and_enum_constants() {
+        let dir = temp_dir("py-members");
+        std::fs::write(
+            dir.join("main.py"),
+            "class Point:\n    x = 0\n    def len(self):\n        return self.x\n\nclass Color(Enum):\n    RED = 1\n\ndef use(p):\n    print(p.x)\n    print(Color.RED)\n    print(p.len)\n",
+        )
+        .unwrap();
+        let index = Index::default();
+        let field = index
+            .find(dir.to_str().unwrap(), "main.py", "x", Place { line: 10, column: 0, member: true })
+            .unwrap();
+        assert_eq!(field.len(), 1, "{field:?}");
+        assert_eq!(field[0].line, 2, "{field:?}");
+        let inner = index
+            .find(dir.to_str().unwrap(), "main.py", "x", Place { line: 4, column: 0, member: true })
+            .unwrap();
+        assert_eq!(inner.len(), 1, "{inner:?}");
+        assert_eq!(inner[0].line, 2, "{inner:?}");
+        let red = index
+            .find(dir.to_str().unwrap(), "main.py", "RED", Place { line: 11, column: 0, member: true })
+            .unwrap();
+        assert_eq!(red.len(), 1, "{red:?}");
+        assert_eq!(red[0].line, 7, "{red:?}");
+        let method = index
+            .find(dir.to_str().unwrap(), "main.py", "len", Place { line: 12, column: 0, member: true })
+            .unwrap();
+        assert_eq!(method.len(), 1, "{method:?}");
+        assert_eq!(method[0].kind, "function", "{method:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn js_members_and_constructor_fields() {
+        let dir = temp_dir("js-members");
+        std::fs::write(
+            dir.join("main.js"),
+            "class Point {\n  x = 0;\n  run() { return this.x; }\n  constructor() { this.name = 'a'; }\n}\nconst p = new Point();\np.x;\np.run();\np.name;\n",
+        )
+        .unwrap();
+        let index = Index::default();
+        let field = index
+            .find(dir.to_str().unwrap(), "main.js", "x", Place { line: 7, column: 0, member: true })
+            .unwrap();
+        assert_eq!(field.len(), 1, "{field:?}");
+        assert_eq!(field[0].line, 2, "{field:?}");
+        let inner = index
+            .find(dir.to_str().unwrap(), "main.js", "x", Place { line: 3, column: 0, member: true })
+            .unwrap();
+        assert_eq!(inner.len(), 1, "{inner:?}");
+        assert_eq!(inner[0].line, 2, "{inner:?}");
+        let method = index
+            .find(dir.to_str().unwrap(), "main.js", "run", Place { line: 8, column: 0, member: true })
+            .unwrap();
+        assert_eq!(method.len(), 1, "{method:?}");
+        assert_eq!(method[0].kind, "method", "{method:?}");
+        let assigned = index
+            .find(dir.to_str().unwrap(), "main.js", "name", Place { line: 9, column: 0, member: true })
+            .unwrap();
+        assert_eq!(assigned.len(), 1, "{assigned:?}");
+        assert_eq!(assigned[0].line, 4, "{assigned:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
