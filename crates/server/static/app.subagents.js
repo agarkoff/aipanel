@@ -199,7 +199,8 @@ function showSubView() {
   setSubOpen(true);
   renderSubView();
   renderSubFeed(tabKey(subDrawer));
-  // Поле ввода относится к сессии и на время панели скрыто.
+  // Панель подагента — взгляд со стороны: поле ввода продолжает писать в
+  // основную сессию, поэтому шапка его не прячет.
   renderHeader();
   if (place) applyFeedPlace(place);
   const back = $('sub-view-back');
@@ -231,7 +232,7 @@ function closeSubDrawer() {
   setSubOpen(false);
   if (selected) send({ t: 'unwatch_sub', agent: selected.agent, session: selected.session, sub: id });
   updateSessionUrl();
-  // Поле ввода снова относится к сессии.
+  // Панель убрана; поле ввода всё это время писало в ту же сессию.
   renderHeader();
   if (place) applyFeedPlace(place);
   refreshSubViews();

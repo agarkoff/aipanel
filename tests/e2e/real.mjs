@@ -574,8 +574,11 @@ enabled = false
   );
 
   check(
-    'подагент: поле ввода скрыто, пока открыта панель',
-    await evaluate(`document.querySelector('#composer').hidden === true`),
+    'подагент: поле ввода остаётся и на панели, и пишет в основную сессию',
+    await evaluate(`(() => {
+      const box = document.querySelector('#composer');
+      return !!box && box.hidden === false && !document.querySelector('#text').disabled;
+    })()`),
   );
 
   check(
@@ -766,6 +769,11 @@ enabled = false
       15000,
     ),
     await evaluate(`(document.getElementById('file-body')?.innerText || '').slice(0, 300)`),
+  );
+  check(
+    'файлы проекта: поле ввода осталось на вкладке файла',
+    await evaluate(`document.getElementById('file-view')?.hidden === false
+      && document.getElementById('composer')?.hidden === false`),
   );
   await evaluate(`(() => { document.getElementById('file-back').click(); return true; })()`);
   check(

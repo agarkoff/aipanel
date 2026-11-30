@@ -683,6 +683,7 @@ try {
       highlighted: Boolean(document.querySelector('#file-body .hl-k')),
       feedHidden: getComputedStyle(document.getElementById('feed')).display === 'none',
       dockHidden: document.getElementById('files-view').hidden,
+      composerHidden: document.getElementById('composer').hidden,
     };
   })()`);
   check('файл открылся вкладкой', !tab.hidden && tab.tabs.length === 2, tab);
@@ -692,6 +693,26 @@ try {
   check('ключевые слова подсвечены', tab.highlighted);
   check('лента уступила место файлу', tab.feedHidden);
   check('выезжающая панель убралась, когда файл открыли', tab.dockHidden);
+  // Из диффа копируют строки и спрашивают о них в чате: поле ввода остаётся.
+  check('поле ввода не пропало на вкладке файла', tab.composerHidden === false, tab);
+  // И вопрос с этой вкладки уходит в сессию, не закрывая файл.
+  const askFromFile = await evaluate(`(() => {
+    const area = document.getElementById('text');
+    area.value = 'что делает fn main?';
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('composer').requestSubmit();
+    return {
+      sent: window.__sent.filter((m) => m.t === 'send').map((m) => m.text),
+      tab: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
+      view: !document.getElementById('file-view').hidden,
+      value: area.value,
+    };
+  })()`);
+  check(
+    'с вкладки файла вопрос уходит в сессию, а вкладка остаётся',
+    askFromFile.sent.includes('что делает fn main?') && askFromFile.tab === 'main.rs' && askFromFile.view && askFromFile.value === '',
+    askFromFile,
+  );
 
   // Вторая вкладка и переключение: панель открываем снова, файл — другой.
   await evaluate(`document.getElementById('files-btn').click()`);
@@ -1089,10 +1110,12 @@ try {
         Math.round(t.getBoundingClientRect().height),
       ),
       headHeight: Math.round(document.getElementById('file-head').getBoundingClientRect().height),
+      composerHidden: document.getElementById('composer').hidden,
     };
   })()`);
   check('на телефоне файл занимает весь блок ленты', phoneFile.width === phoneFile.wrap, phoneFile);
   check('вкладка файла открыта и на телефоне', phoneFile.tab === 'README.md' && !phoneFile.hidden, phoneFile);
+  check('на телефоне поле ввода тоже остаётся', phoneFile.composerHidden === false, phoneFile);
   check(
     'вкладки на телефоне компактные, а не в пол-ленты',
     phoneFile.tabHeights.length >= 1 &&

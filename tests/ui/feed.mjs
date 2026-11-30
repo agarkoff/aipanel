@@ -2899,13 +2899,26 @@ try {
     await wait(20);
     const subFilled = document.querySelector('#sub-feed .item[data-id="s3"] .body');
     const subFill = { same: subFilled === subBox, before: subWasScrolled, top: subFilled.scrollTop };
+    // Панель подагента не отнимает поле ввода: вопрос с неё уходит в основную
+    // сессию, а панель остаётся открытой.
+    const sentBefore = window.__sent.length;
+    const area = document.getElementById('text');
+    area.value = 'вопрос в основную сессию';
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('composer').requestSubmit();
+    await wait(20);
+    const mainAsk = {
+      sent: window.__sent.slice(sentBefore).filter((m) => m.t === 'send').map((m) => m.text),
+      panel: !document.getElementById('sub-view').hidden,
+      value: area.value,
+    };
     document.getElementById('sub-view-back').click();
     await wait(20);
     return {
       mainBefore, itemCount, cards: cards.length, cardText, cardMeta, cardSub,
       result: resultLabel ? resultLabel.textContent : '', noStrip,
       watch, panelShown, mainStill, scrollBefore, scrollAfter, composerHidden, panelTitle, panelMeta,
-      subItems, subText, favs, subFill,
+      subItems, subText, favs, subFill, mainAsk,
       panelHidden: document.getElementById('sub-view').hidden,
       composerBack: document.getElementById('composer').hidden,
       unwatched: window.__subWatched.some((m) => m.t === 'unwatch_sub' && m.sub === 'a1'),
@@ -2920,8 +2933,6 @@ try {
   check('подагенты: итог подагента виден под карточкой',
     subs.result === 'Итог подагента', subs);
   check('подагенты: карточка открывает панель, лента сессии остаётся',
-    // Поле ввода скрывается, и лента получает его высоту — прокрутка может
-    // сдвинуться на эту величину, но не должна прыгнуть в начало или в конец.
     subs.watch.t === 'watch_sub' && subs.watch.sub === 'a1' && subs.panelShown
       && subs.mainStill === subs.itemCount
       && Math.abs(subs.scrollAfter - subs.scrollBefore) < 200, subs);
@@ -2932,8 +2943,10 @@ try {
     subs.subItems === 2 && subs.subText.includes('Причину нашёл') && subs.favs === 0, subs);
   check('подагенты: дописанное размышление не подменяет блок прокрутки',
     subs.subFill.same && subs.subFill.before > 0 && subs.subFill.top === subs.subFill.before, subs);
-  check('подагенты: поле ввода скрыто на время панели и возвращается после',
-    subs.composerHidden === true && subs.composerBack === false, subs);
+  check('подагенты: поле ввода остаётся и пишет в основную сессию',
+    subs.composerHidden === false && subs.composerBack === false
+      && subs.mainAsk.sent.join('|') === 'вопрос в основную сессию'
+      && subs.mainAsk.panel && subs.mainAsk.value === '', subs);
   check('подагенты: панель закрывается и отписывается, адрес чист',
     subs.panelHidden && subs.unwatched && !subs.hashAfter.includes('sub='), subs);
 
