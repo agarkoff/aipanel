@@ -1410,7 +1410,6 @@ function startRename(place, agent, session, row) {
   // телефоне так удобнее печатать, и не приходится угадывать место под палец.
   if (place === 'header') {
     $('title').replaceChildren(input);
-    $('rename').hidden = true;
   } else if (row.isConnected) row.append(input);
   else {
     renaming = null;
@@ -1455,12 +1454,6 @@ function onRenameResult(msg) {
 
 $('title').addEventListener('click', () => {
   if (renaming) return;
-  const cur = current();
-  if (cur) startRename('header', cur.agent, cur.session);
-});
-// Карандаш рядом с заголовком делает правку имени заметной — в том числе на
-// телефоне, где наведение и подсказки недоступны.
-$('rename').addEventListener('click', () => {
   const cur = current();
   if (cur) startRename('header', cur.agent, cur.session);
 });

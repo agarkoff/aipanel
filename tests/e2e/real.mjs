@@ -1193,7 +1193,7 @@ enabled = false
   await send('Target.closeTarget', { targetId: phoneTarget.targetId });
 
   // Переименование: браузер -> агент -> строка custom-title в транскрипте.
-  await evaluate(`(() => { document.querySelector('#rename').click(); return true; })()`);
+  await evaluate(`(() => { document.querySelector('#title').click(); return true; })()`);
   const typed = await evaluate(`(() => {
     const input = document.querySelector('#title input.rename');
     if (!input) return false;

@@ -304,11 +304,10 @@ try {
   if (!(await waitFor(`document.getElementById('title').textContent === 'Старое имя'`))) {
     throw new Error('сессия не открылась');
   }
-  const pencil = await evaluate(`(() => {
-    const b = document.getElementById('rename');
-    return { hidden: b.hidden, disabled: b.disabled };
-  })()`);
-  check('рядом с заголовком есть карандаш правки', !pencil.hidden && !pencil.disabled, pencil);
+  check(
+    'в шапке нет отдельной кнопки правки',
+    (await evaluate(`document.getElementById('rename') === null`)) === true,
+  );
 
   await click('#title');
   let field = await renameInput('.rename-header');
@@ -332,11 +331,10 @@ try {
   check('после ответа агента шапка показывает новое имя', true);
   check('поле в шапке закрылось', (await evaluate(`document.querySelector('.rename-header') === null`)) === true);
 
-  // Карандаш рядом с заголовком открывает то же поле. Отдельного пункта в панели
-  // под стрелкой нет: правка живёт в шапке, рядом с самим названием.
-  await click('#rename');
+  // Повторное нажатие на заголовок снова открывает поле: другого входа нет.
+  await click('#title');
   field = await renameInput('.rename-header');
-  check('карандаш в шапке открывает поле', field !== null);
+  check('повторное нажатие на заголовок открывает поле', field !== null);
   await evaluate(`document.querySelector('.rename-header').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
 
   await click('#more');
@@ -414,26 +412,15 @@ try {
   // --- телефон: поле не выходит за экран и не даёт Safari приблизить страницу
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
   await sleep(100);
-  const pencilMobile = await evaluate(`(() => {
-    const b = document.getElementById('rename');
-    const box = b.getBoundingClientRect();
-    return { hidden: b.hidden, width: box.width, height: box.height };
-  })()`);
-  check('карандаш правки на телефоне под палец (32px)', !pencilMobile.hidden && pencilMobile.width >= 32 && pencilMobile.height >= 32, pencilMobile);
+  const noPencil = await evaluate(`document.getElementById('rename') === null`);
+  check('на телефоне отдельной кнопки правки нет', noPencil === true);
   await click('#title');
   let mobile = await renameInput('.rename-header');
   check('на телефоне заголовок тоже правится', mobile !== null);
   check('поле в шапке не шире экрана', mobile && mobile.left >= 0 && mobile.right <= mobile.viewport, mobile);
   check('поле на телефоне не приближает страницу (16px)', mobile && mobile.font === '16px', mobile);
   await evaluate(`document.querySelector('.rename-header').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-
-  // На телефоне наведение недоступно, поэтому карандаш — основной вход.
-  await click('#rename');
-  mobile = await renameInput('.rename-header');
-  check('карандаш на телефоне открывает поле', mobile !== null, mobile);
-  check('поле из карандаша на телефоне тоже 16px', mobile && mobile.font === '16px', mobile);
   check('в панели под стрелкой нет отдельного пункта', (await evaluate(`document.getElementById('sm-rename') === null`)) === true);
-  await evaluate(`document.querySelector('.rename-header').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
 
   await click('#back');
   if (!(await waitFor(`!document.getElementById('app').classList.contains('viewing')`))) {

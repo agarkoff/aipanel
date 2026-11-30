@@ -132,7 +132,6 @@ function renderHeader() {
     titleEl.classList.remove('editable');
     titleEl.removeAttribute('title');
     titleEl.tabIndex = -1;
-    $('rename').hidden = true;
     $('subtitle').textContent = '';
     $('subtitle').removeAttribute('title');
     $('sm-total').hidden = true;
@@ -157,10 +156,6 @@ function renderHeader() {
     titleEl.title = 'Переименовать сессию';
     titleEl.tabIndex = 0;
   }
-  // Карандаш ведёт к тому же полю, что и нажатие на заголовок. У агента не в
-  // сети правка не отправится, поэтому кнопка неактивна.
-  $('rename').hidden = Boolean(editing);
-  $('rename').disabled = !agent.online;
   $('subtitle').textContent = `${agent.name} · ${session.tool} · ${placeFull(session)}`;
   $('subtitle').title = placeHint(session);
   renderTotal(session);
