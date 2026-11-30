@@ -26,7 +26,7 @@ use crate::{
     auth::{header_str, origin_ok},
     push,
     ws_agent::{safe_id, valid_name},
-    App, BrowserEntry, Inner, Pending, TerminalWait, Upload, DEAD_AFTER, PING_EVERY,
+    App, BrowserEntry, CachedPlace, Inner, Pending, TerminalWait, Upload, DEAD_AFTER, PING_EVERY,
 };
 
 pub(crate) const MAX_TEXT: usize = 200_000;
@@ -607,6 +607,29 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             inner.unwatch(browser);
             if let Some(b) = inner.browsers.get_mut(&browser) {
                 b.watching = Some((agent.clone(), session.clone()));
+            }
+            // Ленту открыли повторно: страница и место чтения уже есть у
+            // сервера — отдаём их сразу, не дожидаясь агента. Свежая страница
+            // потом тихо заменит показанное, а место не сдвинется.
+            let tx = inner.browsers.get(&browser).map(|b| b.tx.clone());
+            let page = inner.cached_feed(&owner, &agent, &session);
+            let place = inner.cached_place(&owner, &agent, &session);
+            if let Some(tx) = tx {
+                if let Some(place) = place {
+                    let pos = match place {
+                        CachedPlace::None => None,
+                        CachedPlace::At(pos) => Some(pos),
+                    };
+                    let _ = tx.try_send(
+                        json!({
+                            "t": "scroll", "agent": &agent, "session": &session, "pos": pos,
+                        })
+                        .to_string(),
+                    );
+                }
+                if let Some(page) = page {
+                    let _ = tx.try_send(page);
+                }
             }
             // Отправляем всегда: агент в ответ пришлёт свежую ленту целиком.
             inner.to_agent(
@@ -1474,6 +1497,9 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
                 return;
             };
+            // Место запоминаем и у себя: следующее открытие сессии встанет на
+            // него сразу, не дожидаясь ответа агента на `scroll`.
+            inner.cache_place(&owner, &agent, &session, Some(pos.clone()));
             inner.to_agent(&owner, &agent, ServerMsg::ScrollSet { session, pos });
         }
         BrowserMsg::ListScroll { pos } => {

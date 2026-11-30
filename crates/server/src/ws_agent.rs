@@ -329,6 +329,11 @@ pub(crate) fn on_agent_msg(
                 "items": items, "drop": drop, "more": more,
             })
             .to_string();
+            // Первую страницу сервер запоминает: следующее открытие этой сессии
+            // покажет её сразу, не дожидаясь агента и его канала.
+            if reset {
+                inner.cache_feed(owner, agent, &session, &text);
+            }
             for b in inner.browsers.values() {
                 if b.owner == owner
                     && matches!(&b.watching, Some((a, s)) if a == agent && *s == session)
@@ -394,6 +399,9 @@ pub(crate) fn on_agent_msg(
             if !allowed {
                 return None;
             }
+            // Место чтения тоже запоминаем: с ним кэшированная лента сразу
+            // встанет туда, где человек остановился, а не сверху.
+            inner.cache_place(owner, agent, &session, pos.clone());
             if let Some(p) = inner.pending.remove(&id) {
                 if let Some(b) = inner.browsers.get(&p.browser) {
                     let _ = b.tx.try_send(

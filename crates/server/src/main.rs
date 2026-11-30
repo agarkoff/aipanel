@@ -1,6 +1,7 @@
 //! Сервер панели: принимает исходящие подключения агентов, отдаёт веб-интерфейс
-//! и пересылает сообщения между браузерами и агентами. Ленты сессий не хранит —
-//! в памяти только списки сессий и активные подключения.
+//! и пересылает сообщения между браузерами и агентами. Диск не нужен: в памяти
+//! только списки сессий, активные подключения и последняя первая страница каждой
+//! ленты — чтобы открытие сессии не ждало агента.
 
 mod assets;
 mod auth;
@@ -30,6 +31,17 @@ use crate::auth::{
 
 const PING_EVERY: Duration = Duration::from_secs(25);
 const DEAD_AFTER: Duration = Duration::from_secs(90);
+/// Сколько памяти сервер держит под последние первые страницы лент. Панель
+/// живёт на небольшом VPS, поэтому предел скромный: вытесняется самая старая.
+const FEED_CACHE_BYTES: usize = 32 * 1024 * 1024;
+/// Страница больше этого не запоминается: одна тяжёлая сессия не должна
+/// вытеснить все остальные.
+const FEED_CACHE_PAGE: usize = 8 * 1024 * 1024;
+/// Сколько страница считается свежей. Старше — не отдаётся вовсе: лучше
+/// подождать агента, чем показать ленту, отставшую на часы.
+const FEED_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+/// Сколько мест чтения помнить. Они крошечные, но и им нужен предел.
+const FEED_PLACES: usize = 512;
 
 /// Время в миллисекундах с эпохи Unix: по нему сравниваются место прокрутки
 /// списка, записанное разными устройствами и агентами.
@@ -70,6 +82,21 @@ struct BrowserEntry {
     watching: Option<(String, String)>,
     /// Подагент, лента которого открыта вкладкой; `None` — показана основная.
     sub: Option<String>,
+}
+
+/// Первая страница ленты, которую сервер запомнил: готовая строка сообщения
+/// `history` (та же, что уходит браузеру) и время записи для вытеснения.
+struct CachedFeed {
+    text: String,
+    at: Instant,
+}
+
+/// Место чтения, которое помнит сервер. Отсутствие записи в `feed_places`
+/// значит «не знаем»; `None` — знаем, что места нет (сессию ещё не читали).
+#[derive(Clone)]
+enum CachedPlace {
+    None,
+    At(ScrollPos),
 }
 
 /// Команда браузера, ожидающая ответа агента.
@@ -142,6 +169,14 @@ struct Inner {
     /// (пользователь, агент, сессия), о которых устройствам уже отправлено
     /// уведомление: когда сессию откроют, эти плашки нужно убрать.
     notified: HashSet<(String, String, String)>,
+    /// Последняя первая страница каждой ленты: открытие сессии отдаёт её сразу,
+    /// не дожидаясь агента. Свежая страница потом тихо заменяет показанное.
+    feeds: HashMap<(String, String, String), CachedFeed>,
+    /// Сколько байт занимают страницы в `feeds`.
+    feed_bytes: usize,
+    /// Последнее место чтения каждой сессии: без него кэш открывал бы ленту
+    /// сверху и дёргал её, когда придёт настоящее место от агента.
+    feed_places: HashMap<(String, String, String), (Instant, CachedPlace)>,
     /// Адрес панели (`https://…`) по заголовку Origin браузера: контакт для
     /// VAPID, если `PANEL_VAPID_SUB` не задан.
     origin: Option<String>,
@@ -359,6 +394,90 @@ impl Inner {
         if self.watchers(&owner, &agent, &session) == 0 {
             self.to_agent(&owner, &agent, ServerMsg::Unwatch { session });
         }
+    }
+
+    /// Запомнить первую страницу ленты. Кэшируется только `reset`-страница:
+    /// дополнения приходят маленькими, а при следующем открытии лента всё равно
+    /// перечитывается целиком.
+    fn cache_feed(&mut self, owner: &str, agent: &str, session: &str, text: &str) {
+        let key = (owner.to_owned(), agent.to_owned(), session.to_owned());
+        if text.len() > FEED_CACHE_PAGE {
+            // Старую страницу этой сессии тоже убираем: она уже не та.
+            if let Some(old) = self.feeds.remove(&key) {
+                self.feed_bytes = self.feed_bytes.saturating_sub(old.text.len());
+            }
+            return;
+        }
+        if let Some(old) = self.feeds.remove(&key) {
+            self.feed_bytes = self.feed_bytes.saturating_sub(old.text.len());
+        }
+        self.feed_bytes += text.len();
+        self.feeds.insert(
+            key,
+            CachedFeed {
+                text: text.to_owned(),
+                at: Instant::now(),
+            },
+        );
+        while self.feed_bytes > FEED_CACHE_BYTES {
+            let Some(oldest) = self
+                .feeds
+                .iter()
+                .min_by_key(|(_, f)| f.at)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some(old) = self.feeds.remove(&oldest) {
+                self.feed_bytes = self.feed_bytes.saturating_sub(old.text.len());
+            }
+        }
+    }
+
+    /// Запомненная первая страница, если она ещё свежая. Обращение обновляет
+    /// время: вытесняется то, чем давно не пользовались.
+    fn cached_feed(&mut self, owner: &str, agent: &str, session: &str) -> Option<String> {
+        let key = (owner.to_owned(), agent.to_owned(), session.to_owned());
+        let feed = self.feeds.get_mut(&key)?;
+        if feed.at.elapsed() > FEED_CACHE_TTL {
+            return None;
+        }
+        feed.at = Instant::now();
+        Some(feed.text.clone())
+    }
+
+    /// Запомнить место чтения сессии. `None` — место известно и его нет.
+    fn cache_place(
+        &mut self,
+        owner: &str,
+        agent: &str,
+        session: &str,
+        pos: Option<ScrollPos>,
+    ) {
+        let key = (owner.to_owned(), agent.to_owned(), session.to_owned());
+        let place = match pos {
+            Some(pos) => CachedPlace::At(pos),
+            None => CachedPlace::None,
+        };
+        self.feed_places.insert(key, (Instant::now(), place));
+        while self.feed_places.len() > FEED_PLACES {
+            let Some(oldest) = self
+                .feed_places
+                .iter()
+                .min_by_key(|(_, (at, _))| *at)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            self.feed_places.remove(&oldest);
+        }
+    }
+
+    /// Запомненное место чтения сессии. `None` — сервер его не знает.
+    fn cached_place(&self, owner: &str, agent: &str, session: &str) -> Option<CachedPlace> {
+        self.feed_places
+            .get(&(owner.to_owned(), agent.to_owned(), session.to_owned()))
+            .map(|(_, pos)| pos.clone())
     }
 }
 
@@ -2729,6 +2848,133 @@ mod tests {
             other_rx.try_recv().is_err(),
             "лента подагента ушла в чужую сессию"
         );
+    }
+
+    /// Открытие сессии повторно не ждёт агента: сервер отдаёт запомненную
+    /// первую страницу и место чтения сразу, а агенту по-прежнему шлёт `Watch`
+    /// за свежей лентой.
+    #[test]
+    fn cached_feed_and_place_are_sent_on_watch() {
+        let (agent_tx, mut agent_rx) = mpsc::channel::<ServerMsg>(8);
+        let (tx1, mut rx1) = mpsc::channel::<String>(8);
+        let (tx2, mut rx2) = mpsc::channel::<String>(8);
+        let (tx3, mut rx3) = mpsc::channel::<String>(8);
+        let mut inner = Inner::default();
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(agent_tx),
+                ..entry()
+            },
+        );
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: tx1,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        // Агент прислал первую страницу — сервер её запомнил.
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::History {
+                session: "opencode:s1".into(),
+                reset: true,
+                items: vec![aipanel_proto::Item {
+                    id: "m1:0".into(),
+                    ts: 1,
+                    role: "assistant".into(),
+                    kind: "text".into(),
+                    text: "запомненное".into(),
+                    tool: None,
+                    sub: None,
+                    after: None,
+                }],
+                drop: Vec::new(),
+                more: false,
+            },
+        );
+        // Место чтения сервер тоже видел — запоминаем, как приходит от агента.
+        app.lock().cache_place(
+            "alice",
+            "pc",
+            "opencode:s1",
+            Some(ScrollPos {
+                id: "m1:0".into(),
+                off: -10.0,
+                top: 120.0,
+                end: false,
+            }),
+        );
+
+        // Другой браузер того же пользователя открывает ту же сессию.
+        app.lock().browsers.insert(
+            2,
+            BrowserEntry {
+                tx: tx2,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        on_browser_msg(
+            &app,
+            2,
+            BrowserMsg::Watch {
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+            },
+        );
+
+        // Сначала место, потом страница — и оба сразу, без ответа агента.
+        let first = rx2.try_recv().unwrap();
+        assert!(
+            first.contains("\"t\":\"scroll\"") && first.contains("\"pos\":{"),
+            "{first}"
+        );
+        let second = rx2.try_recv().unwrap();
+        assert!(
+            second.contains("\"t\":\"history\"") && second.contains("запомненное"),
+            "{second}"
+        );
+        // Агенту по-прежнему ушёл запрос свежей ленты.
+        assert!(
+            matches!(agent_rx.try_recv().unwrap(), ServerMsg::Watch { session } if session == "opencode:s1"),
+            "агенту не ушёл Watch"
+        );
+        // Первому браузеру кэш не дублируется: он уже смотрит сессию.
+        assert!(rx1.try_recv().is_err());
+
+        // Чужому пользователю кэш не достаётся.
+        app.lock().browsers.insert(
+            3,
+            BrowserEntry {
+                tx: tx3,
+                owner: "bob".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        on_browser_msg(
+            &app,
+            3,
+            BrowserMsg::Watch {
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+            },
+        );
+        assert!(rx3.try_recv().is_err(), "чужому пользователю ушла лента");
     }
 
     #[test]
