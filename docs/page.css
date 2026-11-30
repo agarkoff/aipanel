@@ -6,11 +6,9 @@ nav a { color:#9bf4c4 }
 .scenario { display:grid; grid-template-columns:minmax(0, .78fr) minmax(0, 1.22fr); gap:30px; align-items:center; margin:20px 0; padding:clamp(18px, 3vw, 36px) }
 .scenario h3 { margin:10px 0; font-size:clamp(26px, 3vw, 38px) }
 .scenario p:last-child { color:#e1e8ed }
-.scenario picture { display:block; border-radius:10px; overflow:hidden; background:white }
-.scenario img { width:100%; height:auto; display:block }
-#sessions picture { max-width:465px; justify-self:center }
+.scenario .shot { display:block; width:100%; height:auto; border-radius:10px; background:#fff }
+#sessions .shot { max-width:465px; justify-self:center }
 @media (max-width:760px) { .scenario { grid-template-columns:1fr; gap:12px } }
-
 @media (min-width:761px) {
   header, main, footer { max-width:1440px }
   .scenario { grid-template-columns:minmax(0,1fr); gap:24px; margin-block:32px }
@@ -20,5 +18,5 @@ nav a { color:#9bf4c4 }
   .scenario p { grid-column:2; margin:0; max-width:72ch }
   .scenario p:first-of-type { grid-row:1 / 3 }
   .scenario p:last-child { grid-row:3 }
-  .scenario picture, #sessions picture { width:100%; max-width:none }
+  .scenario .shot, #sessions .shot { width:100%; max-width:none; justify-self:stretch }
 }

@@ -5,61 +5,60 @@
 <section id="demo"><h2>Внутри AiPanel</h2><nav aria-label="Демонстрации"><a href="#sessions">Сессии</a><a href="#feed">Переписка</a><a href="#files">Файлы</a><a href="#git">Git</a><a href="#terminal">Терминал</a></nav>
   <article class="scenario" id="sessions">
     <div><small>Сессии</small><h3>Найдите нужный диалог</h3><p>Список объединяет сессии Claude Code, Codex и opencode по машинам и проектам. Цветной индикатор показывает, где агент ещё работает.</p><p>Введите «Тесты» в поле поиска. Список сужается с каждой буквой, и сессию «Тесты для API» можно открыть прямо из результатов.</p></div>
-    <picture>
-      <source media="(min-width: 761px) and (prefers-reduced-motion: reduce)" srcset="sessions-wide.png">
-      <source media="(prefers-reduced-motion: reduce)" srcset="sessions.png">
-      <source media="(min-width: 761px)" type="image/webp" srcset="sessions-wide.webp">
-      <source media="(min-width: 761px)" srcset="sessions-wide.gif">
-      <source type="image/webp" srcset="sessions.webp">
-      <img loading="lazy" src="sessions.gif" alt="Найдите нужный диалог. Введите «Тесты» в поле поиска. Список сужается с каждой буквой, и сессию «Тесты для API» можно открыть прямо из результатов.">
-    </picture>
+    <video class="shot" src="sessions.mp4" poster="sessions.png" data-src="sessions.mp4" data-poster="sessions.png" data-wide-src="sessions-wide.mp4" data-wide-poster="sessions-wide.png" autoplay loop muted playsinline preload="metadata" aria-label="Найдите нужный диалог. Введите «Тесты» в поле поиска. Список сужается с каждой буквой, и сессию «Тесты для API» можно открыть прямо из результатов.">Найдите нужный диалог. Введите «Тесты» в поле поиска. Список сужается с каждой буквой, и сессию «Тесты для API» можно открыть прямо из результатов.</video>
   </article>
 
   <article class="scenario" id="feed">
     <div><small>Переписка</small><h3>Проверьте правку и продолжите работу</h3><p>В ленте рядом видны поручение, ответ агента и изменения в коде. Удалённые строки выделены красным, добавленные — зелёным.</p><p>Прокрутите ответ до диффа и напишите «Добавь тест для подсветки». Следующее сообщение уйдёт в ту же сессию вместе с контекстом разговора.</p></div>
-    <picture>
-      <source media="(min-width: 761px) and (prefers-reduced-motion: reduce)" srcset="feed-wide.png">
-      <source media="(prefers-reduced-motion: reduce)" srcset="feed.png">
-      <source media="(min-width: 761px)" type="image/webp" srcset="feed-wide.webp">
-      <source media="(min-width: 761px)" srcset="feed-wide.gif">
-      <source type="image/webp" srcset="feed.webp">
-      <img loading="lazy" src="feed.gif" alt="Проверьте правку и продолжите работу. Прокрутите ответ до диффа и напишите «Добавь тест для подсветки». Следующее сообщение уйдёт в ту же сессию вместе с контекстом разговора.">
-    </picture>
+    <video class="shot" src="feed.mp4" poster="feed.png" data-src="feed.mp4" data-poster="feed.png" data-wide-src="feed-wide.mp4" data-wide-poster="feed-wide.png" autoplay loop muted playsinline preload="metadata" aria-label="Проверьте правку и продолжите работу. Прокрутите ответ до диффа и напишите «Добавь тест для подсветки». Следующее сообщение уйдёт в ту же сессию вместе с контекстом разговора.">Проверьте правку и продолжите работу. Прокрутите ответ до диффа и напишите «Добавь тест для подсветки». Следующее сообщение уйдёт в ту же сессию вместе с контекстом разговора.</video>
   </article>
 
   <article class="scenario" id="files">
     <div><small>Файлы</small><h3>Откройте исходник рядом с лентой</h3><p>Панель файлов читает рабочую копию на машине агента. По дереву каталогов можно перейти к нужному файлу и открыть его в отдельной вкладке.</p><p>Раскройте src и выберите main.rs. Теперь можно прочитать код целиком и вернуться к переписке через вкладку сессии.</p></div>
-    <picture>
-      <source media="(min-width: 761px) and (prefers-reduced-motion: reduce)" srcset="files-wide.png">
-      <source media="(prefers-reduced-motion: reduce)" srcset="files.png">
-      <source media="(min-width: 761px)" type="image/webp" srcset="files-wide.webp">
-      <source media="(min-width: 761px)" srcset="files-wide.gif">
-      <source type="image/webp" srcset="files.webp">
-      <img loading="lazy" src="files.gif" alt="Откройте исходник рядом с лентой. Раскройте src и выберите main.rs. Теперь можно прочитать код целиком и вернуться к переписке через вкладку сессии.">
-    </picture>
+    <video class="shot" src="files.mp4" poster="files.png" data-src="files.mp4" data-poster="files.png" data-wide-src="files-wide.mp4" data-wide-poster="files-wide.png" autoplay loop muted playsinline preload="metadata" aria-label="Откройте исходник рядом с лентой. Раскройте src и выберите main.rs. Теперь можно прочитать код целиком и вернуться к переписке через вкладку сессии.">Откройте исходник рядом с лентой. Раскройте src и выберите main.rs. Теперь можно прочитать код целиком и вернуться к переписке через вкладку сессии.</video>
   </article>
 
   <article class="scenario" id="git">
     <div><small>Git</small><h3>Проследите историю изменения</h3><p>Панель Git показывает историю репозитория, ветки и файлы каждого коммита. Она помогает выяснить, какой правкой появилось интересующее поведение.</p><p>Выберите коммит, посмотрите список затронутых файлов и откройте файл для сравнения версий.</p></div>
-    <picture>
-      <source media="(min-width: 761px) and (prefers-reduced-motion: reduce)" srcset="git-wide.png">
-      <source media="(prefers-reduced-motion: reduce)" srcset="git.png">
-      <source media="(min-width: 761px)" type="image/webp" srcset="git-wide.webp">
-      <source media="(min-width: 761px)" srcset="git-wide.gif">
-      <source type="image/webp" srcset="git.webp">
-      <img loading="lazy" src="git.gif" alt="Проследите историю изменения. Выберите коммит, посмотрите список затронутых файлов и откройте файл для сравнения версий.">
-    </picture>
+    <video class="shot" src="git.mp4" poster="git.png" data-src="git.mp4" data-poster="git.png" data-wide-src="git-wide.mp4" data-wide-poster="git-wide.png" autoplay loop muted playsinline preload="metadata" aria-label="Проследите историю изменения. Выберите коммит, посмотрите список затронутых файлов и откройте файл для сравнения версий.">Проследите историю изменения. Выберите коммит, посмотрите список затронутых файлов и откройте файл для сравнения версий.</video>
   </article>
 
   <article class="scenario" id="terminal">
     <div><small>Терминал</small><h3>Запустите команду на машине агента</h3><p>У каждой сессии можно открыть терминал прямо под лентой. Команда выполняется в каталоге проекта, а вывод остаётся рядом с перепиской.</p><p>Введите echo ready и запустите команду. В терминале появится ready и статус завершения — так же можно проверить сборку или запустить тесты.</p></div>
-    <picture>
-      <source media="(min-width: 761px) and (prefers-reduced-motion: reduce)" srcset="terminal-wide.png">
-      <source media="(prefers-reduced-motion: reduce)" srcset="terminal.png">
-      <source media="(min-width: 761px)" type="image/webp" srcset="terminal-wide.webp">
-      <source media="(min-width: 761px)" srcset="terminal-wide.gif">
-      <source type="image/webp" srcset="terminal.webp">
-      <img loading="lazy" src="terminal.gif" alt="Запустите команду на машине агента. Введите echo ready и запустите команду. В терминале появится ready и статус завершения — так же можно проверить сборку или запустить тесты.">
-    </picture>
+    <video class="shot" src="terminal.mp4" poster="terminal.png" data-src="terminal.mp4" data-poster="terminal.png" data-wide-src="terminal-wide.mp4" data-wide-poster="terminal-wide.png" autoplay loop muted playsinline preload="metadata" aria-label="Запустите команду на машине агента. Введите echo ready и запустите команду. В терминале появится ready и статус завершения — так же можно проверить сборку или запустить тесты.">Запустите команду на машине агента. Введите echo ready и запустите команду. В терминале появится ready и статус завершения — так же можно проверить сборку или запустить тесты.</video>
   </article>
-</section></main><footer><strong>AiPanel</strong><a href="https://github.com/agarkoff/aipanel#readme">Документация ↗</a></footer></html>
+</section></main><footer><strong>AiPanel</strong><a href="https://github.com/agarkoff/aipanel#readme">Документация ↗</a></footer><script>
+(() => {
+  const wide = matchMedia('(min-width: 761px)');
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  const end = (v) => {
+    if (!v.duration) return;
+    v.currentTime = Math.max(0, v.duration - 0.04);
+  };
+  const tune = (v) => {
+    const src = wide.matches ? v.dataset.wideSrc : v.dataset.src;
+    if (v.getAttribute('src') !== src) {
+      v.setAttribute('src', src);
+      v.load();
+    }
+    v.poster = wide.matches ? v.dataset.widePoster : v.dataset.poster;
+    if (still.matches) {
+      v.removeAttribute('autoplay');
+      v.pause();
+      if (v.readyState >= 1) end(v);
+      else v.addEventListener('loadedmetadata', () => end(v), { once: true });
+      return;
+    }
+    v.setAttribute('autoplay', '');
+    v.play().catch(() => {});
+  };
+  for (const v of document.querySelectorAll('video.shot')) {
+    tune(v);
+    for (const query of [wide, still]) {
+      const onChange = () => tune(v);
+      if (query.addEventListener) query.addEventListener('change', onChange);
+      else query.addListener(onChange);
+    }
+  }
+})();
+</script></html>
