@@ -647,7 +647,7 @@ impl Codex {
                     self.st.lock().unwrap().loaded.insert(id.to_owned());
                 }
                 Err(e) if e.contains("no rollout") => {}
-                Err(e) => return Err(e),
+                Err(e) => return Err(explain(e)),
             }
         }
         client
@@ -659,6 +659,7 @@ impl Codex {
                 self.wake.notify_waiters();
                 None
             })
+            .map_err(explain)
     }
 
     pub async fn interrupt(&self, id: &str) -> Result<(), String> {
@@ -1334,6 +1335,19 @@ fn strip_provider(model: &str) -> String {
         .trim()
         .rsplit_once('/')
         .map_or_else(|| model.trim().to_owned(), |(_, id)| id.trim().to_owned())
+}
+
+/// Ошибки Codex, которые видит человек: английскую строку он не поймёт, а
+/// подсказка панели — единственное место, где можно объяснить, что случилось.
+fn explain(e: String) -> String {
+    if e.contains("already has an active writer") {
+        "в сессию уже пишет другой процесс Codex — другая копия панели, приложение \
+         или TUI. Codex разрешает одну запись на поток: закройте сессию там или \
+         перезапустите тот процесс и повторите"
+            .into()
+    } else {
+        e
+    }
 }
 
 /// Кусок текста вокруг совпадения для результата поиска. `at` и `len` — в
