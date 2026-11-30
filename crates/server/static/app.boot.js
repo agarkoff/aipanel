@@ -216,6 +216,8 @@ function connect() {
     reloadFilesOnReconnect();
     // История Git открытой панели — тоже.
     reloadGitOnReconnect();
+    // Панель терминала: прежняя команда вместе с соединением потеряна.
+    reloadTerminalOnReconnect();
     if (selected) {
       send({ t: 'watch', agent: selected.agent, session: selected.session });
       // Открыта панель подагента: её ленту тоже просим заново.
@@ -282,6 +284,7 @@ function onMessage(msg) {
     renderWho();
     applyFilesAgents();
     applyGitAgents();
+    applyTerminalAgents();
     // Сессию могли удалить в другой вкладке: её ленты больше нет.
     const open = selected && agents.find((a) => a.name === selected.agent);
     if (open && !open.sessions.some((s) => s.key === selected.session)) closeView();
@@ -370,6 +373,8 @@ function onMessage(msg) {
     onCommit(msg);
   } else if (msg.t === 'commit_diff') {
     onCommitDiff(msg);
+  } else if (msg.t === 'terminal') {
+    onTerminalOutput(msg);
   } else if (msg.t === 'commit_file') {
     onCommitFile(msg);
   } else if (msg.t === 'definition') {
@@ -396,6 +401,7 @@ function onMessage(msg) {
       endAttachWait(`Вложение: ${msg.error || 'агент не ответил'}`, true);
     }
     else if (sendIds.has(msg.id)) onSendResult(msg);
+    else if (onTerminalError(msg.id, msg.error || 'агент не ответил')) return;
     // Остальные ответы никто не ждёт: так приходит тихая подписка на push,
     // которую панель повторяет при каждом запуске. Подсказку на них не
     // показываем — раньше здесь стояло «Доставлено агенту.», и на телефоне

@@ -26,7 +26,7 @@ use crate::{
     auth::{header_str, origin_ok},
     push,
     ws_agent::{safe_id, valid_name},
-    App, BrowserEntry, Inner, Pending, Upload, DEAD_AFTER, PING_EVERY,
+    App, BrowserEntry, Inner, Pending, TerminalWait, Upload, DEAD_AFTER, PING_EVERY,
 };
 
 pub(crate) const MAX_TEXT: usize = 200_000;
@@ -428,6 +428,32 @@ pub(crate) enum BrowserMsg {
         #[serde(default)]
         height: u32,
     },
+    /// Открыть (`open`) или закрыть нижнюю панель терминала у сессии `session`,
+    /// задать её высоту (`height`, 0 — по умолчанию) и флажок «под
+    /// администратором». Состояние хранится у агента.
+    TerminalStateSet {
+        session: String,
+        open: bool,
+        #[serde(default)]
+        height: u32,
+        #[serde(default)]
+        admin: bool,
+    },
+    /// Выполнить команду `command` в каталоге сессии `session`, `admin` — от
+    /// имени администратора. Вывод придёт несколькими сообщениями `terminal`.
+    TerminalRun {
+        id: String,
+        agent: String,
+        session: String,
+        command: String,
+        #[serde(default)]
+        admin: bool,
+    },
+    /// Остановить команду `id`, запущенную ранее в браузере.
+    TerminalStop {
+        agent: String,
+        id: String,
+    },
 }
 
 pub(crate) async fn browser_ws(
@@ -528,6 +554,18 @@ pub(crate) async fn browser_conn(app: Arc<App>, owner: String, device: String, s
     inner.unwatch(id);
     inner.browsers.remove(&id);
     inner.pending.retain(|_, p| p.browser != id);
+    // Команды терминала этого браузера показывать больше некому: их процесс
+    // останавливаем, ожидание вывода снимаем.
+    let running: Vec<(String, String, String)> = inner
+        .terminals
+        .iter()
+        .filter(|(_, t)| t.browser == id)
+        .map(|(cmd, t)| (cmd.clone(), t.owner.clone(), t.agent.clone()))
+        .collect();
+    for (cmd, owner, agent) in running {
+        inner.to_agent(&owner, &agent, ServerMsg::TerminalStop { id: cmd });
+    }
+    inner.terminals.retain(|_, t| t.browser != id);
     // Недописанные вложения: агент должен убрать за ними `.part`, иначе файл
     // останется в каталоге проекта навсегда.
     let keys: Vec<(u64, String)> = inner
@@ -1574,6 +1612,126 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     height,
                 },
             );
+        }
+        BrowserMsg::TerminalStateSet {
+            session,
+            open,
+            height,
+            admin,
+        } => {
+            let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
+                return;
+            };
+            if !valid_session(&session) {
+                return;
+            }
+            let height = height.min(aipanel_proto::MAX_TERMINAL_HEIGHT);
+            // Как и у панели Git, состояние меняем сразу: иначе следующее
+            // обновление списка агентов откатило бы нажатие до ответа агента.
+            for ((o, _), entry) in &mut inner.agents {
+                if *o == owner {
+                    entry.terminal.sessions.retain(|s| s != &session);
+                    if open {
+                        entry.terminal.sessions.push(session.clone());
+                    }
+                    if entry.terminal.sessions.len() > aipanel_proto::MAX_TERMINAL_SESSIONS {
+                        let extra =
+                            entry.terminal.sessions.len() - aipanel_proto::MAX_TERMINAL_SESSIONS;
+                        entry.terminal.sessions.drain(0..extra);
+                    }
+                    entry.terminal.height = height;
+                    entry.terminal.admin = admin;
+                    if height == 0 {
+                        entry.terminal.sizes.retain(|s| s.session != session);
+                    } else {
+                        match entry.terminal.sizes.iter_mut().find(|s| s.session == session) {
+                            Some(s) => s.height = height,
+                            None => entry
+                                .terminal
+                                .sizes
+                                .push(aipanel_proto::TerminalSessionSize {
+                                    session: session.clone(),
+                                    height,
+                                }),
+                        }
+                    }
+                    if entry.terminal.sizes.len() > aipanel_proto::MAX_PANEL_SIZES {
+                        let extra = entry.terminal.sizes.len() - aipanel_proto::MAX_PANEL_SIZES;
+                        entry.terminal.sizes.drain(0..extra);
+                    }
+                }
+            }
+            inner.broadcast_agents();
+            inner.to_all_agents(
+                &owner,
+                &ServerMsg::TerminalStateSet {
+                    session,
+                    open,
+                    height,
+                    admin,
+                },
+            );
+        }
+        BrowserMsg::TerminalRun {
+            id,
+            agent,
+            session,
+            command,
+            admin,
+        } => {
+            if !valid_session(&session) {
+                reply(&inner, browser, &id, "некорректная сессия");
+                return;
+            }
+            if !aipanel_proto::valid_terminal_command(&command) {
+                reply(&inner, browser, &id, "пустая или слишком длинная команда");
+                return;
+            }
+            if !inner.browser_owns(browser, &agent) {
+                reply(&inner, browser, &id, "нет доступа к этому агенту");
+                return;
+            }
+            let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
+                reply(&inner, browser, &id, "соединение с браузером потеряно");
+                return;
+            };
+            let cmd = format!("{browser}:{}", inner.id());
+            if !inner.to_agent(
+                &owner,
+                &agent,
+                ServerMsg::TerminalRun {
+                    id: cmd.clone(),
+                    session,
+                    command,
+                    admin,
+                },
+            ) {
+                reply(&inner, browser, &id, "агент не в сети");
+                return;
+            }
+            inner.terminals.insert(
+                cmd,
+                TerminalWait {
+                    browser,
+                    id,
+                    owner,
+                    agent,
+                },
+            );
+        }
+        BrowserMsg::TerminalStop { agent, id } => {
+            let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
+                return;
+            };
+            // Команда браузера ищется среди идущих: сервер знает её по своему id.
+            let cmd = inner
+                .terminals
+                .iter()
+                .find(|(_, t)| t.browser == browser && t.id == id && t.agent == agent)
+                .map(|(cmd, _)| cmd.clone());
+            if let Some(cmd) = cmd {
+                inner.to_agent(&owner, &agent, ServerMsg::TerminalStop { id: cmd });
+            }
         }
         BrowserMsg::PinSession { agent, session, on } => {
             if !inner.browser_owns(browser, &agent) {

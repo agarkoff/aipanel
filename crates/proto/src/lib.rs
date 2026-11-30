@@ -95,6 +95,10 @@ fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
 
+fn is_zero_i32(v: &i32) -> bool {
+    *v == 0
+}
+
 /// Элемент ленты сессии. Элемент с уже известным `id` заменяет прежний.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
@@ -452,6 +456,35 @@ pub struct GitState {
     /// сессию не открывает её панель: у каждой сессии своё состояние.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sessions: Vec<String>,
+}
+
+/// Размер нижней панели терминала, запомненный для одной сессии.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalSessionSize {
+    pub session: String,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub height: u32,
+}
+
+/// Состояние нижней панели терминала: высота, сессии с открытой панелью и
+/// выбранный флажок «под администратором». Хранится у агента (`terminal.json`),
+/// поэтому панель стоит одинаково во всех браузерах, а у каждой сессии своя.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalState {
+    /// Высота панели в точках для сессий, которых нет в `sizes`; 0 — высота по
+    /// умолчанию.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub height: u32,
+    /// Высота панели по сессиям: у каждой своя.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sizes: Vec<TerminalSessionSize>,
+    /// Ключи сессий, у которых панель терминала открыта.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<String>,
+    /// Флажок «под администратором»: его состояние общее для машины, чтобы
+    /// команда запускалась так же с любого устройства.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub admin: bool,
 }
 
 /// Модель, доступная в сессии opencode или Codex. Панель показывает их списком по `/models`.
@@ -851,6 +884,26 @@ pub enum AgentMsg {
         #[serde(default)]
         state: GitState,
     },
+    /// Состояние нижней панели терминала, сохранённое у агента. Приходит после
+    /// `Hello` и после каждого изменения.
+    TerminalState {
+        #[serde(default)]
+        state: TerminalState,
+    },
+    /// Очередная порция вывода команды `id`. `done` — команда закончилась:
+    /// `code` — код возврата, `error` — почему не удалось запустить. Последнее
+    /// сообщение приходит и при ошибке, поэтому панель не ждёт его вечно.
+    TerminalOutput {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        data: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        done: bool,
+        #[serde(default, skip_serializing_if = "is_zero_i32")]
+        code: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// Патч файла из коммита — для вкладки диффа. `orig` — прежний путь у
     /// переименования; `truncated` — текст не поместился целиком.
     CommitDiff {
@@ -1224,6 +1277,32 @@ pub const MAX_GIT_HEIGHT: u32 = 2000;
 /// Сколько сессий с открытой панелью Git помнит агент. Больше — это уже не
 /// состояние интерфейса, а журнал.
 pub const MAX_GIT_SESSIONS: usize = 100;
+
+/// Наибольшая длина команды терминала в символах. Одной строки хватает для
+/// любой разумной команды, а мусор из чужого браузера не должен раздувать
+/// сообщение и файл состояния.
+pub const MAX_TERMINAL_COMMAND: usize = 8000;
+
+/// Наибольшая высота панели терминала, которую панель присылает агенту.
+pub const MAX_TERMINAL_HEIGHT: u32 = 2000;
+
+/// Сколько сессий с открытой панелью терминала помнит агент.
+pub const MAX_TERMINAL_SESSIONS: usize = 100;
+
+/// Сколько вывода одной команды агент отдаёт панели. Дальше вывод бесполезен:
+/// это уже не результат, а поток, и канал браузера он занимать не должен.
+pub const MAX_TERMINAL_OUTPUT: usize = 256 << 10;
+
+/// Наибольшая длина одной порции вывода в сообщении WebSocket.
+pub const MAX_TERMINAL_CHUNK: usize = 32 << 10;
+
+/// Команда терминала приходит из браузера и уходит в оболочку на машине агента:
+/// пустая строка бессмысленна, а нулевой байт оборвал бы её на середине.
+pub fn valid_terminal_command(command: &str) -> bool {
+    !command.trim().is_empty()
+        && command.chars().count() <= MAX_TERMINAL_COMMAND
+        && !command.contains('\0')
+}
 
 /// Наибольшая ширина правой панели файлов, которую панель присылает агенту.
 pub const MAX_FILES_WIDTH: u32 = 2000;
@@ -2203,5 +2282,32 @@ pub enum ServerMsg {
     ListScroll {
         pos: ScrollPos,
         ts: i64,
+    },
+    /// Открыть (`open`) или закрыть нижнюю панель терминала у сессии `session`,
+    /// задать её высоту (`height`, 0 — по умолчанию) и флажок «под
+    /// администратором» (`admin`). Ответа нет: состояние приходит при
+    /// подключении и после каждого изменения, как у панели Git.
+    TerminalStateSet {
+        session: String,
+        open: bool,
+        #[serde(default)]
+        height: u32,
+        #[serde(default)]
+        admin: bool,
+    },
+    /// Выполнить команду `command` в каталоге сессии `session`. `admin` —
+    /// запустить от имени администратора. Вывод приходит порциями в
+    /// `AgentMsg::TerminalOutput` с тем же `id`.
+    TerminalRun {
+        id: String,
+        session: String,
+        command: String,
+        #[serde(default)]
+        admin: bool,
+    },
+    /// Остановить команду `id`: агент завершает её процесс и присылает
+    /// последнюю порцию вывода с `done`.
+    TerminalStop {
+        id: String,
     },
 }

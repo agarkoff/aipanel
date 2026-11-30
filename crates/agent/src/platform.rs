@@ -26,12 +26,16 @@ mod imp {
             STILL_ACTIVE,
         },
         Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
+        Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY},
         System::{
             Console::{
                 AttachConsole, FreeConsole, WriteConsoleInputW, INPUT_RECORD, INPUT_RECORD_0,
                 KEY_EVENT, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0,
             },
-            Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+            Threading::{
+                GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken,
+                PROCESS_QUERY_LIMITED_INFORMATION,
+            },
         },
     };
 
@@ -53,6 +57,30 @@ mod imp {
             let ok = GetExitCodeProcess(h, &raw mut code);
             CloseHandle(h);
             ok != 0 && code == STILL_ACTIVE as u32
+        }
+    }
+
+    /// Запущен ли агент с повышенными правами. Если да, команда терминала «под
+    /// администратором» идёт прямо из него — без служебной задачи и без UAC.
+    pub fn is_elevated() -> bool {
+        // SAFETY: псевдо-хэндл текущего процесса закрывать не нужно, токен
+        // открыт только на чтение и закрывается здесь же.
+        unsafe {
+            let mut token: windows_sys::Win32::Foundation::HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) == 0 {
+                return false;
+            }
+            let mut elevation = TOKEN_ELEVATION::default();
+            let mut size = 0u32;
+            let ok = GetTokenInformation(
+                token,
+                TokenElevation,
+                (&raw mut elevation).cast(),
+                crate::platform::win32_size::<TOKEN_ELEVATION>(),
+                &raw mut size,
+            );
+            CloseHandle(token);
+            ok != 0 && elevation.TokenIsElevated != 0
         }
     }
 
@@ -531,6 +559,12 @@ mod imp {
     pub fn pid_alive(pid: u32) -> bool {
         let proc_dir = std::path::Path::new("/proc");
         !proc_dir.is_dir() || proc_dir.join(pid.to_string()).exists()
+    }
+
+    /// На Unix команда «под администратором» идёт через `sudo -n`: проверять
+    /// повышенные права процесса незачем.
+    pub fn is_elevated() -> bool {
+        false
     }
 
     pub fn no_window(_cmd: &mut tokio::process::Command) {}

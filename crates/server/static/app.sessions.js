@@ -1673,6 +1673,8 @@ function select(agent, session, sub, item) {
   resetFilesView();
   // История Git относится к прежнему репозиторию: новой сессии — новая.
   resetGitView();
+  // Панель терминала тоже относится к прежней сессии и её каталогу.
+  resetTerminalView();
   // В поле — черновик открытой сессии, а не текст предыдущей.
   loadDraft();
   clearTimeout(copyIdTimer);
@@ -1753,6 +1755,8 @@ function closeView(keepUrl) {
   resetSubagentView();
   resetFilesView();
   resetGitView();
+  // Панель терминала тоже относится к прежней сессии и её каталогу.
+  resetTerminalView();
   resetPin();
   resetOlder();
   send({ t: 'unwatch' });

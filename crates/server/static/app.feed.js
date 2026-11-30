@@ -119,6 +119,8 @@ function renderHeader() {
   refreshCallTimers();
   syncFilesButton();
   syncGitButton();
+  syncTerminalButton();
+  syncTerminalCwd();
   // Сессию могли убрать из списка, пока правили её имя: поле больше не к чему.
   if (renaming && renaming.place === 'header' && !current()) dropRename();
   const cur = current();

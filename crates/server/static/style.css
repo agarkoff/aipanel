@@ -1961,6 +1961,214 @@ body.git-height-resizing { cursor: row-resize; user-select: none; }
   .git-author { display: none; }
 }
 
+/* Нижняя панель терминала: строка ввода с выводом над ней, под панелью Git и
+   полем ввода. Открытость и высоту помнит агент. */
+.term-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.term-btn[hidden] { display: none; }
+.term-btn:hover { background: var(--bg); color: var(--text); }
+.term-btn.on { color: var(--accent); }
+.term-view {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  height: clamp(200px, 34dvh, 360px);
+  min-height: 0;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.term-view[hidden] { display: none; }
+.term-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px 3px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.term-titles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+}
+.term-title { flex: none; font-size: 12px; font-weight: 600; }
+.term-cwd {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.term-clear {
+  flex: none;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.term-clear:hover { background: var(--bg); color: var(--text); }
+.term-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.term-close svg { width: 15px; height: 15px; }
+.term-close:hover { background: var(--bg); color: var(--text); }
+.term-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 14px 8px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.term-empty { padding: 8px 0; color: var(--muted); font-family: inherit; }
+.term-group { padding: 3px 0 5px; }
+.term-cmd {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.term-sign { flex: none; color: var(--accent); user-select: none; }
+.term-cmd-text { min-width: 0; overflow-wrap: anywhere; }
+.term-badge {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--wait);
+  border-radius: 6px;
+  color: var(--wait);
+  font-size: 10px;
+  line-height: 15px;
+  text-transform: uppercase;
+  letter-spacing: .02em;
+}
+.term-out {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.term-status {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.term-status.err { color: var(--wait); }
+.term-form {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 8px 14px;
+  border-top: 1px solid var(--line);
+}
+.term-prompt { flex: none; color: var(--accent); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; user-select: none; }
+.term-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12.5px;
+}
+.term-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.term-admin {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.term-admin input { margin: 0; accent-color: var(--accent); }
+.term-run, .term-stop {
+  flex: none;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.term-run:hover, .term-stop:hover { border-color: var(--accent); color: var(--accent); }
+.term-run[hidden], .term-stop[hidden] { display: none; }
+.term-stop { color: var(--wait); }
+.term-stop:disabled { opacity: .55; cursor: default; }
+/* Разделитель высоты: на верхнем краю панели. */
+.term-resize {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  height: 8px;
+  cursor: row-resize;
+  touch-action: none;
+}
+.term-resize[hidden] { display: none; }
+.term-resize::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--line);
+}
+.term-resize:hover::after,
+.term-resize.dragging::after,
+.term-resize:focus-visible::after { height: 2px; background: var(--accent); }
+.term-resize:focus-visible { outline: none; }
+body.term-height-resizing { cursor: row-resize; user-select: none; }
+
 
 /* Телефон: панель файлов и вкладки занимают весь блок ленты, панель
    выезжает от правого края с кнопкой возврата. */
@@ -2015,6 +2223,19 @@ body.git-height-resizing { cursor: row-resize; user-select: none; }
   .git-detail-body { padding: 10px 12px 12px; }
   .git-split { display: none; }
   .git-resize { display: none; }
+  .term-btn { width: 40px; height: 40px; }
+  .term-view { height: 40dvh; }
+  .term-head { padding: 2px 4px 2px 12px; }
+  .term-clear { min-height: 36px; }
+  .term-close { width: 40px; height: 40px; }
+  .term-log { font-size: 11.5px; padding: 6px 10px 8px; }
+  .term-form { padding: 6px 8px calc(8px + env(safe-area-inset-bottom)) 10px; }
+  .term-input { height: 40px; font-size: 16px; }
+  .term-admin { min-height: 40px; }
+  .term-run, .term-stop { height: 40px; padding: 0 10px; }
+  /* На телефоне клавиатура уже показывает Enter: вторая кнопка не нужна. */
+  .term-run { display: none; }
+  .term-resize { display: none; }
   .git-dir-row { padding: 2px 0 2px calc(var(--depth, 0) * 12px); font-size: 12.5px; }
   .git-file { padding: 4px 10px 4px calc(18px + var(--depth, 0) * 12px); font-size: 12.5px; }
   /* Граф на телефоне узкий (дорожки по 9 точек), но нарисован: по нему видно
@@ -3062,6 +3283,8 @@ button .icon { display: none; }
   }
   /* Панель Git стоит ниже поля ввода, как и на компьютере: последняя в колонке. */
   .git-view { order: 3; }
+  /* Панель терминала — ещё ниже панели Git, когда открыты обе. */
+  .term-view { order: 4; }
   /* Подсказка стоит над полем ввода; линия сверху рисуется у верхнего из двух блоков. */
   .composer:not(:has(+ .hint:not(:empty))) { border-top: 1px solid var(--line); }
   .hint:not(:empty) { border-top: 1px solid var(--line); }

@@ -58,6 +58,8 @@ struct AgentEntry {
     files: aipanel_proto::FilesState,
     /// Открыта ли нижняя панель Git: тоже состояние агента.
     git: aipanel_proto::GitState,
+    /// Открыта ли нижняя панель терминала: тоже состояние агента.
+    terminal: aipanel_proto::TerminalState,
 }
 
 struct BrowserEntry {
@@ -95,6 +97,16 @@ struct Upload {
     next_seq: u64,
 }
 
+/// Идущая команда терминала: кому отдавать её вывод. Живёт до последней
+/// порции, потому что вывод приходит многими сообщениями.
+struct TerminalWait {
+    browser: u64,
+    /// id команды в браузере.
+    id: String,
+    owner: String,
+    agent: String,
+}
+
 /// Картинка, которую HTTP-запрос браузера ждёт от агента.
 struct ImageWait {
     owner: String,
@@ -113,6 +125,10 @@ struct Inner {
     pending: HashMap<String, Pending>,
     /// (браузер, id вложения в браузере) -> идущая передача файла.
     uploads: HashMap<(u64, String), Upload>,
+    /// id команды терминала на сервере -> браузер, который её запустил.
+    /// Ожидание живёт до последней порции вывода: `pending` снимается уже
+    /// после первой.
+    terminals: HashMap<String, TerminalWait>,
     next_id: u64,
     fail_window: Option<Instant>,
     fail_count: u32,
@@ -155,6 +171,7 @@ impl Inner {
                     "collapsed": a.collapsed,
                     "files": a.files,
                     "git": a.git,
+                    "terminal": a.terminal,
                 })
             })
             .collect();
@@ -653,6 +670,7 @@ mod tests {
             collapsed: Vec::new(),
             files: aipanel_proto::FilesState::default(),
             git: aipanel_proto::GitState::default(),
+            terminal: aipanel_proto::TerminalState::default(),
         }
     }
 
@@ -968,6 +986,225 @@ mod tests {
         assert!(out.contains("\"branch\":\"master\""));
         assert!(out.contains("\"tags\":[\"v1.0\"]"));
         assert!(app.lock().pending.is_empty());
+    }
+
+    #[test]
+    fn terminal_state_reaches_browsers_and_agents() {
+        let (btx, mut brx) = mpsc::channel::<String>(8);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(8);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::TerminalStateSet {
+                session: "claude:s1".into(),
+                open: true,
+                height: 280,
+                admin: true,
+            },
+        );
+        // Панель видит своё состояние сразу: следующее обновление списка
+        // агентов не должно откатить нажатие до ответа агента.
+        let sent = brx.try_recv().expect("нет рассылки браузерам");
+        let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(json["agents"][0]["terminal"]["height"], 280);
+        assert_eq!(json["agents"][0]["terminal"]["sessions"][0], "claude:s1");
+        assert_eq!(
+            json["agents"][0]["terminal"]["sizes"][0],
+            serde_json::json!({ "session": "claude:s1", "height": 280 })
+        );
+        assert_eq!(json["agents"][0]["terminal"]["admin"], true);
+        match arx.try_recv().unwrap() {
+            ServerMsg::TerminalStateSet {
+                session,
+                open,
+                height,
+                admin,
+            } => {
+                assert_eq!(session, "claude:s1");
+                assert!(open);
+                assert_eq!(height, 280);
+                assert!(admin);
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // У каждой сессии своя панель и своя высота.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::TerminalStateSet {
+                session: "claude:s2".into(),
+                open: true,
+                height: 320,
+                admin: true,
+            },
+        );
+        let sent = brx.try_recv().unwrap();
+        let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(
+            json["agents"][0]["terminal"]["sizes"],
+            serde_json::json!([
+                { "session": "claude:s1", "height": 280 },
+                { "session": "claude:s2", "height": 320 }
+            ])
+        );
+        let _ = arx.try_recv();
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::TerminalStateSet {
+                session: "claude:s1".into(),
+                open: false,
+                height: 280,
+                admin: false,
+            },
+        );
+        let sent = brx.try_recv().unwrap();
+        let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(
+            json["agents"][0]["terminal"]["sessions"],
+            serde_json::json!(["claude:s2"])
+        );
+        assert!(json["agents"][0]["terminal"]["admin"].is_null());
+        // Закрытие панели у сессии её высоту не теряет.
+        assert_eq!(
+            json["agents"][0]["terminal"]["sizes"].as_array().unwrap().len(),
+            2
+        );
+    }
+
+    #[test]
+    fn terminal_output_goes_to_the_browser_that_ran_it() {
+        let (btx, mut brx) = mpsc::channel::<String>(8);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(8);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::TerminalRun {
+                id: "term:1".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                command: "git status".into(),
+                admin: true,
+            },
+        );
+        let cmd = match arx.try_recv().unwrap() {
+            ServerMsg::TerminalRun {
+                id,
+                session,
+                command,
+                admin,
+            } => {
+                assert_eq!(session, "claude:s1");
+                assert_eq!(command, "git status");
+                assert!(admin);
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        assert!(app.lock().terminals.contains_key(&cmd));
+
+        // Порция вывода приходит тому браузеру, а ожидание живёт до конца.
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::TerminalOutput {
+                id: cmd.clone(),
+                data: "On branch master\n".into(),
+                done: false,
+                code: 0,
+                error: None,
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("\"t\":\"terminal\""));
+        assert!(out.contains("\"id\":\"term:1\""));
+        assert!(out.contains("On branch master"));
+        assert!(app.lock().terminals.contains_key(&cmd));
+
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::TerminalOutput {
+                id: cmd.clone(),
+                data: String::new(),
+                done: true,
+                code: 0,
+                error: None,
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("\"done\":true"));
+        // Последняя порция сняла ожидание: повторов и висящих задач нет.
+        assert!(app.lock().terminals.is_empty());
+
+        // Команда с недопустимой строкой до агента не доходит, а браузеру
+        // приходит причина.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::TerminalRun {
+                id: "term:2".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                command: "  ".into(),
+                admin: false,
+            },
+        );
+        assert!(arx.try_recv().is_err());
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("\"id\":\"term:2\""));
+        assert!(out.contains("\"ok\":false"));
     }
 
     #[test]

@@ -1559,6 +1559,8 @@ document.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
   if (!$('favorites-menu').hidden || !$('session-menu').hidden) return;
   if (fileTab || filesPanel.shown) return;
+  // Открыт терминал: Esc закрывает его первым (см. app.terminal.js).
+  if (typeof termPanel !== 'undefined' && termPanel.shown) return;
   // На телефоне открытые подробности закрываются раньше самой панели Git.
   if (gitPanel.shown && gitPanel.detailOpen && !wideScreen()) {
     gitPanel.detailOpen = false;

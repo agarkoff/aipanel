@@ -10,7 +10,7 @@ use aipanel_proto::{
     AgentMsg, PushSub, ServerMsg, IMAGE_MIMES, MAX_CLOSED_PROJECTS, MAX_COLLAPSED_SESSIONS,
     MAX_FAVORITES, MAX_FILE_BYTES, MAX_FILE_ENTRIES, MAX_IMAGE_BYTES, MAX_ITEM_ID,
     MAX_MODEL_RECENTS, MAX_PINS, MAX_PUSH_SUBS, MAX_SCREENS, MAX_SCREEN_BYTES, MAX_SEARCH_HITS,
-    MAX_SEARCH_TEXT,
+    MAX_SEARCH_TEXT, MAX_TERMINAL_CHUNK,
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
@@ -132,6 +132,7 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
                 collapsed: Vec::new(),
                 files: aipanel_proto::FilesState::default(),
                 git: aipanel_proto::GitState::default(),
+                terminal: aipanel_proto::TerminalState::default(),
             },
         );
         inner.broadcast_agents();
@@ -180,6 +181,11 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
     if let Some(a) = inner.agents.get_mut(&key) {
         if a.conn == conn {
             a.tx = None;
+            // Команды терминала этого агента больше некому продолжить: вывод
+            // не придёт, и ожидание не должно висеть.
+            inner
+                .terminals
+                .retain(|_, t| !(t.owner == owner && t.agent == name));
             inner.broadcast_agents();
             eprintln!("agent disconnected: {name} ({owner})");
         }
@@ -246,6 +252,41 @@ pub(crate) fn on_agent_msg(
                 a.git = state;
             }
             inner.broadcast_agents();
+        }
+        AgentMsg::TerminalState { state } => {
+            if let Some(a) = inner.agents.get_mut(&(owner.to_owned(), agent.to_owned())) {
+                a.terminal = state;
+            }
+            inner.broadcast_agents();
+        }
+        AgentMsg::TerminalOutput {
+            id,
+            data,
+            done,
+            code,
+            error,
+        } => {
+            // Порция вывода — только тому браузеру, который запустил команду:
+            // к рассылке состояния она не относится.
+            let wait = inner.terminals.get(&id)?;
+            if wait.owner != owner || wait.agent != agent {
+                return None;
+            }
+            let browser = wait.browser;
+            let browser_id = wait.id.clone();
+            if done {
+                inner.terminals.remove(&id);
+            }
+            if let Some(b) = inner.browsers.get(&browser) {
+                let _ = b.tx.try_send(
+                    json!({
+                        "t": "terminal", "id": browser_id,
+                        "data": truncate(data, MAX_TERMINAL_CHUNK),
+                        "done": done, "code": code, "error": error,
+                    })
+                    .to_string(),
+                );
+            }
         }
         AgentMsg::PushSubs { subs } => {
             let known = inner.push.entry(owner.to_owned()).or_default();

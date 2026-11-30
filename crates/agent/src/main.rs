@@ -1,6 +1,7 @@
 //! Локальный агент AiPanel: сам подключается к серверу панели (исходящий WebSocket),
 //! сообщает о сессиях Claude Code и opencode и выполняет команды из панели.
 
+mod admin;
 mod ask;
 mod attach;
 mod backend;
@@ -31,6 +32,7 @@ mod search;
 mod status;
 mod symbols;
 mod tasks;
+mod terminal;
 mod text;
 mod util;
 mod voice;
@@ -114,6 +116,13 @@ struct Agent {
     /// Состояние нижней панели Git: файл `git.json` в общем каталоге памяти
     /// панели. Тоже общее для всех устройств.
     git: Mutex<git::state::Store>,
+    /// Состояние нижней панели терминала: файл `terminal.json` там же.
+    terminal: Mutex<terminal::state::Store>,
+    /// Идущие команды терминала: id команды -> способ её остановить.
+    terminals: Mutex<HashMap<String, terminal::Job>>,
+    /// Идёт команда администратора через служебную задачу: она одна, файлы
+    /// обмена у неё одни. Вторая команда ждёт или получает отказ.
+    admin_busy: AtomicBool,
     /// Системные значки типов файлов: `icons.json` в общем каталоге памяти
     /// панели. Значок зависит от типа, поэтому хранится по ключу и спрашивается
     /// один раз.
@@ -682,6 +691,119 @@ impl Agent {
                     Err(e) => util::log(&format!("git: {e}")),
                 }
             }
+            ServerMsg::TerminalStateSet {
+                session,
+                open,
+                height,
+                admin,
+            } => {
+                let saved = {
+                    let mut store = self.terminal.lock().unwrap();
+                    store.set(&session, open, height, admin)
+                };
+                match saved {
+                    Ok(true) => {
+                        let state = {
+                            let store = self.terminal.lock().unwrap();
+                            store.state()
+                        };
+                        let _ = self.out.send(AgentMsg::TerminalState { state });
+                    }
+                    Ok(false) => {}
+                    Err(e) => util::log(&format!("terminal: {e}")),
+                }
+            }
+            ServerMsg::TerminalRun {
+                id,
+                session,
+                command,
+                admin,
+            } => {
+                if !aipanel_proto::valid_terminal_command(&command) {
+                    let _ = self.out.send(AgentMsg::TerminalOutput {
+                        id,
+                        data: String::new(),
+                        done: true,
+                        code: 1,
+                        error: Some("пустая или слишком длинная команда".into()),
+                    });
+                    return;
+                }
+                // Каталог сессии знает только агент: панель его не присылает.
+                let cwd = self.cwds.lock().unwrap().get(&session).cloned();
+                let Some(cwd) = cwd else {
+                    let _ = self.out.send(AgentMsg::TerminalOutput {
+                        id,
+                        data: String::new(),
+                        done: true,
+                        code: 1,
+                        error: Some("каталог сессии неизвестен".into()),
+                    });
+                    return;
+                };
+                // Повышенная команда без UAC идёт через одну служебную задачу:
+                // у неё один набор файлов, поэтому две такие команды сразу
+                // запускать нельзя. Если агент уже повышен, ограничения нет.
+                #[cfg(windows)]
+                let task = admin && !platform::is_elevated();
+                #[cfg(not(windows))]
+                let task = false;
+                if task && self.admin_busy.swap(true, Ordering::SeqCst) {
+                    let _ = self.out.send(AgentMsg::TerminalOutput {
+                        id,
+                        data: String::new(),
+                        done: true,
+                        code: 1,
+                        error: Some(
+                            "Уже выполняется команда администратора: дождитесь её окончания."
+                                .into(),
+                        ),
+                    });
+                    return;
+                }
+                let (cancel, wait) = tokio::sync::oneshot::channel();
+                #[cfg(windows)]
+                let cancel = if task {
+                    terminal::Cancel::StopFile(admin::stop_path())
+                } else {
+                    terminal::Cancel::Signal(cancel)
+                };
+                #[cfg(not(windows))]
+                let cancel = terminal::Cancel::Signal(cancel);
+                let wait = if task { None } else { Some(wait) };
+                let job = terminal::Job {
+                    cancel: Some(cancel),
+                };
+                self.terminals.lock().unwrap().insert(id.clone(), job);
+                let me = Arc::clone(self);
+                tokio::spawn(async move {
+                    terminal::run(id.clone(), cwd, command, admin, me.out.clone(), wait).await;
+                    me.terminals.lock().unwrap().remove(&id);
+                    if task {
+                        me.admin_busy.store(false, Ordering::SeqCst);
+                    }
+                });
+            }
+            ServerMsg::TerminalStop { id } => {
+                let cancel = {
+                    let mut jobs = self.terminals.lock().unwrap();
+                    jobs.get_mut(&id).and_then(|job| job.cancel.take())
+                };
+                match cancel {
+                    // Отправитель мог уже уйти: команда только что кончилась.
+                    Some(terminal::Cancel::Signal(cancel)) => {
+                        let _ = cancel.send(());
+                    }
+                    // Повышенную команду снимает сама задача: агенту достаточно
+                    // оставить файл, который она проверяет.
+                    Some(terminal::Cancel::StopFile(path)) => {
+                        if let Err(e) = std::fs::write(&path, b"") {
+                            util::log(&format!("terminal: не удалось остановить команду: {e}"));
+                        }
+                    }
+                    None => {}
+                }
+            }
             ServerMsg::Commits {
                 id,
                 session,
@@ -1054,6 +1176,8 @@ impl Agent {
                         me.scroll.lock().unwrap().remove_session(&session);
                         // И открытая панель Git к удалённой сессии не относится.
                         let _ = me.git.lock().unwrap().remove_session(&session);
+                        // Панель терминала — тоже.
+                        let _ = me.terminal.lock().unwrap().remove_session(&session);
                         // Ширина панели файлов у неё тоже больше не нужна.
                         let _ = me.files.lock().unwrap().remove_session(&session);
                     }
@@ -1855,6 +1979,16 @@ async fn session(agent: &Arc<Agent>, ws: Ws, rx: &mut mpsc::UnboundedReceiver<Ag
     {
         return;
     }
+    // Состояние панели терминала: открытость по сессиям, высота и флажок
+    // администратора.
+    let state = agent.terminal.lock().unwrap().state();
+    if sink
+        .send(text_msg(&AgentMsg::TerminalState { state }))
+        .await
+        .is_err()
+    {
+        return;
+    }
     // Место прокрутки списка сессий тоже живёт у агента: после перезапуска
     // сервера он узнаёт его отсюда, а панель открывает список там же, где его
     // оставили.
@@ -2055,6 +2189,9 @@ async fn run(cfg: Config) {
         list_stamp: Mutex::new(util::Stamp::of(&liststate::path())),
         files: Mutex::new(files::state::Store::open()),
         git: Mutex::new(git::state::Store::open()),
+        terminal: Mutex::new(terminal::state::Store::open()),
+        terminals: Mutex::new(HashMap::new()),
+        admin_busy: AtomicBool::new(false),
         icons: Mutex::new(icons::Store::open()),
         push: Mutex::new(push::Store::open()),
         scroll: Mutex::new(scroll::Store::open()),
@@ -2211,6 +2348,31 @@ fn main() {
             std::process::exit(2);
         };
         std::process::exit(platform::run_window(program, &args[2..]));
+    }
+
+    // Команда терминала от администратора без UAC: служебная задача запускает
+    // этот же exe в режиме `admin-run <каталог>`, а `install-admin-task` её
+    // ставит (одно подтверждение UAC при установке, см. admin.rs).
+    #[cfg(windows)]
+    match args.first().map(String::as_str) {
+        Some("admin-run") => {
+            let Some(dir) = args.get(1) else {
+                eprintln!("usage: aipanel-agent admin-run <каталог>");
+                std::process::exit(2);
+            };
+            std::process::exit(admin::helper_main(std::path::Path::new(dir)));
+        }
+        Some("install-admin-task") => std::process::exit(admin::cmd(&args, false)),
+        Some("uninstall-admin-task") => std::process::exit(admin::cmd(&args, true)),
+        _ => {}
+    }
+    #[cfg(not(windows))]
+    if matches!(
+        args.first().map(String::as_str),
+        Some("admin-run" | "install-admin-task" | "uninstall-admin-task")
+    ) {
+        eprintln!("команды администратора через задачу планировщика есть только на Windows");
+        std::process::exit(1);
     }
 
     // Консольные команды управления агентом (см. status.rs).

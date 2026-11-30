@@ -110,6 +110,14 @@
           <path d="M4.3 8.2c0-2.1 2-3.1 4.1-3.1h1.6"></path>
         </svg>
       </button>
+      <!-- Терминал: нижняя панель, где команда выполняется в каталоге сессии
+           на машине агента. -->
+      <button id="term-btn" class="term-btn" type="button" aria-label="Терминал" title="Терминал" aria-expanded="false" aria-controls="term-view" hidden>
+        <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 4.2 6.8 8 3 11.8"></path>
+          <path d="M8.4 12h4.6"></path>
+        </svg>
+      </button>
       <div id="favorites-menu" class="session-menu fav-menu" hidden>
         <div class="fav-head">Избранное</div>
         <div id="favorites-list" class="fav-list"></div>
@@ -359,6 +367,37 @@
         </aside>
       </div>
     </section>
+    <!-- Панель терминала: команда выполняется в каталоге сессии на машине
+         агента, вывод идёт в окно под строкой ввода. Открытость и высоту
+         помнит агент (`terminal.json`). -->
+    <section id="term-view" class="term-view" role="region" aria-label="Терминал" hidden>
+      <!-- Разделитель высоты: тянется мышью за верхний край панели. -->
+      <div id="term-resize" class="term-resize" role="separator" aria-orientation="horizontal" aria-label="Изменить высоту панели терминала" tabindex="0" hidden></div>
+      <header class="term-head">
+        <div class="term-titles">
+          <span class="term-title">Терминал</span>
+          <span id="term-cwd" class="term-cwd"></span>
+        </div>
+        <button id="term-clear" class="term-clear" type="button" aria-label="Очистить вывод" title="Очистить вывод">Очистить</button>
+        <button id="term-close" class="term-close" type="button" aria-label="Закрыть панель" title="Закрыть">
+          <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <path d="M5 5l6 6"></path>
+            <path d="M11 5l-6 6"></path>
+          </svg>
+        </button>
+      </header>
+      <div id="term-log" class="term-log" role="log" aria-live="polite" aria-label="Вывод команд"></div>
+      <form id="term-form" class="term-form">
+        <span class="term-prompt" aria-hidden="true">$</span>
+        <input id="term-input" class="term-input" type="text" autocomplete="off" spellcheck="false" placeholder="Команда в каталоге сессии" aria-label="Команда терминала">
+        <label id="term-admin-label" class="term-admin" title="Запустить команду от имени администратора без запроса UAC. На Windows нужна одноразовая установка служебной задачи (aipanel-agent install-admin-task).">
+          <input id="term-admin" type="checkbox">
+          <span>под админом</span>
+        </label>
+        <button id="term-run" class="term-run" type="submit">Выполнить</button>
+        <button id="term-stop" class="term-stop" type="button" hidden>Стоп</button>
+      </form>
+    </section>
   </main>
 </div>
 
@@ -486,6 +525,7 @@
 <script src="/app.subagents.js"></script>
 <script src="/app.files.js"></script>
 <script src="/app.git.js"></script>
+<script src="/app.terminal.js"></script>
 <script src="/app.favorites.js"></script>
 <script src="/app.paging.js"></script>
 <script src="/app.prompts.js"></script>
