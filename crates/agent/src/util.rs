@@ -336,6 +336,17 @@ pub fn pretty_json(text: &str) -> String {
     long_json(text).unwrap_or_else(|| text.to_owned())
 }
 
+/// Сколько сообщений читать для страницы ленты: `0` — обычная страница, иначе
+/// просимое число, но не больше [`aipanel_proto::MAX_FEED_PAGE`] — больше
+/// opencode за раз не отдаёт.
+pub fn feed_page(page: usize, default: usize) -> usize {
+    if page == 0 {
+        default
+    } else {
+        page.clamp(1, aipanel_proto::MAX_FEED_PAGE)
+    }
+}
+
 /// Патч коммита для однострочного JSON — по развёрнутым версиям: обе стороны
 /// файла в git — одна строка, и обычный патч показывает её удалённой и
 /// добавленной целиком. Пересобираются только патчи, где каждая сторона —

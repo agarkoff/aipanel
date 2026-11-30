@@ -267,13 +267,13 @@ fn clean_ai_title(raw: &str) -> Option<String> {
 impl Agent {
     fn handle(self: &Arc<Self>, msg: ServerMsg) {
         match msg {
-            ServerMsg::Watch { session } => {
+            ServerMsg::Watch { session, page } => {
                 let me = Arc::clone(self);
                 let key = session.clone();
                 let task = tokio::spawn(async move {
                     let out = me.out.clone();
                     if let Ok((backend, id)) = me.session(&key) {
-                        backend.watch(key.clone(), id.to_owned(), out).await;
+                        backend.watch(key.clone(), id.to_owned(), page, out).await;
                     }
                 });
                 if let Some(old) = self.watchers.lock().unwrap().insert(session, task) {
@@ -309,11 +309,11 @@ impl Agent {
                     task.abort();
                 }
             }
-            ServerMsg::Older { session } => {
+            ServerMsg::Older { session, page } => {
                 let me = Arc::clone(self);
                 tokio::spawn(async move {
                     let result = match me.session(&session) {
-                        Ok((backend, id)) => backend.older(id).await,
+                        Ok((backend, id)) => backend.older(id, page).await,
                         Err(e) => Err(e),
                     };
                     let msg = match result {
@@ -527,6 +527,7 @@ impl Agent {
                             items: vec![item],
                             drop: Vec::new(),
                             more: false,
+                            page: 0,
                         });
                         // Только после отправки клиенту: иначе наблюдение могло бы убрать
                         // сообщение из ленты раньше, чем оно туда попало.

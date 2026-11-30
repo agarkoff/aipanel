@@ -400,7 +400,13 @@ impl Codex {
     /// Следит за лентой потока: первая страница из `thread/read`, дальше —
     /// события (дельты текста, вызовы, конец хода) и сверка раз в несколько
     /// секунд, потому что поток мог изменить другой процесс Codex.
-    pub async fn watch(&self, key: String, id: String, out: UnboundedSender<AgentMsg>) {
+    pub async fn watch(
+        &self,
+        key: String,
+        id: String,
+        page: usize,
+        out: UnboundedSender<AgentMsg>,
+    ) {
         let mut from_scratch = true;
         let mut error_shown = false;
         loop {
@@ -413,6 +419,7 @@ impl Codex {
                         vec![error_item("codex:down", &e)],
                         !error_shown && from_scratch,
                         false,
+                        0,
                     ));
                     error_shown = true;
                     tokio::time::sleep(Duration::from_secs(5)).await;
@@ -420,7 +427,8 @@ impl Codex {
                 }
             };
             error_shown = false;
-            self.watch_on(&key, &id, &client, &out, from_scratch).await;
+            self.watch_on(&key, &id, &client, &out, from_scratch, page)
+                .await;
             from_scratch = false;
             tokio::time::sleep(Duration::from_secs(3)).await;
         }
@@ -433,6 +441,7 @@ impl Codex {
         client: &Arc<rpc::Rpc>,
         out: &UnboundedSender<AgentMsg>,
         mut first: bool,
+        page: usize,
     ) {
         let mut events = client.subscribe();
         let mut feed: HashMap<String, u64> = HashMap::new();
@@ -457,7 +466,17 @@ impl Codex {
                             .unwrap_or_default()
                             .clone_into(&mut status);
                         let turns = thread_turns(&v["thread"]);
-                        let (items, more, oldest) = first_page(turns, first);
+                        // Телефон просит меньшее: элементов на странице тоже
+                        // меньше (у Codex предел в элементах, поэтому вдвое).
+                        let (items, more, oldest) = first_page(
+                            turns,
+                            first,
+                            if page == 0 {
+                                PAGE_ITEMS
+                            } else {
+                                crate::util::feed_page(page.saturating_mul(2), PAGE_ITEMS)
+                            },
+                        );
                         if first {
                             self.remember_oldest(id, oldest);
                         }
@@ -466,7 +485,13 @@ impl Codex {
                             .filter(|item| feed.changed(item))
                             .collect();
                         if first || !changed.is_empty() {
-                            let _ = out.send(history(key, changed, first, more));
+                            let _ = out.send(history(
+                                key,
+                                changed,
+                                first,
+                                more,
+                                if first { page } else { 0 },
+                            ));
                         }
                         first = false;
                         // Подагенты: их вызовы и отметки в истории потока.
@@ -491,6 +516,7 @@ impl Codex {
                                 vec![error_item("codex:load", &e)],
                                 false,
                                 false,
+                                0,
                             ));
                             reported = e;
                         }
@@ -529,7 +555,7 @@ impl Codex {
                                     .filter(|item| feed.changed(item))
                                     .collect();
                                 if !changed.is_empty() {
-                                    let _ = out.send(history(key, changed, false, false));
+                                    let _ = out.send(history(key, changed, false, false, 0));
                                 }
                             }
                             if event.method == "thread/tokenUsage/updated" {
@@ -597,7 +623,7 @@ impl Codex {
     }
 
     /// Догружает ходы, которые старше показанных.
-    pub async fn older(&self, id: &str) -> Result<(Vec<Item>, bool), String> {
+    pub async fn older(&self, id: &str, page: usize) -> Result<(Vec<Item>, bool), String> {
         let client = self.client().await?;
         let oldest = self
             .st
@@ -609,7 +635,13 @@ impl Codex {
         let Some(oldest) = oldest else {
             return Ok((Vec::new(), false));
         };
-        let (turns, more) = older_turns(&client, id, &oldest).await?;
+        // Телефону и ранних страниц меньше: листаем вдвое меньше ходов.
+        let pages = if page == 0 {
+            TURN_PAGES
+        } else {
+            (TURN_PAGES / 2).max(1)
+        };
+        let (turns, more) = older_turns(&client, id, &oldest, pages).await?;
         let mut items = Vec::new();
         for (_, mut turn_items) in turns {
             items.append(&mut turn_items);
@@ -1148,12 +1180,13 @@ fn form_reply(pending: &Pending, answer: &Value) -> Result<Value, String> {
     Ok(json!({ "answers": answers }))
 }
 
-/// Первая страница ленты: целые ходы с конца, пока не наберётся [`PAGE_ITEMS`].
+/// Первая страница ленты: целые ходы с конца, пока не наберётся `limit`.
 /// Возвращает элементы, признак «есть ходы старше» и id самого старого
 /// показанного хода — с него начинается догрузка.
 fn first_page(
     turns: Vec<(String, Vec<Item>)>,
     first: bool,
+    limit: usize,
 ) -> (Vec<Item>, bool, Option<String>) {
     if turns.is_empty() {
         return (Vec::new(), false, None);
@@ -1170,7 +1203,7 @@ fn first_page(
     for turn in turns.iter().rev() {
         count += turn.1.len();
         kept.push(turn.clone());
-        if count >= PAGE_ITEMS {
+        if count >= limit {
             break;
         }
     }
@@ -1190,11 +1223,12 @@ async fn older_turns(
     client: &rpc::Rpc,
     id: &str,
     oldest: &str,
+    pages: usize,
 ) -> Result<(Vec<(String, Vec<Item>)>, bool), String> {
     let mut cursor: Option<String> = None;
     let mut found = false;
     let mut ids: Vec<String> = Vec::new();
-    for _ in 0..TURN_PAGES {
+    for _ in 0..pages {
         let mut params = json!({
             "threadId": id,
             "limit": 100,
@@ -1300,13 +1334,20 @@ fn delta_items(
     )])
 }
 
-fn history(session: &str, items: Vec<Item>, reset: bool, more: bool) -> AgentMsg {
+fn history(
+    session: &str,
+    items: Vec<Item>,
+    reset: bool,
+    more: bool,
+    page: usize,
+) -> AgentMsg {
     AgentMsg::History {
         session: session.to_owned(),
         reset,
         items,
         drop: Vec::new(),
         more,
+        page,
     }
 }
 
@@ -1502,8 +1543,14 @@ impl Backend for Codex {
         Box::pin(async move { Codex::limits(self).await })
     }
 
-    fn watch(&self, key: String, id: String, out: UnboundedSender<AgentMsg>) -> Fut<'_, ()> {
-        Box::pin(async move { Codex::watch(self, key, id, out).await })
+    fn watch(
+        &self,
+        key: String,
+        id: String,
+        page: usize,
+        out: UnboundedSender<AgentMsg>,
+    ) -> Fut<'_, ()> {
+        Box::pin(async move { Codex::watch(self, key, id, page, out).await })
     }
 
     fn watch_sub(
@@ -1516,8 +1563,12 @@ impl Backend for Codex {
         Box::pin(async move { Codex::watch_sub(self, key, id, sub, out).await })
     }
 
-    fn older<'a>(&'a self, id: &'a str) -> Fut<'a, Result<(Vec<Item>, bool), String>> {
-        Box::pin(async move { Codex::older(self, id).await })
+    fn older<'a>(
+        &'a self,
+        id: &'a str,
+        page: usize,
+    ) -> Fut<'a, Result<(Vec<Item>, bool), String>> {
+        Box::pin(async move { Codex::older(self, id, page).await })
     }
 
     fn send<'a>(
@@ -1674,14 +1725,14 @@ mod tests {
             ("t2".into(), vec![text_item("c", "3")]),
             ("t3".into(), vec![text_item("d", "4")]),
         ];
-        let (items, more, oldest) = first_page(turns.clone(), true);
+        let (items, more, oldest) = first_page(turns.clone(), true, PAGE_ITEMS);
         // Двадцать ходов не набирается, поэтому страница целиком.
         assert!(!more);
         assert_eq!(items.len(), 4);
         assert_eq!(oldest.as_deref(), Some("t1"));
         // Повторное чтение (не первая страница) отдаёт всё подряд и без места
         // догрузки: наблюдение сверяет хэши и присылает только изменения.
-        let (items, more, oldest) = first_page(turns, false);
+        let (items, more, oldest) = first_page(turns, false, PAGE_ITEMS);
         assert_eq!(items.len(), 4);
         assert!(!more);
         assert_eq!(oldest, None);
@@ -1824,7 +1875,7 @@ mod tests {
             "новый поток не виден в списке: {key}"
         );
         let id = key.strip_prefix("codex:").unwrap().to_owned();
-        let (older, _more) = codex.older(&id).await.expect("страница ранних");
+        let (older, _more) = codex.older(&id, 0).await.expect("страница ранних");
         assert!(older.is_empty());
         codex.delete(&id, true).await.expect("поток не удалён");
         let _ = fs::remove_dir_all(&dir);
@@ -1863,7 +1914,7 @@ mod tests {
             let codex = std::sync::Arc::clone(&codex);
             let key = key.clone();
             let id = id.clone();
-            async move { codex.watch(key, id, tx).await }
+            async move { codex.watch(key, id, 0, tx).await }
         });
         codex
             .send(&id, "Ответь одним словом: ок")

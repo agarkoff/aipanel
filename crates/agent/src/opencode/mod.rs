@@ -974,7 +974,13 @@ impl OpenCode {
     /// туда по мере генерации, а не только после завершения шага. Запросы выбора
     /// (разрешения и формы) опрашиваются вместе с лентой и приходят в панель, где
     /// на них можно ответить, не переключаясь в окно opencode.
-    pub async fn watch(&self, key: String, id: String, out: UnboundedSender<AgentMsg>) {
+    pub async fn watch(
+        &self,
+        key: String,
+        id: String,
+        page: usize,
+        out: UnboundedSender<AgentMsg>,
+    ) {
         let mut feed = Feed::default();
         let mut queued: HashSet<String> = HashSet::new();
         let mut first = true;
@@ -996,7 +1002,11 @@ impl OpenCode {
         loop {
             tokio::select! {
                 _ = tick.tick() => {
-                    let limit = if first { PAGE } else { 20 };
+                    let limit = if first {
+                        crate::util::feed_page(page, PAGE)
+                    } else {
+                        20
+                    };
                     let mut items = Vec::new();
                     let mut drop = Vec::new();
                     // Есть ли перед первой лентой более ранние сообщения: по этому
@@ -1026,7 +1036,9 @@ impl OpenCode {
                             // opencode отдаёт и на последней странице (за концом),
                             // поэтому о конце говорит неполная страница.
                             if first {
-                                let full = v["data"].as_array().map_or(0, Vec::len) >= PAGE;
+                                // О конце говорит неполная страница, а не
+                                // обычные 100: телефон просит меньше.
+                                let full = v["data"].as_array().map_or(0, Vec::len) >= limit;
                                 let cursor = v["cursor"]["next"].as_str().filter(|c| !c.is_empty()).filter(|_| full);
                                 self.remember_page(&id, cursor);
                                 more = cursor.is_some();
@@ -1117,6 +1129,9 @@ impl OpenCode {
                             items,
                             drop,
                             more,
+                            // По этому числу сервер различает кэш телефона и
+                            // компьютера; дополнениям страница не нужна.
+                            page: if first { page } else { 0 },
                         });
                         first = false;
                     }
@@ -1152,6 +1167,7 @@ impl OpenCode {
                             items: vec![item],
                             drop: Vec::new(),
                             more: false,
+                            page: 0,
                         });
                     }
                 }
@@ -1233,7 +1249,7 @@ impl OpenCode {
     /// пересекаются с показанным: повторно те же сообщения не придут. Курсор
     /// появился не во всех версиях opencode; там, где его нет, `more` сразу false
     /// и панель не предлагает догрузку.
-    pub async fn older(&self, id: &str) -> Result<(Vec<Item>, bool), String> {
+    pub async fn older(&self, id: &str, page: usize) -> Result<(Vec<Item>, bool), String> {
         let cursor = {
             let mut pages = self
                 .pages
@@ -1253,12 +1269,13 @@ impl OpenCode {
                 None => return Ok((Vec::new(), false)),
             }
         };
-        let limit = PAGE.to_string();
+        let limit = crate::util::feed_page(page, PAGE);
+        let limit_str = limit.to_string();
         let result = self
             .call_with(
                 reqwest::Method::GET,
                 &format!("/api/session/{id}/message"),
-                &[("limit", limit.as_str()), ("cursor", cursor.as_str())],
+                &[("limit", limit_str.as_str()), ("cursor", cursor.as_str())],
                 None,
             )
             .await;
@@ -1269,7 +1286,7 @@ impl OpenCode {
         let page = pages.entry(id.to_owned()).or_default();
         page.loading = false;
         let v = result?;
-        let (items, more) = older_page(&v);
+        let (items, more) = older_page(&v, limit);
         // Дальше ведёт курсор этой страницы; если она последняя, он уже не нужен.
         page.cursor = if more {
             v["cursor"]["next"]
@@ -2082,8 +2099,14 @@ impl Backend for Arc<OpenCode> {
         Box::pin(async move { OpenCode::limits(self).await })
     }
 
-    fn watch(&self, key: String, id: String, out: UnboundedSender<AgentMsg>) -> Fut<'_, ()> {
-        Box::pin(async move { OpenCode::watch(self, key, id, out).await })
+    fn watch(
+        &self,
+        key: String,
+        id: String,
+        page: usize,
+        out: UnboundedSender<AgentMsg>,
+    ) -> Fut<'_, ()> {
+        Box::pin(async move { OpenCode::watch(self, key, id, page, out).await })
     }
 
     fn watch_sub(
@@ -2096,8 +2119,12 @@ impl Backend for Arc<OpenCode> {
         Box::pin(async move { OpenCode::watch_sub(self, key, id, sub, out).await })
     }
 
-    fn older<'a>(&'a self, id: &'a str) -> Fut<'a, Result<(Vec<Item>, bool), String>> {
-        Box::pin(async move { OpenCode::older(self, id).await })
+    fn older<'a>(
+        &'a self,
+        id: &'a str,
+        page: usize,
+    ) -> Fut<'a, Result<(Vec<Item>, bool), String>> {
+        Box::pin(async move { OpenCode::older(self, id, page).await })
     }
 
     fn send<'a>(
@@ -2893,7 +2920,7 @@ mod tests {
             ],
             "cursor": {"next": "cur", "previous": null},
         });
-        let (items, more) = older_page(&v);
+        let (items, more) = older_page(&v, PAGE);
         let got: Vec<_> = items
             .iter()
             .map(|i| (i.id.as_str(), i.text.as_str()))
@@ -2912,12 +2939,14 @@ mod tests {
         let full: Vec<Value> = (0..PAGE)
             .map(|i| json!({"id":format!("m{i}"),"type":"user","time":{"created":i},"text":"x"}))
             .collect();
-        assert!(older_page(&json!({"data": full, "cursor": {"next": "cur"}})).1);
+        assert!(older_page(&json!({"data": full, "cursor": {"next": "cur"}}), PAGE).1);
+        // Телефон просит меньше: полная для него страница — сорок, не сто.
+        assert!(older_page(&json!({"data": full[..40], "cursor": {"next": "cur"}}), 40).1);
 
         // Курсор есть, а страница пустая: это конец переписки.
-        assert!(!older_page(&json!({"data": [], "cursor": {"next": "cur"}})).1);
+        assert!(!older_page(&json!({"data": [], "cursor": {"next": "cur"}}), PAGE).1);
         // Старый opencode курсоров не знает — догрузку не предлагаем.
-        assert!(!older_page(&json!({"data": []})).1);
+        assert!(!older_page(&json!({"data": []}), PAGE).1);
     }
 
     /// Длинный текст приходит в ленту целиком: его показывает блок с прокруткой,

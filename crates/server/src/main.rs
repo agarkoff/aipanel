@@ -171,12 +171,15 @@ struct Inner {
     notified: HashSet<(String, String, String)>,
     /// Последняя первая страница каждой ленты: открытие сессии отдаёт её сразу,
     /// не дожидаясь агента. Свежая страница потом тихо заменяет показанное.
-    feeds: HashMap<(String, String, String), CachedFeed>,
+    /// Ключ включает размер страницы: у телефона и компьютера она разная.
+    feeds: HashMap<(String, String, String, usize), CachedFeed>,
     /// Сколько байт занимают страницы в `feeds`.
     feed_bytes: usize,
     /// Последнее место чтения каждой сессии: без него кэш открывал бы ленту
     /// сверху и дёргал её, когда придёт настоящее место от агента.
     feed_places: HashMap<(String, String, String), (Instant, CachedPlace)>,
+    /// Браузеры телефонов: на узком экране они просят первую страницу короче.
+    mobile_browsers: HashSet<u64>,
     /// Адрес панели (`https://…`) по заголовку Origin браузера: контакт для
     /// VAPID, если `PANEL_VAPID_SUB` не задан.
     origin: Option<String>,
@@ -399,8 +402,8 @@ impl Inner {
     /// Запомнить первую страницу ленты. Кэшируется только `reset`-страница:
     /// дополнения приходят маленькими, а при следующем открытии лента всё равно
     /// перечитывается целиком.
-    fn cache_feed(&mut self, owner: &str, agent: &str, session: &str, text: &str) {
-        let key = (owner.to_owned(), agent.to_owned(), session.to_owned());
+    fn cache_feed(&mut self, owner: &str, agent: &str, session: &str, page: usize, text: &str) {
+        let key = (owner.to_owned(), agent.to_owned(), session.to_owned(), page);
         if text.len() > FEED_CACHE_PAGE {
             // Старую страницу этой сессии тоже убираем: она уже не та.
             if let Some(old) = self.feeds.remove(&key) {
@@ -436,8 +439,14 @@ impl Inner {
 
     /// Запомненная первая страница, если она ещё свежая. Обращение обновляет
     /// время: вытесняется то, чем давно не пользовались.
-    fn cached_feed(&mut self, owner: &str, agent: &str, session: &str) -> Option<String> {
-        let key = (owner.to_owned(), agent.to_owned(), session.to_owned());
+    fn cached_feed(
+        &mut self,
+        owner: &str,
+        agent: &str,
+        session: &str,
+        page: usize,
+    ) -> Option<String> {
+        let key = (owner.to_owned(), agent.to_owned(), session.to_owned(), page);
         let feed = self.feeds.get_mut(&key)?;
         if feed.at.elapsed() > FEED_CACHE_TTL {
             return None;
@@ -2903,6 +2912,7 @@ mod tests {
                 }],
                 drop: Vec::new(),
                 more: false,
+                page: 0,
             },
         );
         // Место чтения сервер тоже видел — запоминаем, как приходит от агента.
@@ -2950,7 +2960,7 @@ mod tests {
         );
         // Агенту по-прежнему ушёл запрос свежей ленты.
         assert!(
-            matches!(agent_rx.try_recv().unwrap(), ServerMsg::Watch { session } if session == "opencode:s1"),
+            matches!(agent_rx.try_recv().unwrap(), ServerMsg::Watch { session, .. } if session == "opencode:s1"),
             "агенту не ушёл Watch"
         );
         // Первому браузеру кэш не дублируется: он уже смотрит сессию.
@@ -2975,6 +2985,94 @@ mod tests {
             },
         );
         assert!(rx3.try_recv().is_err(), "чужому пользователю ушла лента");
+    }
+
+    /// Телефон просит первую страницу короче, и в кэше она лежит отдельно от
+    /// компьютерной: телефон не получает сотню сообщений, а компьютер — сорок.
+    #[test]
+    fn mobile_browser_asks_a_shorter_first_page() {
+        let (agent_tx, mut agent_rx) = mpsc::channel::<ServerMsg>(8);
+        let (tx1, mut rx1) = mpsc::channel::<String>(8);
+        let (tx2, mut rx2) = mpsc::channel::<String>(8);
+        let mut inner = Inner::default();
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(agent_tx),
+                ..entry()
+            },
+        );
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: tx1,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.browsers.insert(
+            2,
+            BrowserEntry {
+                tx: tx2,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.mobile_browsers.insert(1);
+        inner.cache_feed(
+            "alice",
+            "pc",
+            "opencode:s1",
+            0,
+            r#"{"t":"history","agent":"pc","session":"opencode:s1","reset":true,"items":[{"id":"desk","text":"сто"}],"drop":[],"more":false}"#,
+        );
+        inner.cache_feed(
+            "alice",
+            "pc",
+            "opencode:s1",
+            aipanel_proto::PHONE_FEED_PAGE,
+            r#"{"t":"history","agent":"pc","session":"opencode:s1","reset":true,"items":[{"id":"phone","text":"сорок"}],"drop":[],"more":true}"#,
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Watch {
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+            },
+        );
+        on_browser_msg(
+            &app,
+            2,
+            BrowserMsg::Watch {
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+            },
+        );
+
+        // Телефон получил короткую страницу, компьютер — обычную.
+        let phone = rx1.try_recv().unwrap();
+        assert!(phone.contains("сорок"), "{phone}");
+        let desk = rx2.try_recv().unwrap();
+        assert!(desk.contains("сто"), "{desk}");
+
+        // И агенту ушли разные пределы страницы.
+        let mut pages = Vec::new();
+        while pages.len() < 2 {
+            if let ServerMsg::Watch { page, .. } = agent_rx.try_recv().unwrap() {
+                pages.push(page);
+            }
+        }
+        assert_eq!(pages, [aipanel_proto::PHONE_FEED_PAGE, 0]);
     }
 
     #[test]
@@ -3104,7 +3202,7 @@ mod tests {
         );
         let msg = rx.try_recv().unwrap();
         assert!(
-            matches!(msg, ServerMsg::Older { session } if session == "opencode:s1"),
+            matches!(msg, ServerMsg::Older { session, .. } if session == "opencode:s1"),
             "агент не получил запрос"
         );
     }

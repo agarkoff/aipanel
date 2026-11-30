@@ -787,7 +787,13 @@ impl Claude {
     }
 
     /// Следит за транскриптом и отправляет ленту, пока задачу не отменят.
-    pub async fn watch(&self, key: String, sid: String, out: UnboundedSender<AgentMsg>) {
+    pub async fn watch(
+        &self,
+        key: String,
+        sid: String,
+        page: usize,
+        out: UnboundedSender<AgentMsg>,
+    ) {
         let mut path: Option<PathBuf> = None;
         let mut offset = 0u64;
         let mut first = true;
@@ -802,6 +808,13 @@ impl Claude {
         let mut shown_tasks: Option<Vec<BgTask>> = None;
         let mut queue = Queue::default();
         let mut shown_subs: Option<Vec<Subagent>> = None;
+        // Телефон просит меньше сообщений: элементов на странице тоже меньше
+        // (у Claude предел считается в элементах, поэтому вдвое больше).
+        let items_limit = if page == 0 {
+            HISTORY_ITEMS
+        } else {
+            crate::util::feed_page(page.saturating_mul(2), HISTORY_ITEMS)
+        };
         loop {
             // Список подагентов нужен и до ленты: по нему карточки в ленте
             // показывают статус, а их вызовы получают ссылку на ленту подагента.
@@ -843,7 +856,7 @@ impl Claude {
                             start,
                             len,
                             start > 0,
-                            HISTORY_ITEMS,
+                            items_limit,
                             Some(&mut queue),
                             &mut opts,
                         );
@@ -863,6 +876,7 @@ impl Claude {
                             drop: Vec::new(),
                             // Перед показанным остался ещё не прочитанный транскрипт.
                             more: begin > 0,
+                            page,
                         });
                     } else if len > offset {
                         let mut opts = ParseOpts {
@@ -889,6 +903,7 @@ impl Claude {
                                 items,
                                 drop,
                                 more: false,
+                                page: 0,
                             });
                         }
                     }
@@ -903,6 +918,7 @@ impl Claude {
                             items: vec![],
                             drop: Vec::new(),
                             more: false,
+                            page,
                         });
                     }
                 }
@@ -1033,7 +1049,7 @@ impl Claude {
 
     /// Страница ранних элементов транскрипта — то, что было до показанной ленты.
     /// `more` — остались ли ещё более старые.
-    pub fn older(&self, sid: &str) -> Result<(Vec<Item>, bool), String> {
+    pub fn older(&self, sid: &str, page: usize) -> Result<(Vec<Item>, bool), String> {
         let known = self.lock().known.get(sid).and_then(|k| k.path.clone());
         let path = known
             .or_else(|| self.find_path(sid))
@@ -1052,8 +1068,14 @@ impl Claude {
             .collect();
         let mut items = Vec::new();
         let mut spent = 0u64;
-        while left > 0 && items.is_empty() && spent < OLDER_MAX_BYTES {
-            let from = left.saturating_sub(OLDER_BYTES);
+        // Телефону и ранняя страница меньше: читаем вдвое меньше транскрипта.
+        let (step, max) = if page == 0 {
+            (OLDER_BYTES, OLDER_MAX_BYTES)
+        } else {
+            (OLDER_BYTES / 2, OLDER_MAX_BYTES / 2)
+        };
+        while left > 0 && items.is_empty() && spent < max {
+            let from = left.saturating_sub(step);
             let opts = ParseOpts {
                 subs: Some(&sub_of),
                 sidechain: false,
@@ -1500,6 +1522,7 @@ impl Claude {
                         sub: None,
                         after: None,
                     }],
+                    page: 0,
                 });
             }
         });
@@ -1905,8 +1928,14 @@ impl Backend for Arc<Claude> {
         Box::pin(async move { Claude::limits(self).await })
     }
 
-    fn watch(&self, key: String, id: String, out: UnboundedSender<AgentMsg>) -> Fut<'_, ()> {
-        Box::pin(async move { Claude::watch(self, key, id, out).await })
+    fn watch(
+        &self,
+        key: String,
+        id: String,
+        page: usize,
+        out: UnboundedSender<AgentMsg>,
+    ) -> Fut<'_, ()> {
+        Box::pin(async move { Claude::watch(self, key, id, page, out).await })
     }
 
     fn watch_sub(
@@ -1919,8 +1948,12 @@ impl Backend for Arc<Claude> {
         Box::pin(async move { Claude::watch_sub(self, key, id, sub, out).await })
     }
 
-    fn older<'a>(&'a self, id: &'a str) -> Fut<'a, Result<(Vec<Item>, bool), String>> {
-        Box::pin(async move { Claude::older(self, id) })
+    fn older<'a>(
+        &'a self,
+        id: &'a str,
+        page: usize,
+    ) -> Fut<'a, Result<(Vec<Item>, bool), String>> {
+        Box::pin(async move { Claude::older(self, id, page) })
     }
 
     fn send<'a>(

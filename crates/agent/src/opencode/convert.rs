@@ -16,7 +16,7 @@ use crate::util::{
     create_diff, edit_diff, is_edit_tool, pretty_json, tool_path, tool_text, truncate,
 };
 
-use super::{PAGE, PROMPT_FIELDS, PROMPT_OPTIONS, TURN_PAGE};
+use super::{PROMPT_FIELDS, PROMPT_OPTIONS, TURN_PAGE};
 
 /// Что удалось прочитать о ходе сессии.
 pub(super) struct TurnRead {
@@ -389,13 +389,13 @@ pub(super) fn content_text(v: &Value) -> String {
 ///
 /// Курсор opencode отдаёт и на последней странице, указывая за конец, поэтому о
 /// конце говорит неполная страница: полная — за ней может быть ещё одна.
-pub(super) fn older_page(v: &Value) -> (Vec<Item>, bool) {
+pub(super) fn older_page(v: &Value, limit: usize) -> (Vec<Item>, bool) {
     let data = v["data"].as_array().map_or(&[][..], Vec::as_slice);
     let mut items = Vec::new();
     for m in data.iter().rev() {
         convert(m, &mut items);
     }
-    (items, data.len() >= PAGE)
+    (items, data.len() >= limit)
 }
 
 /// Параметры страницы переписки: направление задаёт первая страница, дальше

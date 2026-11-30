@@ -456,6 +456,22 @@ pub(crate) enum BrowserMsg {
     },
 }
 
+/// Сколько сообщений просить для первой страницы: телефону — меньше.
+fn feed_page(mobile: bool) -> usize {
+    if mobile {
+        aipanel_proto::PHONE_FEED_PAGE
+    } else {
+        0
+    }
+}
+
+/// Телефон ли это — по User-Agent. Планшет с «Mobile» тоже считается: страница
+/// поменьше ему не мешает.
+fn is_mobile(ua: &str) -> bool {
+    let ua = ua.to_ascii_lowercase();
+    ua.contains("mobile") || ua.contains("android") || ua.contains("iphone")
+}
+
 pub(crate) async fn browser_ws(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -469,6 +485,7 @@ pub(crate) async fn browser_ws(
     }
     // Устройство нужно в логе: по нему видно, с телефона или с компьютера
     // оборвалась связь (см. `client disconnected`).
+    let mobile = header_str(&headers, "user-agent").is_some_and(is_mobile);
     let device = header_str(&headers, "user-agent")
         .map(|ua| ua.chars().take(80).collect::<String>().trim().to_owned())
         .filter(|ua| !ua.is_empty())
@@ -484,10 +501,16 @@ pub(crate) async fn browser_ws(
     // предел сообщения остаётся прежним. Остальные команды браузера много
     // меньше, свой предел у каждой из них есть в обработчике.
     ws.max_message_size(8 << 20)
-        .on_upgrade(move |socket| browser_conn(app, owner, device, socket))
+        .on_upgrade(move |socket| browser_conn(app, owner, device, mobile, socket))
 }
 
-pub(crate) async fn browser_conn(app: Arc<App>, owner: String, device: String, socket: WebSocket) {
+pub(crate) async fn browser_conn(
+    app: Arc<App>,
+    owner: String,
+    device: String,
+    mobile: bool,
+    socket: WebSocket,
+) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<String>(512);
     let started = Instant::now();
@@ -506,6 +529,9 @@ pub(crate) async fn browser_conn(app: Arc<App>, owner: String, device: String, s
                 sub: None,
             },
         );
+        if mobile {
+            inner.mobile_browsers.insert(id);
+        }
         id
     };
 
@@ -553,6 +579,7 @@ pub(crate) async fn browser_conn(app: Arc<App>, owner: String, device: String, s
     let mut inner = app.lock();
     inner.unwatch(id);
     inner.browsers.remove(&id);
+    inner.mobile_browsers.remove(&id);
     inner.pending.retain(|_, p| p.browser != id);
     // Команды терминала этого браузера показывать больше некому: их процесс
     // останавливаем, ожидание вывода снимаем.
@@ -608,11 +635,14 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             if let Some(b) = inner.browsers.get_mut(&browser) {
                 b.watching = Some((agent.clone(), session.clone()));
             }
+            // Телефон просит первую страницу короче: на узком экране те же
+            // элементы занимают в разы больше места, и открытие тормозит.
+            let page = feed_page(inner.mobile_browsers.contains(&browser));
             // Ленту открыли повторно: страница и место чтения уже есть у
             // сервера — отдаём их сразу, не дожидаясь агента. Свежая страница
             // потом тихо заменит показанное, а место не сдвинется.
             let tx = inner.browsers.get(&browser).map(|b| b.tx.clone());
-            let page = inner.cached_feed(&owner, &agent, &session);
+            let cached = inner.cached_feed(&owner, &agent, &session, page);
             let place = inner.cached_place(&owner, &agent, &session);
             if let Some(tx) = tx {
                 if let Some(place) = place {
@@ -627,8 +657,8 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                         .to_string(),
                     );
                 }
-                if let Some(page) = page {
-                    let _ = tx.try_send(page);
+                if let Some(cached) = cached {
+                    let _ = tx.try_send(cached);
                 }
             }
             // Отправляем всегда: агент в ответ пришлёт свежую ленту целиком.
@@ -637,6 +667,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 &agent,
                 ServerMsg::Watch {
                     session: session.clone(),
+                    page,
                 },
             );
             // Черновик хранится у агента: при открытии сессии он приходит оттуда,
@@ -673,7 +704,9 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             };
             // Старые сообщения одинаковы для всех, кто смотрит сессию: ответ
             // агента уходит всем наблюдателям, как и лента.
-            inner.to_agent(&owner, &agent, ServerMsg::Older { session });
+            // Телефон просит страницу поменьше — ему и ранние приходят короче.
+            let page = feed_page(inner.mobile_browsers.contains(&browser));
+            inner.to_agent(&owner, &agent, ServerMsg::Older { session, page });
         }
         BrowserMsg::WatchSub {
             agent,
@@ -2234,5 +2267,31 @@ pub(crate) fn truncate(text: String, max: usize) -> String {
         text
     } else {
         text.chars().take(max).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_mobile;
+
+    /// Телефон узнаём по User-Agent (S23+ и iPhone), компьютер — нет.
+    #[test]
+    fn mobile_user_agent_is_recognized() {
+        assert!(is_mobile(
+            "Mozilla/5.0 (Linux; Android 14; SM-S916B) AppleWebKit/537.36 \
+             (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+        ));
+        assert!(is_mobile(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) \
+             AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+        ));
+        assert!(!is_mobile(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+             (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+        ));
+        assert!(!is_mobile(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
+             AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+        ));
     }
 }

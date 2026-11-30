@@ -106,6 +106,9 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
             });
             let _ = tx.try_send(ServerMsg::Watch {
                 session: session.clone(),
+                // После переподключения агента обычная страница: умение
+                // телефона просить меньше живёт в браузере, а не здесь.
+                page: 0,
             });
         }
         // Открытые вкладки подагентов: их лента тоже должна прийти заново.
@@ -323,6 +326,7 @@ pub(crate) fn on_agent_msg(
             items,
             drop,
             more,
+            page,
         } => {
             let text = json!({
                 "t": "history", "agent": agent, "session": session, "reset": reset,
@@ -330,9 +334,10 @@ pub(crate) fn on_agent_msg(
             })
             .to_string();
             // Первую страницу сервер запоминает: следующее открытие этой сессии
-            // покажет её сразу, не дожидаясь агента и его канала.
+            // покажет её сразу, не дожидаясь агента и его канала. Страница
+            // телефона хранится отдельно от страницы компьютера.
             if reset {
-                inner.cache_feed(owner, agent, &session, &text);
+                inner.cache_feed(owner, agent, &session, page, &text);
             }
             for b in inner.browsers.values() {
                 if b.owner == owner
