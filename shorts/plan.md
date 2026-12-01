@@ -110,6 +110,8 @@ node shorts/build.mjs 001
 - [x] Скиллы: `youtube-shorts`, `hook-writer`, `short-form-video-script`, `brand-profile`,
       `voice-builder`, `ffmpeg`, `playwright-recording`, `youtube-seo` (установлены через `npx skills`).
 - [x] Каркас `shorts/` и первый ролик.
-- [ ] Канал: название, описание, ссылка на репозиторий, плейлист «AiPanel за 30 секунд».
-- [ ] Шаблон титров и обложки закреплён в `cards/`.
-- [ ] UTM-метка в описании каждого ролика.
+- [x] Канал: «AiPanel» (`@aipanel-panel`), аватар, шапка, описание со ссылкой на репозиторий;
+      ролик 001 опубликован — https://www.youtube.com/shorts/vhxQs2rlpnw
+- [ ] Плейлист «AiPanel за 30 секунд».
+- [x] Шаблоны `cards/hook.html`, `cards/cta.html`, `cards/avatar.html`, `cards/banner.html`.
+- [x] UTM-метка `?utm_source=shorts` в описании ролика.
