@@ -83,10 +83,13 @@ shorts/
   plan.md                 — этот план
   brand.md                — голос канала, что можно и что нельзя
   scripts/001-*.md        — сценарии: хук, биты, титры, варианты
-  assets/001/*.png        — исходные кадры (сняты на выдуманных данных)
+  scripts/001.voice.json  — реплики озвучки
+  assets/001/*.png        — карточки хука и финала
+  assets/001/voice/*.wav  — озвучка
   cards/*.html            — карточки хука и финала, рендерятся в PNG
-  capture.mjs             — съёмка кадров: headless Chrome + заглушка данных
-  build.mjs               — сборка mp4: ffmpeg, зум, подписи, склейка
+  record.mjs              — запись панели под Playwright: настоящие движения интерфейса
+  voice.mjs               — озвучка: Yandex SpeechKit, Сбер SaluteSpeech, локальный SAPI
+  build.mjs               — монтаж: движение камеры, титры, склейка, звук
   out/                    — готовые mp4 (в git не кладём)
 ```
 
@@ -94,10 +97,11 @@ shorts/
 способом, что и скриншоты README (`tests/ui/screens.mjs`). Данные в кадре выдуманные — скрипт
 подменяет WebSocket заглушкой, поэтому в кадр не попадают ни настоящие проекты, ни переписка.
 
-Переснять ролик после правок интерфейса — две команды:
+Переснять ролик после правок интерфейса — три команды:
 
 ```sh
-node shorts/capture.mjs 001
+node shorts/voice.mjs 001
+node shorts/record.mjs 001
 node shorts/build.mjs 001
 ```
 
