@@ -325,21 +325,23 @@ try {
   check('список сессий отрисован', ready);
 
   const first = await evaluate(view);
+  const firstProject = (name) => first.projects.find((p) => p.name === name);
   check(
-    'каталоги стали проектами: сначала ждущий ответа',
-    first.projects.map((p) => p.name).join(',') === 'docs,api',
+    'каталоги стали проектами: места выданы по активности',
+    first.projects.map((p) => p.name).join(',') === 'api,docs',
     first.projects,
   );
   check(
     'внутри проекта ждущая сверху, затем по активности',
-    JSON.stringify(first.projects[0].rows) === JSON.stringify(['Спросит', 'Спит', 'Старая']) &&
-      JSON.stringify(first.projects[1].rows) === JSON.stringify(['Бегунок', 'Второй']),
+    JSON.stringify(firstProject('docs').rows) === JSON.stringify(['Спросит', 'Спит', 'Старая']) &&
+      JSON.stringify(firstProject('api').rows) === JSON.stringify(['Бегунок', 'Второй']),
     first.projects,
   );
   check(
     'проекты раскрыты и показывают число сессий',
     first.projects.every((p) => p.expanded === 'true') &&
-      first.projects.map((p) => p.count).join(',') === '3,2',
+      firstProject('docs').count === '3' &&
+      firstProject('api').count === '2',
     first.projects,
   );
   check(
@@ -523,9 +525,10 @@ try {
   })()`);
   await sleep(80);
   const collapsed = await evaluate(view);
+  const collapsedApi = collapsed.projects.find((p) => p.name === 'api');
   check(
     'свёрнутый проект прячет свои строки',
-    collapsed.projects[1].expanded === 'false' && collapsed.projects[1].rows.length === 0,
+    collapsedApi.expanded === 'false' && collapsedApi.rows.length === 0,
     collapsed.projects,
   );
   check(
@@ -537,7 +540,11 @@ try {
   await sendList(churn);
   await sleep(120);
   const stillCollapsed = await evaluate(view);
-  check('свёрнутый проект остаётся свёрнутым', stillCollapsed.projects[1].expanded === 'false', stillCollapsed.projects);
+  check(
+    'свёрнутый проект остаётся свёрнутым',
+    stillCollapsed.projects.find((p) => p.name === 'api').expanded === 'false',
+    stillCollapsed.projects,
+  );
 
   // Закрепление: строка уходит из проекта в блок «Закреплённые» наверху, чтобы
   // её было видно всегда, в том числе когда проект свёрнут.
@@ -593,12 +600,14 @@ try {
     expandedDocs,
   );
 
-  // Сессия начинает ждать ответа — её свёрнутый проект раскрывается сам.
+  // Сессия начинает ждать ответа — её свёрнутый проект раскрывается сам, но
+  // остаётся на своём месте: список не перетасовывается под курсором.
   await evaluate(`(() => {
     [...document.querySelectorAll('#sessions .project')]
       .find((p) => p.querySelector('.project-name').textContent === 'docs').click();
   })()`);
   await sleep(80);
+  const beforeAsk = await evaluate(view);
   const ask = churn.map((s) => ({ ...s }));
   ask[4].status = 'waiting';
   await sendList(ask);
@@ -606,6 +615,12 @@ try {
   const revealed = await evaluate(view);
   const docs = revealed.projects.find((p) => p.name === 'docs');
   check('проект раскрывается, когда в нём появился вопрос', docs.expanded === 'true', revealed.projects);
+  check(
+    'проект с вопросом остаётся на своём месте',
+    revealed.projects.map((p) => p.name).join(',') ===
+      beforeAsk.projects.map((p) => p.name).join(','),
+    { before: beforeAsk.projects.map((p) => p.name), after: revealed.projects.map((p) => p.name) },
+  );
 
   // Свежая загрузка без адреса открытой сессии: в адресе (`#agent=…`) она бы
   // снова открылась и раскрыла свой проект — это не про состояние списка.

@@ -380,17 +380,17 @@ function orderedList(agent, list) {
     };
     for (const root of p.roots) p.size.set(root.s.key, count(root, root.s.key));
     p.label = p.name || labels.get(p.key);
-    p.waiting = p.items.some((i) => i.group === 'wait');
     p.dot = projectDot(p.items, agent.online);
   }
 
-  // Проект с ожиданием поднимается наверх — это единственное движение в списке,
-  // которое требует внимания. Остальные стоят по выданным местам.
+  // Проекты стоят по выданным местам и не переезжают ни от чужой активности, ни
+  // от вопроса внутри. Вопрос и так виден: красной точкой проекта, уведомлением,
+  // а свёрнутый проект с новым вопросом раскрывается сам (см. `revealWaiting`).
+  // Подъём наверх уводил бы список из-под курсора — тем чаще, чем больше сессий
+  // просят разрешения: у Codex каждый запрос на команду делает проект ждущим.
   projects.sort(
     (a, b) =>
-      Number(!a.cwd) - Number(!b.cwd) ||
-      Number(b.waiting) - Number(a.waiting) ||
-      projectRankOf(b.id) - projectRankOf(a.id),
+      Number(!a.cwd) - Number(!b.cwd) || projectRankOf(b.id) - projectRankOf(a.id),
   );
 
   return { pinned, projects };
