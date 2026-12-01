@@ -38,7 +38,7 @@ const len = (id) => line(id)?.duration ?? 0;
 // ---------------------------------------------------------------- таймлайн
 
 const HOOK = Number((len('01-hook') + 0.5).toFixed(2)); // карточка хука
-const CTA = Number((len('05-cta') + 0.45).toFixed(2)); // карточка финала
+const CTA = Number((len('05-cta') + 0.85).toFixed(2)); // карточка финала
 const bodyStart = Math.max(0, marks.list - 0.1);
 const bodyEnd = Math.min(takeDuration, marks.end + 0.1);
 const BODY = Number((bodyEnd - bodyStart).toFixed(2));
@@ -259,13 +259,16 @@ const mix = path.join(WORK, 'voice.wav');
   run(args);
 }
 
-// 6. Финальный файл: видео + звук, длительность по видео.
+// 6. Финальный файл: видео + звук. Звук не должен резать видео, наоборот —
+// тишина в конце озвучки просто добивается до конца картинки.
 const out = path.join(OUT, `${SLUG}.mp4`);
 run([
   '-y', '-loglevel', 'error',
   '-i', silent, '-i', mix,
   '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k',
-  '-shortest', '-movflags', '+faststart', out,
+  '-af', 'apad',
+  '-t', String(TOTAL),
+  '-movflags', '+faststart', out,
 ]);
 
 console.log(`ok    ${path.relative(ROOT, out)} — ${TOTAL.toFixed(1)} с`);
