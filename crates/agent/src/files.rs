@@ -5,7 +5,7 @@
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use aipanel_proto::{FileEntry, FilesSessionWidth, FilesState, MAX_FILE_BYTES, MAX_FILE_ENTRIES};
+use aipanel_proto::{FileEntry, FilesSessionWidth, FilesState, MAX_FILE_BYTES};
 use serde::{Deserialize, Serialize};
 
 /// Служебные папки, которые в дереве проекта только мешают: в `.git` тысячи
@@ -15,7 +15,8 @@ fn skip_dir(name: &str) -> bool {
     matches!(name, ".git" | ".aipanel-uploads")
 }
 
-/// Содержимое папки `rel` каталога проекта `cwd`.
+/// Содержимое папки `rel` каталога проекта `cwd`. Сортируем весь каталог:
+/// ограничение ответа применяется после сортировки при отправке в панель.
 pub fn list(cwd: &str, rel: &str) -> Result<Vec<FileEntry>, String> {
     let (_, target) = resolve(cwd, rel)?;
     if !target.is_dir() {
@@ -27,10 +28,8 @@ pub fn list(cwd: &str, rel: &str) -> Result<Vec<FileEntry>, String> {
         _ => format!("не удалось прочитать папку {}: {e}", display(rel)),
     })?;
 
-    let mut entries = Vec::new();    for entry in read.flatten() {
-        if entries.len() >= MAX_FILE_ENTRIES {
-            break;
-        }
+    let mut entries = Vec::new();
+    for entry in read.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         // metadata идёт по ссылке: ярлык на папку раскрывается как папка, а
         // битая ссылка просто не попадает в дерево.
@@ -72,9 +71,6 @@ pub fn list_rev(cwd: &str, rev: &str, rel: &str) -> Result<Vec<FileEntry>, Strin
     let out = crate::git::ls_tree(cwd, &spec)?;
     let mut entries = Vec::new();
     for line in out.lines() {
-        if entries.len() >= MAX_FILE_ENTRIES {
-            break;
-        }
         let Some((meta, name)) = line.split_once('\t') else {
             continue;
         };
@@ -357,6 +353,21 @@ mod tests {
     }
 
     #[test]
+    fn large_directory_is_sorted_before_the_response_limit() {
+        let base = project("large-list");
+        for n in (0..=aipanel_proto::MAX_FILE_ENTRIES).rev() {
+            std::fs::write(base.join(format!("file{n}.txt")), "").unwrap();
+        }
+        std::fs::create_dir(base.join("z-folder")).unwrap();
+        let entries = list(base.to_str().unwrap(), "").unwrap();
+        assert_eq!(entries.len(), aipanel_proto::MAX_FILE_ENTRIES + 2);
+        assert_eq!(entries[0].name, "z-folder");
+        assert_eq!(entries[1].name, "file0.txt");
+        assert_eq!(entries[11].name, "file10.txt");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn read_returns_text_and_rejects_binary() {
         let base = project("read");
         std::fs::write(base.join("a.txt"), "строка\nвторая").unwrap();
@@ -457,6 +468,9 @@ mod tests {
             "Первый",
         ]);
         run(&["checkout", "-q", "-b", "feature"]);
+        for n in 0..=aipanel_proto::MAX_FILE_ENTRIES {
+            std::fs::write(base.join(format!("file{n}.txt")), "x").unwrap();
+        }
         std::fs::create_dir_all(base.join("src")).unwrap();
         std::fs::write(base.join("src/only.txt"), "в ветке\n").unwrap();
         run(&["add", "-A"]);
@@ -473,6 +487,9 @@ mod tests {
         run(&["checkout", "-q", "master"]);
 
         let feature = list_rev(cwd, "feature", "").unwrap();
+        assert!(feature.len() > aipanel_proto::MAX_FILE_ENTRIES);
+        assert_eq!(feature[0].name, "src");
+        assert_eq!(feature[4].name, "file2.txt");
         let names: Vec<&str> = feature.iter().map(|e| e.name.as_str()).collect();
         assert!(names.contains(&"src"), "{names:?}");
         assert!(feature.iter().any(|e| e.dir && e.path == "src"));

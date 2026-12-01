@@ -674,8 +674,10 @@ pub(crate) fn on_agent_msg(
             id,
             path,
             mut entries,
+            truncated,
             error,
         } => {
+            let truncated = truncated || entries.len() > MAX_FILE_ENTRIES;
             entries.truncate(MAX_FILE_ENTRIES);
             // Ответ только тому браузеру, который раскрыл папку: дерево проекта
             // ни к какой рассылке не относится.
@@ -689,7 +691,7 @@ pub(crate) fn on_agent_msg(
                         let _ = b.tx.try_send(
                             json!({
                                 "t": "files", "id": p.id, "path": path,
-                                "entries": entries, "error": error,
+                                "entries": entries, "truncated": truncated, "error": error,
                             })
                             .to_string(),
                         );

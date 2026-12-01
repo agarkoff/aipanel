@@ -2085,6 +2085,7 @@ mod tests {
             AgentMsg::Files {
                 id: cmd,
                 path: "src".into(),
+                truncated: true,
                 entries: vec![aipanel_proto::FileEntry {
                     name: "main.rs".into(),
                     path: "src/main.rs".into(),
@@ -2099,6 +2100,7 @@ mod tests {
         assert!(out.contains("\"t\":\"files\""));
         assert!(out.contains("\"id\":\"files:1\""));
         assert!(out.contains("src/main.rs"));
+        assert!(out.contains("\"truncated\":true"));
         assert!(app.lock().pending.is_empty());
     }
 

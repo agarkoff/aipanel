@@ -834,6 +834,9 @@ pub enum AgentMsg {
         path: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         entries: Vec<FileEntry>,
+        /// В ответ вошла только начальная часть отсортированного списка.
+        #[serde(default)]
+        truncated: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },

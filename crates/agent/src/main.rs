@@ -1096,7 +1096,7 @@ impl Agent {
                 let cwd = self.cwds.lock().unwrap().get(&session).cloned();
                 let out = self.out.clone();
                 tokio::task::spawn_blocking(move || {
-                    let (entries, error) = match cwd.as_deref() {
+                    let (mut entries, error) = match cwd.as_deref() {
                         Some(cwd) => {
                             let listed = if rev.is_empty() {
                                 files::list(cwd, &path)
@@ -1110,10 +1110,13 @@ impl Agent {
                         }
                         None => (Vec::new(), Some("каталог сессии неизвестен".into())),
                     };
+                    let truncated = entries.len() > aipanel_proto::MAX_FILE_ENTRIES;
+                    entries.truncate(aipanel_proto::MAX_FILE_ENTRIES);
                     let _ = out.send(AgentMsg::Files {
                         id,
                         path,
                         entries,
+                        truncated,
                         error,
                     });
                 });

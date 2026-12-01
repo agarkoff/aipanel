@@ -136,7 +136,7 @@ const stub = `
       sent.push(msg);
       if (msg.t === 'files') {
         const key = msg.rev ? 'rev:' + msg.rev + ':' + msg.path : msg.path;
-        this.emit({ t: 'files', id: msg.id, path: msg.path, entries: trees[key] || [], error: null });
+        this.emit({ t: 'files', id: msg.id, path: msg.path, entries: trees[key] || [], truncated: !msg.rev, error: null });
       } else if (msg.t === 'branches') {
         this.emit({
           t: 'branches',
@@ -438,6 +438,7 @@ try {
   );
   check('панель спросила корень проекта', JSON.stringify(asked) === JSON.stringify(['']), asked);
   const roots = await evaluate(treeView);
+  check('корень сообщает о неполном списке', await evaluate(`document.getElementById('files-tree').textContent.includes('Список неполный.')`));
   check(
     'в дереве папки и файлы, папка раскрыта кликом',
     JSON.stringify(roots.map((r) => r.path)) === JSON.stringify(['shots', 'src', 'README.md']) &&
@@ -477,6 +478,7 @@ try {
     `window.__sent.filter((m) => m.t === 'files').map((m) => m.path)`,
   );
   check('содержимое папки спрошено по относительному пути', nested.includes('src'), nested);
+  check('вложенная папка сообщает о неполном списке', await evaluate(`document.querySelector('#files-tree .tree-children').textContent.includes('Список неполный.')`));
 
   // Второй раз значки уже в кеше: новые — только rust.
   const secondIcons = await waitFor(
@@ -536,6 +538,7 @@ try {
     branchView.chip === 'feature' && branchView.rev === 'feature' && branchView.rows.includes('branch.txt'),
     branchView,
   );
+  check('полный список не показывает предупреждение', await evaluate(`!document.getElementById('files-tree').textContent.includes('Список неполный.')`));
   await clickRow('#files-tree .tree-row', 'branch.txt');
   await sleep(250);
   const branchFile = await evaluate(`(() => ({

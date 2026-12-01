@@ -524,6 +524,7 @@ function onFilesResult(msg) {
   const node = filesPanel.nodes.get(req.path);
   if (!node) return true;
   node.entries = Array.isArray(msg.entries) ? msg.entries : [];
+  node.truncated = Boolean(msg.truncated);
   node.error = msg.error || '';
   if (node.error) node.entries = null;
   node.loading = false;
@@ -796,6 +797,7 @@ function renderFilesEntry(entry, depth) {
       children.append(filesNote(state.error, depth + 1, true));
     } else if (state.entries) {
       for (const child of state.entries) children.append(renderFilesEntry(child, depth + 1));
+      if (state.truncated) children.append(filesNote(`Показаны первые ${state.entries.length} элементов. Список неполный.`, depth + 1));
       wantIcons(state.entries);
     }
     nodeEl.append(children);
@@ -821,6 +823,7 @@ function renderFilesTree() {
     box.append(filesNote('В проекте нет файлов.', 0));
   } else {
     for (const entry of root.entries) box.append(renderFilesEntry(entry, 0));
+    if (root.truncated) box.append(filesNote(`Показаны первые ${root.entries.length} элементов. Список неполный.`, 0));
     wantIcons(root.entries);
   }
 
