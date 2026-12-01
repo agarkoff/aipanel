@@ -73,6 +73,9 @@ struct Known {
     title: String,
     model: String,
     created_at: i64,
+    /// Оригинал, если это копия: Codex не удаляет оригинал, пока копия есть,
+    /// а без этой записи копию без первого хода не назвать в сообщении.
+    from: Option<String>,
 }
 
 /// Место догрузки ранних сообщений: самый старый показанный ход.
@@ -305,6 +308,7 @@ impl Codex {
                     title: basename(cwd).to_owned(),
                     model,
                     created_at: now_ms(),
+                    from: None,
                 },
             );
         }
@@ -740,7 +744,7 @@ impl Codex {
             // и это не ошибка — убираем его из памяти.
             let empty = self.st.lock().unwrap().known.contains_key(id);
             if !(empty && (e.contains("not found") || e.contains("no rollout"))) {
-                return Err(e);
+                return Err(self.delete_error(&client, id, e).await);
             }
         }
         let mut st = self.st.lock().unwrap();
@@ -753,6 +757,49 @@ impl Codex {
         let alive: HashSet<u64> = st.requests.keys().copied().collect();
         st.by_prompt.retain(|_, request| alive.contains(request));
         Ok(())
+    }
+
+    /// Отказ Codex при удалении. Поток, из которого сделаны копии, он не
+    /// удаляет: в их истории осталась ссылка на него. Ошибка приходит
+    /// английская и без подсказки, а копии стоят в списке отдельными строками —
+    /// называем их, иначе человек ищет причину сам.
+    async fn delete_error(&self, client: &rpc::Rpc, id: &str, e: String) -> String {
+        if !e.contains("forked history still references it") {
+            return e;
+        }
+        copies_message(&self.copies(client, id).await)
+    }
+
+    /// Названия копий потока. В `thread/list` копию выдаёт `forkedFromId`, а
+    /// копию без первого хода Codex в списке не держит — такую помнит агент.
+    async fn copies(&self, client: &rpc::Rpc, id: &str) -> Vec<String> {
+        let params = json!({
+            "limit": self.cfg.max_sessions,
+            "sortKey": "updated_at",
+            "sortDirection": "desc",
+        });
+        let mut titles = Vec::new();
+        if let Ok(v) = client.request("thread/list", params, REQUEST_TIMEOUT).await {
+            for thread in v["data"].as_array().into_iter().flatten() {
+                if thread["forkedFromId"].as_str() == Some(id) {
+                    if let Some(info) = session(thread) {
+                        titles.push(info.title);
+                    }
+                }
+            }
+        }
+        let known: Vec<String> = {
+            let st = self.st.lock().unwrap();
+            st.known
+                .values()
+                .filter(|k| k.from.as_deref() == Some(id))
+                .map(|k| k.title.clone())
+                .collect()
+        };
+        titles.extend(known);
+        let mut seen = HashSet::new();
+        titles.retain(|title| seen.insert(title.clone()));
+        titles
     }
 
     pub async fn close(&self, id: &str) -> Result<(), String> {
@@ -992,6 +1039,7 @@ impl Codex {
                     cwd,
                     model,
                     created_at: now_ms(),
+                    from: Some(id.to_owned()),
                 },
             );
         }
@@ -1388,6 +1436,40 @@ fn explain(e: String) -> String {
             .into()
     } else {
         e
+    }
+}
+
+/// Что сказать, когда Codex не удаляет оригинал из-за копий: копия — отдельная
+/// сессия, в списке она стоит под оригиналом (свёрнутая — за стрелкой), и
+/// удалить её нужно первой.
+fn copies_message(copies: &[String]) -> String {
+    match copies {
+        [] => {
+            "Codex не удаляет сессию, из которой сделаны копии: удалите сначала копии и повторите"
+                .into()
+        }
+        [one] => format!(
+            "Codex не удаляет сессию, из которой сделана копия «{}»: удалите копию и повторите — \
+             она стоит в списке под этой сессией",
+            cut(one, 40)
+        ),
+        many => {
+            let list: Vec<String> = many.iter().map(|t| format!("«{}»", cut(t, 40))).collect();
+            format!(
+                "Codex не удаляет сессию, из которой сделаны копии {}: удалите их и повторите — \
+                 они стоят в списке под этой сессией",
+                list.join(", ")
+            )
+        }
+    }
+}
+
+/// Название копии в сообщении: заголовком бывает превью первого сообщения, и
+/// целиком оно заняло бы весь диалог удаления.
+fn cut(title: &str, max: usize) -> String {
+    match title.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", &title[..at]),
+        None => title.to_owned(),
     }
 }
 
@@ -1834,6 +1916,22 @@ mod tests {
         let out = snippet(&text, at, "искомое".chars().count());
         assert!(out.contains("искомое"));
         assert!(out.chars().count() <= 100);
+    }
+
+    #[test]
+    fn delete_message_names_the_copies() {
+        // Копия названа: видно, какую сессию удалить первой.
+        let one = copies_message(&["демо".into()]);
+        assert!(one.contains("сделана копия «демо»"), "{one}");
+        assert!(one.contains("удалите копию"), "{one}");
+        let many = copies_message(&["демо".into(), "проба".into()]);
+        assert!(many.contains("«демо», «проба»"), "{many}");
+        // Копий в списке не нашлось, а причина отказа всё равно названа.
+        let none = copies_message(&[]);
+        assert!(none.contains("сделаны копии"), "{none}");
+        // Заголовком бывает превью первого сообщения: целиком его не показываем.
+        let long = copies_message(&["а".repeat(200)]);
+        assert!(long.chars().count() < 200, "{long}");
     }
 
     #[test]
