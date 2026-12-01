@@ -17,7 +17,8 @@ use std::{
     collections::{hash_map::DefaultHasher, HashMap, HashSet},
     env, fs,
     hash::{Hash, Hasher},
-    path::PathBuf,
+    io::BufRead,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -66,6 +67,9 @@ const SEARCH_THREADS: usize = 30;
 const SEARCH_DEADLINE: Duration = Duration::from_secs(15);
 /// Сколько страниц ходов листаем, разыскивая место для догрузки.
 const TURN_PAGES: usize = 10;
+/// Насколько глубоко убираем копии копий: вложенность у Codex любая, а обход
+/// без предела — способ повеситься на порченом родстве.
+const COPIES_DEPTH: usize = 8;
 
 /// Поток, созданный панелью и ещё не попавший в список Codex.
 struct Known {
@@ -377,7 +381,7 @@ impl Codex {
                 turn: None,
                 total: None,
                 repo: None,
-                parent: None,
+                parent: known.from.as_ref().map(|from| format!("codex:{from}")),
             });
         }
         out
@@ -736,17 +740,87 @@ impl Codex {
         if close {
             let _ = self.interrupt(id).await;
         }
-        if let Err(e) = client
-            .request("thread/delete", json!({ "threadId": id }), REQUEST_TIMEOUT)
-            .await
+        self.remove_thread(&client, id, 0).await
+    }
+
+    /// Удаляет поток вместе с копиями. Копии Codex в списке не показывает, но
+    /// и оригинал, пока они есть, удалять не даёт: сначала убираем копии, потом
+    /// сам поток. Копия копии тоже бывает, поэтому спуск рекурсивный.
+    fn remove_thread<'a>(
+        &'a self,
+        client: &'a rpc::Rpc,
+        id: &'a str,
+        depth: usize,
+    ) -> Fut<'a, Result<(), String>> {
+        Box::pin(async move {
+            match client
+                .request("thread/delete", json!({ "threadId": id }), REQUEST_TIMEOUT)
+                .await
+            {
+                Ok(_) => {}
+                Err(e)
+                    if e.contains("forked history still references it") && depth < COPIES_DEPTH =>
+                {
+                    let copies = self.copies(id);
+                    if copies.is_empty() {
+                        util::log(&format!("codex: копии потока {id} не найдены: {e}"));
+                        return Err(NO_COPIES.into());
+                    }
+                    for copy in copies {
+                        self.remove_thread(client, &copy, depth + 1).await?;
+                    }
+                    client
+                        .request("thread/delete", json!({ "threadId": id }), REQUEST_TIMEOUT)
+                        .await
+                        .map_err(explain)?;
+                }
+                Err(e) => {
+                    // Поток панели без первого хода Codex не знает: удалять
+                    // нечего, и это не ошибка — просто убираем его из памяти.
+                    let empty = self.st.lock().unwrap().known.contains_key(id);
+                    if !(empty && (e.contains("not found") || e.contains("no rollout"))) {
+                        if e.contains("forked history still references it") {
+                            util::log(&format!("codex: копии потока {id} не найдены: {e}"));
+                            return Err(NO_COPIES.into());
+                        }
+                        return Err(explain(e));
+                    }
+                }
+            }
+            self.forget(id);
+            Ok(())
+        })
+    }
+
+    /// Идентификаторы копий потока. В `thread/list` копий не бывает — Codex
+    /// показывает только оригиналы, — поэтому ищем их по роллаутам Codex, а
+    /// свежие, ещё не записанные на диск, помнит агент.
+    fn copies(&self, id: &str) -> Vec<String> {
+        let mut out = fork_ids(&self.codex_home(), id);
         {
-            // Поток панели без первого хода Codex не знает: удалять нечего,
-            // и это не ошибка — убираем его из памяти.
-            let empty = self.st.lock().unwrap().known.contains_key(id);
-            if !(empty && (e.contains("not found") || e.contains("no rollout"))) {
-                return Err(self.delete_error(&client, id, e).await);
+            let st = self.st.lock().unwrap();
+            for (copy, known) in &st.known {
+                if known.from.as_deref() == Some(id) {
+                    out.push(copy.clone());
+                }
             }
         }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// Каталог данных Codex: `[codex] home` из `agent.toml` или `~/.codex`.
+    fn codex_home(&self) -> PathBuf {
+        self.cfg
+            .home
+            .clone()
+            .unwrap_or_else(|| util::home_dir().join(".codex"))
+    }
+
+    /// Убирает память об удалённом потоке: загрузку, модель, место догрузки,
+    /// токены и ожидающие разрешения.
+    fn forget(&self, id: &str) {
         let mut st = self.st.lock().unwrap();
         st.known.remove(id);
         st.loaded.remove(id);
@@ -756,50 +830,6 @@ impl Codex {
         st.requests.retain(|_, p| p.thread != id);
         let alive: HashSet<u64> = st.requests.keys().copied().collect();
         st.by_prompt.retain(|_, request| alive.contains(request));
-        Ok(())
-    }
-
-    /// Отказ Codex при удалении. Поток, из которого сделаны копии, он не
-    /// удаляет: в их истории осталась ссылка на него. Ошибка приходит
-    /// английская и без подсказки, а копии стоят в списке отдельными строками —
-    /// называем их, иначе человек ищет причину сам.
-    async fn delete_error(&self, client: &rpc::Rpc, id: &str, e: String) -> String {
-        if !e.contains("forked history still references it") {
-            return e;
-        }
-        copies_message(&self.copies(client, id).await)
-    }
-
-    /// Названия копий потока. В `thread/list` копию выдаёт `forkedFromId`, а
-    /// копию без первого хода Codex в списке не держит — такую помнит агент.
-    async fn copies(&self, client: &rpc::Rpc, id: &str) -> Vec<String> {
-        let params = json!({
-            "limit": self.cfg.max_sessions,
-            "sortKey": "updated_at",
-            "sortDirection": "desc",
-        });
-        let mut titles = Vec::new();
-        if let Ok(v) = client.request("thread/list", params, REQUEST_TIMEOUT).await {
-            for thread in v["data"].as_array().into_iter().flatten() {
-                if thread["forkedFromId"].as_str() == Some(id) {
-                    if let Some(info) = session(thread) {
-                        titles.push(info.title);
-                    }
-                }
-            }
-        }
-        let known: Vec<String> = {
-            let st = self.st.lock().unwrap();
-            st.known
-                .values()
-                .filter(|k| k.from.as_deref() == Some(id))
-                .map(|k| k.title.clone())
-                .collect()
-        };
-        titles.extend(known);
-        let mut seen = HashSet::new();
-        titles.retain(|title| seen.insert(title.clone()));
-        titles
     }
 
     pub async fn close(&self, id: &str) -> Result<(), String> {
@@ -1439,38 +1469,55 @@ fn explain(e: String) -> String {
     }
 }
 
-/// Что сказать, когда Codex не удаляет оригинал из-за копий: копия — отдельная
-/// сессия, в списке она стоит под оригиналом (свёрнутая — за стрелкой), и
-/// удалить её нужно первой.
-fn copies_message(copies: &[String]) -> String {
-    match copies {
-        [] => {
-            "Codex не удаляет сессию, из которой сделаны копии: удалите сначала копии и повторите"
-                .into()
-        }
-        [one] => format!(
-            "Codex не удаляет сессию, из которой сделана копия «{}»: удалите копию и повторите — \
-             она стоит в списке под этой сессией",
-            cut(one, 40)
-        ),
-        many => {
-            let list: Vec<String> = many.iter().map(|t| format!("«{}»", cut(t, 40))).collect();
-            format!(
-                "Codex не удаляет сессию, из которой сделаны копии {}: удалите их и повторите — \
-                 они стоят в списке под этой сессией",
-                list.join(", ")
-            )
+/// Что сказать, когда копии не нашлись: без их идентификаторов оригинал не
+/// удалить, а в списке Codex копий нет вовсе.
+const NO_COPIES: &str = "Codex не удаляет сессию, из которой сделаны копии, а найти копии в его \
+                         каталоге сессий не удалось: укажите каталог данных Codex в [codex] home \
+                         agent.toml и повторите";
+
+/// Идентификаторы копий потока: их Codex хранит в роллаутах
+/// (`session_meta.forked_from_id`), а в `thread/list` не отдаёт вовсе — поэтому
+/// ищем по каталогу сессий.
+fn fork_ids(home: &Path, id: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut dirs = vec![home.join("sessions")];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            if !(name.starts_with("rollout-") && name.ends_with(".jsonl")) {
+                continue;
+            }
+            if let Some(copy) = fork_of(&path, id) {
+                out.push(copy);
+            }
         }
     }
+    out
 }
 
-/// Название копии в сообщении: заголовком бывает превью первого сообщения, и
-/// целиком оно заняло бы весь диалог удаления.
-fn cut(title: &str, max: usize) -> String {
-    match title.char_indices().nth(max) {
-        Some((at, _)) => format!("{}…", &title[..at]),
-        None => title.to_owned(),
+/// Копия ли это потока `id`: первая строка роллаута — `session_meta` с id копии
+/// и id оригинала. Читаем только её: сам роллаут с историей бывает большим.
+fn fork_of(path: &Path, id: &str) -> Option<String> {
+    let file = fs::File::open(path).ok()?;
+    let mut line = String::new();
+    std::io::BufReader::new(file).read_line(&mut line).ok()?;
+    let meta: Value = serde_json::from_str(&line).ok()?;
+    let payload = &meta["payload"];
+    if payload["forked_from_id"].as_str() != Some(id) {
+        return None;
     }
+    payload["id"]
+        .as_str()
+        .filter(|copy| !copy.is_empty())
+        .map(str::to_owned)
 }
 
 /// Кусок текста вокруг совпадения для результата поиска. `at` и `len` — в
@@ -1919,19 +1966,24 @@ mod tests {
     }
 
     #[test]
-    fn delete_message_names_the_copies() {
-        // Копия названа: видно, какую сессию удалить первой.
-        let one = copies_message(&["демо".into()]);
-        assert!(one.contains("сделана копия «демо»"), "{one}");
-        assert!(one.contains("удалите копию"), "{one}");
-        let many = copies_message(&["демо".into(), "проба".into()]);
-        assert!(many.contains("«демо», «проба»"), "{many}");
-        // Копий в списке не нашлось, а причина отказа всё равно названа.
-        let none = copies_message(&[]);
-        assert!(none.contains("сделаны копии"), "{none}");
-        // Заголовком бывает превью первого сообщения: целиком его не показываем.
-        let long = copies_message(&["а".repeat(200)]);
-        assert!(long.chars().count() < 200, "{long}");
+    fn copies_are_found_by_rollout() {
+        let root = std::env::temp_dir().join(format!("aipanel-codex-forks-{}", now_ms()));
+        let day = root.join("sessions").join("2026").join("12").join("01");
+        fs::create_dir_all(&day).unwrap();
+        let write = |name: &str, body: &str| fs::write(day.join(name), body).unwrap();
+        write(
+            "rollout-2026-12-01T10-00-00-01a2297a-copy.jsonl",
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"copy-1\",\"forked_from_id\":\"orig\"}}\n",
+        );
+        // Роллаут другого потока и файл не той формы копиями не считаются.
+        write(
+            "rollout-2026-12-01T10-00-01-01a2297a-other.jsonl",
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"other\",\"forked_from_id\":null}}\n",
+        );
+        write("notes.txt", "не роллаут\n");
+        assert_eq!(fork_ids(&root, "orig"), vec!["copy-1".to_owned()]);
+        assert!(fork_ids(&root, "нет-такого").is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -2045,6 +2097,66 @@ mod tests {
         assert!(saw_user, "сообщение пользователя не появилось в ленте");
         assert!(!answer.is_empty(), "ответ не пришёл в ленту");
         codex.delete(&id, true).await.expect("поток не удалён");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Удаление сессии, из которой сделана копия: копию Codex в списке не
+    /// показывает, а оригинал без её удаления не отдаёт. `CODEX_BIN` задан —
+    /// проверяем на живом Codex, что сессия уходит вместе с копией.
+    #[ignore = "тратит квоту Codex"]
+    #[tokio::test]
+    async fn live_session_is_deleted_with_its_copies() {
+        let Ok(bin) = std::env::var("CODEX_BIN") else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("aipanel-codex-copies-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let codex = Codex::new(CodexCfg {
+            bin,
+            approval: "never".into(),
+            sandbox: "read-only".into(),
+            ..CodexCfg::default()
+        });
+        let models = codex.models().await;
+        assert!(!models.is_empty());
+        let cwd = dir.to_string_lossy().into_owned();
+        let key = codex
+            .start(&cwd, &models[0].id)
+            .await
+            .expect("поток не создан")
+            .expect("нет ключа потока");
+        let id = key.strip_prefix("codex:").unwrap().to_owned();
+        let client = codex.client().await.expect("Codex не запустился");
+        let mut events = client.subscribe();
+        codex
+            .send(&id, "Ответь одним словом: ок")
+            .await
+            .expect("сообщение не отправлено");
+        // Копию Codex делает только с законченного хода.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            assert!(!left.is_zero(), "ход не закончился за две минуты");
+            match tokio::time::timeout(left, events.recv()).await {
+                Ok(Ok(event)) if event.method == "turn/completed" => break,
+                Ok(_) => {}
+                Err(e) => panic!("ход не закончился за две минуты: {e}"),
+            }
+        }
+        let copy = codex
+            .spawn(&id, None)
+            .await
+            .expect("копия не создана")
+            .expect("нет ключа копии");
+        let copy_id = copy.strip_prefix("codex:").unwrap().to_owned();
+        assert_eq!(fork_ids(&codex.codex_home(), &id), vec![copy_id]);
+        codex
+            .delete(&id, true)
+            .await
+            .expect("сессия с копией не удалена");
+        // Ушли обе: оригинал пропал из списка, копия — с диска.
+        assert!(codex.scan().await.iter().all(|s| !s.key.contains(&id)));
+        assert!(fork_ids(&codex.codex_home(), &id).is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 
