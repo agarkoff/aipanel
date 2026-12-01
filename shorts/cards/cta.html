@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Финал</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 1080px; height: 1920px; overflow: hidden; }
+  body {
+    background: #0f1013;
+    color: #f2f3f5;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    box-sizing: border-box;
+    padding: 148px 96px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 56px;
+    position: relative;
+  }
+  body::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(820px 620px at 50% 38%, rgba(110, 160, 255, 0.22), transparent 64%),
+      radial-gradient(600px 700px at 92% 96%, rgba(110, 160, 255, 0.10), transparent 60%);
+  }
+  body::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    background-size: 72px 72px;
+    mask-image: linear-gradient(180deg, transparent, #000 30%, #000 70%, transparent);
+  }
+  .stack { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 40px; }
+  .mark {
+    width: 132px; height: 132px; border-radius: 36px;
+    background: #6ea0ff; color: #0f1013;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 72px; font-weight: 700;
+  }
+  h1 { margin: 0; font-size: 132px; line-height: 1; letter-spacing: -0.03em; font-weight: 700; }
+  .lead { font-size: 52px; line-height: 1.28; color: #c9ccd3; max-width: 840px; }
+  .repo {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 40px; color: #6ea0ff;
+    padding: 34px 40px;
+    border: 1px solid rgba(110, 160, 255, 0.34);
+    border-radius: 22px;
+    background: rgba(110, 160, 255, 0.07);
+  }
+  .chips { display: flex; gap: 18px; flex-wrap: wrap; position: relative; z-index: 1; }
+  .chip {
+    font-size: 32px; color: #9a9da5;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 16px 30px;
+  }
+</style>
+</head>
+<body>
+  <div class="stack">
+    <div class="mark">A</div>
+    <h1>AiPanel</h1>
+    <div class="lead">Сессия Claude Code, opencode или Codex — в браузере, с телефона.</div>
+    <div class="repo">github.com/agarkoff/aipanel</div>
+  </div>
+  <div class="chips">
+    <div class="chip">Rust</div>
+    <div class="chip">0,7 МБ памяти</div>
+    <div class="chip">Docker</div>
+    <div class="chip">без входящих портов</div>
+  </div>
+</body>
+</html>
