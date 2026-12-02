@@ -1,0 +1,9 @@
+{
+  "cards": { "hook": "hook-en.png", "cta": "cta-en.png" },
+  "layout": { "titleY": 1140, "noteY": 1236, "resultY": 1690 },
+  "captions": {
+    "prompt": { "title": "It wants to run cargo test", "note": "the session waits" },
+    "tap": { "title": "Approving from my phone", "note": "one tap — the turn goes on" },
+    "result": { "title": "And you see what it changed" }
+  }
+}

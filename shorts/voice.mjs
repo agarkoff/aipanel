@@ -51,7 +51,7 @@ const provider = pickProvider();
 async function yandex(text) {
   const params = new URLSearchParams({
     text,
-    lang: 'ru-RU',
+    lang: cfg.lang || 'ru-RU',
     voice: cfg.voice?.yandex || 'filipp',
     format: 'oggopus',
     speed: String(cfg.speed ?? 1),

@@ -32,6 +32,23 @@ for (const f of [marksFile, voiceFile]) {
 const { marks, duration: takeDuration } = JSON.parse(fs.readFileSync(marksFile, 'utf8'));
 const voice = JSON.parse(fs.readFileSync(voiceFile, 'utf8'));
 
+// Тексты титров и карточки — свои у каждого ролика: 002 идёт на английском,
+// и переводить ради него сам скрипт сборки незачем.
+const metaFile = path.join(ROOT, 'shorts/scripts', `${SLUG}.meta.json`);
+const meta = fs.existsSync(metaFile) ? JSON.parse(fs.readFileSync(metaFile, 'utf8')) : {};
+const cards = {
+  hook: meta.cards?.hook ?? 'hook.png',
+  cta: meta.cards?.cta ?? 'cta.png',
+};
+const cap = meta.captions ?? {
+  prompt: { title: 'Агент просит cargo test', note: 'сессия стоит и ждёт' },
+  tap: { title: 'Разрешаю с телефона', note: 'одно нажатие — ход пошёл' },
+  result: { title: 'И сразу видно, что он изменил' },
+};
+// Положение титров по вертикали: у разных записей карточка разрешения стоит
+// на разной высоте, и титр не должен её накрывать.
+const L = { titleY: 1250, noteY: 1346, resultY: 1700, ...(meta.layout ?? {}) };
+
 const line = (id) => voice.lines.find((l) => l.id === id);
 const len = (id) => line(id)?.duration ?? 0;
 
@@ -142,7 +159,7 @@ const scenes = [];
   const frames = Math.round(HOOK * FPS);
   run([
     '-y', '-loglevel', 'error',
-    '-loop', '1', '-i', path.join(ASSETS, 'hook.png'),
+    '-loop', '1', '-i', path.join(ASSETS, cards.hook),
     '-vf', `zoompan=z='1+0.05*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${W}x${H}:fps=${FPS},format=yuv420p`,
     '-frames:v', String(frames), '-c:v', 'libx264', '-preset', 'medium', '-crf', '17', file,
   ]);
@@ -158,45 +175,45 @@ const scenes = [];
     `zoompan=z='${zoomExpr()}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${W}x${H}:fps=${FPS}`,
     drawtext(
       'prompt',
-      'Агент просит cargo test',
+      cap.prompt.title,
       50,
-      1250,
+      L.titleY,
       'white',
       0.94,
       `between(t,${(marks.prompt - bodyStart).toFixed(2)},${(marks.tap - bodyStart).toFixed(2)})`,
     ),
     drawtext(
       'prompt-note',
-      'сессия стоит и ждёт',
+      cap.prompt.note,
       36,
-      1346,
+      L.noteY,
       '0xb8bbc2',
       0.9,
       `between(t,${(marks.prompt - bodyStart).toFixed(2)},${(marks.tap - bodyStart).toFixed(2)})`,
     ),
     drawtext(
       'tap',
-      'Разрешаю с телефона',
+      cap.tap.title,
       50,
-      1250,
+      L.titleY,
       'white',
       0.94,
       `between(t,${(marks.tap - bodyStart).toFixed(2)},${(marks.result + 0.9 - bodyStart).toFixed(2)})`,
     ),
     drawtext(
       'tap-note',
-      'одно нажатие — ход пошёл',
+      cap.tap.note,
       36,
-      1346,
+      L.noteY,
       '0xb8bbc2',
       0.9,
       `between(t,${(marks.tap - bodyStart).toFixed(2)},${(marks.result + 0.9 - bodyStart).toFixed(2)})`,
     ),
     drawtext(
       'result',
-      'И сразу видно, что он изменил',
+      cap.result.title,
       50,
-      1700,
+      L.resultY,
       'white',
       0.94,
       `between(t,${(marks['scroll-up'] - bodyStart).toFixed(2)},${(BODY - 0.2).toFixed(2)})`,
@@ -220,7 +237,7 @@ const scenes = [];
   const frames = Math.round(CTA * FPS);
   run([
     '-y', '-loglevel', 'error',
-    '-loop', '1', '-i', path.join(ASSETS, 'cta.png'),
+    '-loop', '1', '-i', path.join(ASSETS, cards.cta),
     '-vf', `zoompan=z='1+0.04*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${W}x${H}:fps=${FPS},format=yuv420p`,
     '-frames:v', String(frames), '-c:v', 'libx264', '-preset', 'medium', '-crf', '17', file,
   ]);

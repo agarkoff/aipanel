@@ -1,0 +1,37 @@
+{
+  "provider": "yandex",
+  "voice": "john",
+  "total": 20.13,
+  "lines": [
+    {
+      "id": "01-hook",
+      "text": "The agent stopped for permission. I was on the subway.",
+      "file": "01-hook.wav",
+      "duration": 4.12
+    },
+    {
+      "id": "02-prompt",
+      "text": "It wants to run cargo test — and waits until you answer.",
+      "file": "02-prompt.wav",
+      "duration": 3.62
+    },
+    {
+      "id": "03-tap",
+      "text": "I approve it from my phone. One tap.",
+      "file": "03-tap.wav",
+      "duration": 3.09
+    },
+    {
+      "id": "04-result",
+      "text": "The turn moves on. And you see exactly what it changed.",
+      "file": "04-result.wav",
+      "duration": 4.28
+    },
+    {
+      "id": "05-cta",
+      "text": "AiPanel. The panel for Claude Code, opencode and Codex.",
+      "file": "05-cta.wav",
+      "duration": 5.02
+    }
+  ]
+}
