@@ -6,12 +6,27 @@
     "sber": "Bys_24000",
     "sapi": "Microsoft Zira Desktop"
   },
-  "speed": 1.0,
+  "speed": 1.25,
   "lines": [
-    { "id": "01-hook", "text": "The agent stopped for permission. I was on the subway." },
-    { "id": "02-prompt", "text": "It wants to run cargo test — and waits until you answer." },
-    { "id": "03-tap", "text": "I approve it from my phone. One tap." },
-    { "id": "04-result", "text": "The turn moves on. And you see exactly what it changed." },
-    { "id": "05-cta", "text": "AiPanel. The panel for Claude Code, opencode and Codex." }
+    {
+      "id": "01-hook",
+      "text": "The agent stopped for permission. I was on the subway."
+    },
+    {
+      "id": "02-prompt",
+      "text": "It wants to run cargo test — and waits until you answer."
+    },
+    {
+      "id": "03-tap",
+      "text": "I approve it from my phone. One tap."
+    },
+    {
+      "id": "04-result",
+      "text": "The turn moves on. And you see exactly what it changed."
+    },
+    {
+      "id": "05-cta",
+      "text": "AiPanel. The panel for Claude Code, opencode and Codex."
+    }
   ]
 }

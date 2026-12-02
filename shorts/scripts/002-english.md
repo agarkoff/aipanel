@@ -3,7 +3,8 @@
 Format: A (pain → phone). Length: 23 s. Voice: Yandex SpeechKit, `john`, en-US. Music is added in
 the app at publish time.
 
-Published: https://www.youtube.com/shorts/g_ScVY691Zo
+Published: https://www.youtube.com/shorts/eL_r6A9vsDE (voice `john`, speed 1.25; the first upload with
+speed 1.0 was deleted and replaced).
 
 ## Why a separate upload and not a translation track
 
