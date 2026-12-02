@@ -1,103 +1,126 @@
-# План продвижения AiPanel в YouTube Shorts
+# AiPanel on YouTube Shorts — growth plan
 
-Версия 1.0 · 1 декабря 2026.
+Version 1.1 · 2 December 2026. The Russian original is in git history (`git show HEAD:shorts/plan.md`).
 
-## 1. Что продвигаем
+## 1. What we are promoting
 
-AiPanel — веб-панель к локальным сессиям Claude Code, opencode и Codex: лента сессии в браузере,
-ответ из телефона, карточки разрешений, диффы, подагенты, Git, терминал, голосовой ввод.
-Сервер — 0,7 МБ памяти, образ — 1,7 МБ. Репозиторий: https://github.com/agarkoff/aipanel
+AiPanel is a web panel for local Claude Code, opencode and Codex sessions: the session feed in a
+browser, replies from a phone, permission cards, diffs, subagents, Git, a terminal, voice input.
+The server uses 0.7 MB of memory, the image is 1.7 MB. Repository: https://github.com/agarkoff/aipanel
 
-**Главный крючок для Shorts — телефон.** Почти все ролики про AI-кодинг показывают терминал на
-мониторе; кадр «я отвечаю сессии Claude с телефона» останавливает скролл у тех, кто уже гоняет
-Claude Code локально.
+**The hook that matters is the phone.** Almost every AI-coding video shows a terminal on a monitor;
+the frame "I'm answering a Claude session from my phone" stops the scroll for people who already
+run agents locally.
 
-**Аудитория.** Разработчики, которые уже работают с Claude Code / opencode / Codex. Им не надо
-объяснять, что такое агент, — надо показать боль «сижу и смотрю в терминал».
+**Audience.** Developers who already work with Claude Code, opencode or Codex. They do not need an
+explanation of what an agent is — they need to see their own pain ("I sit and stare at the terminal")
+solved.
 
-## 2. Правило, из которого всё следует
+## 2. The one rule everything follows from
 
-В Shorts нет обложки и клика, поэтому CTR не значит ничего. Алгоритм смотрит «просмотрено против
-свайпа», затем удержание. Каждый ролик тестируется на маленькой seed-аудитории, и первые 30–60
-минут решают, поедет он дальше или умрёт. Значит: сценарий пишется назад от свайпа, а не от идеи.
+Shorts have no thumbnail and no click, so CTR means nothing. The algorithm watches **viewed vs
+swiped away**, then retention. Each Short is tested on a small seed audience, and the first 30–60
+minutes decide whether it spreads or dies. Write every script backwards from the swipe.
 
-Четыре ступени, которые обязан пройти каждый ролик:
+Four rungs every Short has to climb:
 
-1. **Стоп (0–3 с)** — титр + выразительный первый кадр, читаемые без звука.
-2. **Удержание (~70% досмотра)** — одна мысль, смена кадра каждые 2–4 с, вжитые субтитры.
-3. **Угол** — уникальный взгляд, а не пересказ чужого формата: у нас он есть (агент, которым
-   управляешь с телефона).
-4. **Мост** — из Shorts в репозиторий и в длинные разборы, вручную: движки не связаны.
+1. **Stop (0–3 s)** — on-screen text plus a striking first frame, readable on mute.
+2. **Hold (~70% average view)** — one idea, a visual change every 2–4 s, burned-in captions.
+3. **Angle** — a genuinely unique take, not a rehash: ours is the agent you control from a phone.
+4. **Bridge** — from Shorts to the repository and to long-form, done manually: the engines are not
+   connected.
 
-Длина: 20–30 с (короткое доходит до конца). Ритм: 2 ролика в неделю, 6 недель — 12 роликов.
+Length: 20–30 s (short reaches the end). Cadence: two Shorts a week, twelve over six weeks.
 
-## 3. Три формата
+## 3. Three formats
 
-**A. Боль → телефон (25–35 с).** Терминал ждёт → телефон в руке → карточка в панели → «Разрешить»
-→ ответ поехал.
-**B. Фича за 30 секунд (20–30 с).** Одна функция, экранная запись с зумом и подписями.
-**C. Цифра (20–25 с).** «Сервер 0,7 МБ, образ 1,7 МБ, Rust, без сборки фронтенда».
+**A. Pain → phone (25–35 s).** Terminal waits → phone in hand → permission card → "Allow" → the
+turn moves on.
+**B. One feature in 30 seconds (20–30 s).** A single capability, screen recording with zoom and
+captions.
+**C. The number (20–25 s).** "0.7 MB of memory, 1.7 MB image, Rust, no frontend build step."
 
-## 4. Календарь на 6 недель
+## 4. Six-week calendar
 
-| # | Неделя | Формат | Тема и хук |
-|---|---|---|---|
-| 1 | 1 | A | «Агент встал на разрешении. Я был в метро.» |
-| 2 | 1 | C | «Сервер панели — 0,7 МБ. Меньше, чем вкладка с этой страницей» |
-| 3 | 2 | B | Голосовой ввод: диктуешь задачу с телефона, считает GigaAM на своём ПК |
-| 4 | 2 | B | Дифф прямо в ленте: видно, что агент изменил, без прокрутки терминала |
-| 5 | 3 | A | «Ушёл на обед, агент упёрся в вопрос» — карточка ждёт в браузере |
-| 6 | 3 | B | Подагент — отдельная карточка: токены, время, лента поверх сессии |
-| 7 | 4 | B | Терминал под админом без UAC: одно подтверждение — и всё |
-| 8 | 4 | C | «Панель для трёх агентов сразу: Claude Code, opencode, Codex» |
-| 9 | 5 | B | Git всех веток в браузере: граф, коммиты, патчи |
-| 10 | 5 | A | Экран домашней машины одним нажатием с телефона |
-| 11 | 6 | B | «Загрузить ранние сообщения» — лента не обрезается молча |
-| 12 | 6 | C | «Сделал вечером» — как устроено: Rust + WebSocket, без входящих портов |
+| # | Week | Format | Topic and hook | Status |
+|---|---|---|---|---|
+| 1 | 1 | A | "The agent stopped for permission. I was on the subway." | published |
+| 2 | 1 | C | "The panel server takes 0.7 MB — less than this tab" | next |
+| 3 | 2 | B | Voice input: dictate a task from your phone, GigaAM runs on your machine | |
+| 4 | 2 | B | Diffs in the feed: see what the agent changed without scrolling a terminal | |
+| 5 | 3 | A | "Went to lunch, the agent hit a question" — the card waits in the browser | |
+| 6 | 3 | B | Subagents as cards: tokens, time, their own feed over the session | |
+| 7 | 4 | B | Admin terminal without UAC: one confirmation, done | |
+| 8 | 4 | C | "One panel for three agents at once: Claude Code, opencode, Codex" | |
+| 9 | 5 | B | Git of all branches in the browser: graph, commits, patches | |
+| 10 | 5 | A | The home machine's screen in one tap from the phone | |
+| 11 | 6 | B | "Load earlier messages" — the feed never truncates silently | |
+| 12 | 6 | C | "Built in an evening" — Rust + WebSocket, no inbound ports | |
 
-## 5. Упаковка каждого ролика
+## 5. Packaging every Short
 
-- **Заголовок** ≤ 40 символов, ключевое слово в первых трёх словах:
+- **Title** ≤ 40 characters, keyword in the first three words:
   `Панель для Claude Code с телефона`.
-- **Описание**: 1–2 строки выгоды, ссылка на репозиторий, перечень инструментов.
-- **Хэштеги**: 2–3 (`#claudecode #aicode #rust`), `#shorts` не нужен — формат определяется сам.
-- **Закреплённый комментарий**: «Репозиторий в описании, ставится в Docker за 5 минут».
-- **Звук** добавляется в приложении при публикации (нативные тренды — только в приложении).
-- **Кросспост**: тот же мастер-файл в Reels, TikTok, VK Клипы и Telegram.
+- **Description**: 1–2 lines of value, repository link, list of tools.
+- **Hashtags**: 2–3 (`#claudecode #aicode #rust`); `#shorts` is unnecessary — the format is detected.
+- **Pinned comment**: "Repo in the description, installs in Docker in 5 minutes."
+- **Sound** is added in the app at publish time (native trends are app-only).
+- **Cross-post**: the same master file to Reels, TikTok, VK Clips and Telegram.
 
-## 6. Метрики
+## 6. Metrics
 
-Смотрим не на просмотры, а на три вещи:
+Not views. Three signals:
 
-1. **Просмотрено против свайпнуто в первые 3 секунды** — если проваливается, меняем хук, а не монтаж.
-2. **Средний процент просмотра** — цель ≥ 70%.
-3. **Подписки и переходы в репозиторий** — ссылка с `?utm_source=shorts`.
+1. **Viewed vs swiped away in the first seconds** — if it fails, change the hook, not the edit.
+2. **Average view percentage** — target ≥ 70%.
+3. **Subscribers and repository clicks** — links carry `?utm_source=shorts`.
 
-Ролик, который не удержал первые 3 секунды, перезаписываем с другим первым кадром и выкладываем
-заново через месяц — это дешевле новой темы.
+A Short that failed to hold the first three seconds gets re-shot with a different opening frame and
+re-uploaded a month later; that is cheaper than inventing a new topic.
 
-## 7. Конвейер (всё в git)
+## 7. Results so far
+
+Short 001, first hours after publishing (https://www.youtube.com/shorts/vhxQs2rlpnw):
+
+| Metric | Value |
+|---|---|
+| Views | 176 |
+| Engaged views | 72 |
+| Continued watching | **46.4%** |
+| Swiped away | **53.6%** |
+| Average view duration | 0:19 of 0:22 |
+| Traffic source | Shorts feed — 90.9% |
+| Search query | "claude code на телефоне" — 100% of search traffic |
+
+What it says: more than half swiped, but those who stayed watched almost to the end. The Short is
+not boring — it is not *started*. The problem is the first two seconds, exactly as predicted.
+
+What we do about it: keep the Short (it is the channel's only entry point and the only result for
+that search query), and re-shoot the opening beat for a new upload in three to four weeks, when the
+seed audience is new. Options for the hook are in `scripts/001-permission-metro.md`.
+
+## 8. Pipeline (everything in git)
 
 ```
 shorts/
-  plan.md                 — этот план
-  brand.md                — голос канала, что можно и что нельзя
-  scripts/001-*.md        — сценарии: хук, биты, титры, варианты
-  scripts/001.voice.json  — реплики озвучки
-  assets/001/*.png        — карточки хука и финала
-  assets/001/voice/*.wav  — озвучка
-  cards/*.html            — карточки хука и финала, рендерятся в PNG
-  record.mjs              — запись панели под Playwright: настоящие движения интерфейса
-  voice.mjs               — озвучка: Yandex SpeechKit, Сбер SaluteSpeech, локальный SAPI
-  build.mjs               — монтаж: движение камеры, титры, склейка, звук
-  out/                    — готовые mp4 (в git не кладём)
+  plan.md                 — this plan
+  brand.md                — channel voice, what we do and don't say
+  scripts/001-*.md        — script: hook, beats, captions, variants
+  scripts/001.voice.json  — voice-over lines
+  assets/001/*.png        — hook and end cards
+  assets/001/voice/*.wav  — voice-over
+  cards/*.html            — cards, avatar and banner, rendered to PNG
+  record.mjs              — panel recording under Playwright: real UI motion
+  voice.mjs               — voice-over: Yandex SpeechKit, Sber SaluteSpeech, local SAPI
+  build.mjs               — edit: camera move, captions, transitions, audio
+  out/                    — finished mp4 files (not in git)
 ```
 
-Почему так: кадры не «нарисованы в редакторе», а сняты со **настоящей страницы панели** тем же
-способом, что и скриншоты README (`tests/ui/screens.mjs`). Данные в кадре выдуманные — скрипт
-подменяет WebSocket заглушкой, поэтому в кадр не попадают ни настоящие проекты, ни переписка.
+Why this way: the footage is not drawn in an editor but captured from the **real panel page**, the
+same way as the README screenshots (`tests/ui/screens.mjs`). The data is fabricated — the script
+replaces the WebSocket with a stub, so no real projects or conversations ever reach the frame.
 
-Переснять ролик после правок интерфейса — три команды:
+Re-shoot after UI changes with three commands:
 
 ```sh
 node shorts/voice.mjs 001
@@ -105,13 +128,14 @@ node shorts/record.mjs 001
 node shorts/build.mjs 001
 ```
 
-## 8. Подготовка, которая делается один раз
+## 9. One-time setup
 
-- [x] Скиллы: `youtube-shorts`, `hook-writer`, `short-form-video-script`, `brand-profile`,
-      `voice-builder`, `ffmpeg`, `playwright-recording`, `youtube-seo` (установлены через `npx skills`).
-- [x] Каркас `shorts/` и первый ролик.
-- [x] Канал: «AiPanel» (`@aipanel-panel`), аватар, шапка, описание со ссылкой на репозиторий;
-      ролик 001 опубликован — https://www.youtube.com/shorts/vhxQs2rlpnw
-- [ ] Плейлист «AiPanel за 30 секунд».
-- [x] Шаблоны `cards/hook.html`, `cards/cta.html`, `cards/avatar.html`, `cards/banner.html`.
-- [x] UTM-метка `?utm_source=shorts` в описании ролика.
+- [x] Skills: `youtube-shorts`, `hook-writer`, `short-form-video-script`, `brand-profile`,
+      `voice-builder`, `ffmpeg`, `playwright-recording`, `youtube-seo` (installed via `npx skills`).
+- [x] `shorts/` scaffold and the first Short.
+- [x] Channel: "AiPanel" (`@aipanel-panel`), avatar, banner, description with the repository link;
+      Short 001 is live — https://www.youtube.com/shorts/vhxQs2rlpnw
+- [x] Templates `cards/hook.html`, `cards/cta.html`, `cards/avatar.html`, `cards/banner.html`.
+- [x] `?utm_source=shorts` in the description.
+- [ ] Playlist "AiPanel in 30 seconds".
+- [ ] Decide on the channel name (candidates under review; rename limit is two per 14 days).
