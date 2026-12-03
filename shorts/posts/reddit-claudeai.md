@@ -32,6 +32,9 @@ It's small on purpose: the server sits at ~0.7 MB of resident memory, the image 
 about 6 MB. The frontend is plain JavaScript with no build step, because a WASM build would have
 doubled the image for no benefit.
 
+It also develops the way it is used: the repo has a `CLAUDE.md` and a `.claude/skills` folder, so
+most of this was written in the same loop the panel is meant to watch.
+
 Honest limitations, because there are several:
 
 - Typing into a live terminal is Windows-only (it drives the console). Everything else — feeds,
@@ -39,6 +42,7 @@ Honest limitations, because there are several:
 - The UI is Russian only. No i18n yet; that's the next thing if anyone outside RU actually uses it.
 - It's a side project. Auth is a token in the config, not a user system.
 
+Landing page with a walkthrough: https://agarkoff.github.io/aipanel/
 Repo: https://github.com/agarkoff/aipanel
 
 I made a 20-second demo of the permission flow if you'd rather watch than read:
