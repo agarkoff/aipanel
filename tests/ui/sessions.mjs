@@ -948,6 +948,23 @@ try {
     badge,
   );
 
+  // Тот же остаток лимита, но ход уже пошёл: сессия работает, и старые 0% не
+  // должны называть её ждущей сброса. Данные могли остаться от прежнего
+  // аккаунта — его сменили в консоли инструмента, а агент ещё не перепроверил.
+  const busyLimitList = limitList.map((s) => ({ ...s }));
+  busyLimitList[3].status = 'busy';
+  await sendList(busyLimitList);
+  await sleep(150);
+  const busyBadge = await evaluate(`(() => {
+    const node = document.getElementById('status');
+    return { text: node.textContent, cls: node.className, title: node.title };
+  })()`);
+  check(
+    'работающая сессия не ждёт сброса лимита',
+    busyBadge.text === 'работает' && busyBadge.cls === 'badge busy' && busyBadge.title === '',
+    busyBadge,
+  );
+
   // Фоновая команда сессии Claude Code: ход закончился, идёт только команда.
   // Такая сессия стоит среди ждущих ввода, а точка у неё зелёная.
   await evaluate(`window.__limits = []`);

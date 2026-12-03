@@ -139,6 +139,10 @@ function sessionLimits(agent, session) {
 // показывает полным (`refresh_expired`), поэтому `left === 0` не устаревает.
 function limitOut(agent, session) {
   if (!agent || !agent.online) return false;
+  // Работающая сессия тратит лимит прямо сейчас, значит, он не выбран до нуля.
+  // Данные об остатке могли устареть: аккаунт сменили в консоли инструмента, а
+  // агент ещё не успел перепроверить — он опрашивает лимиты раз в три минуты.
+  if (session.status === 'busy') return false;
   return sessionLimits(agent, session).some((l) => (l.meters || []).some((m) => m.left === 0));
 }
 
