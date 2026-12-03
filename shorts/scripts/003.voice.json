@@ -1,0 +1,16 @@
+{
+  "provider": "auto",
+  "lang": "ru-RU",
+  "voice": {
+    "yandex": "filipp",
+    "sber": "Bys_24000",
+    "sapi": "Microsoft Pavel"
+  },
+  "speed": 1.15,
+  "lines": [
+    { "id": "01-hook", "text": "Панель для агентов весит меньше мегабайта." },
+    { "id": "02-parts", "text": "Сервер — ноль семь. Образ — один и семь. Агент — шесть мегабайт." },
+    { "id": "03-rust", "text": "Это Rust. Без сборки фронтенда и без node." },
+    { "id": "04-cta", "text": "AiPanel. Панель к Claude Code, opencode и Codex." }
+  ]
+}
