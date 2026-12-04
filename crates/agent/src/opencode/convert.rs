@@ -3,6 +3,7 @@
 //! ни состояния сессий — только разбор JSON.
 
 use std::{
+    borrow::Cow,
     collections::{hash_map::DefaultHasher, HashSet},
     hash::{Hash, Hasher},
 };
@@ -114,6 +115,81 @@ pub(super) fn text_hash(text: &str) -> u64 {
     let mut h = DefaultHasher::new();
     text.hash(&mut h);
     h.finish()
+}
+
+/// Четыре hex-цифры `\uXXXX` как число, если это действительно они.
+fn hex4(bytes: &[u8]) -> Option<u16> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    if text.len() != 4 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u16::from_str_radix(text, 16).ok()
+}
+
+/// Чинит одиночные суррогатные escape-последовательности в ответе opencode.
+///
+/// opencode обрезает длинный текст по символам и иногда рвёт эмодзи пополам:
+/// в сохранённом тексте остаётся половина пары, а в JSON — один `\ud835`.
+/// serde_json такую строку не разбирает и отказывается читать весь ответ,
+/// поэтому одна битая пара роняла ленту целой сессии.
+///
+/// Заменяем одинокую половину на символ замены U+FFFD: испорченный символ
+/// видно, зато остальная лента читается. Целые пары не трогаем, экранированные
+/// последовательности — тоже.
+pub(super) fn repair_surrogates(text: &str) -> Cow<'_, str> {
+    let bytes = text.as_bytes();
+    let mut out: Option<String> = None;
+    let mut copy_from = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        // Считаем всю серию обратных слэшей: нечётная длина значит, что
+        // следующий символ экранирован и начинает escape вида `\u`.
+        let run_start = i;
+        while i < bytes.len() && bytes[i] == b'\\' {
+            i += 1;
+        }
+        if (i - run_start).is_multiple_of(2) || i + 5 > bytes.len() || bytes[i] != b'u' {
+            continue;
+        }
+        let Some(unit) = hex4(&bytes[i + 1..i + 5]) else {
+            continue;
+        };
+        let esc_start = i - 1;
+        let esc_end = i + 5;
+        let high = (0xD800..=0xDBFF).contains(&unit);
+        let low = (0xDC00..=0xDFFF).contains(&unit);
+        if high {
+            let next_low = bytes
+                .get(esc_end..esc_end + 6)
+                .filter(|n| n[0] == b'\\' && n[1] == b'u')
+                .and_then(|n| hex4(&n[2..6]))
+                .is_some_and(|n| (0xDC00..=0xDFFF).contains(&n));
+            if next_low {
+                i = esc_end + 6;
+                continue;
+            }
+        }
+        if !high && !low {
+            i = esc_end;
+            continue;
+        }
+        let value = out.get_or_insert_with(|| String::with_capacity(text.len()));
+        value.push_str(&text[copy_from..esc_start]);
+        value.push('\u{FFFD}');
+        copy_from = esc_end;
+        i = esc_end;
+    }
+    match out {
+        Some(mut value) => {
+            value.push_str(&text[copy_from..]);
+            Cow::Owned(value)
+        }
+        None => Cow::Borrowed(text),
+    }
 }
 
 /// Хэш набора запросов: при изменении списка браузеру уходит новый.
@@ -735,4 +811,51 @@ pub(super) fn split_model(model: &str) -> Result<Option<(&str, &str)>, String> {
         return Err(format!("некорректная модель: {model}"));
     }
     Ok(Some((provider, id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repair_surrogates;
+
+    /// Целая пара суррогатов и обычные escape-последовательности остаются
+    /// как были: строка не переписывается.
+    #[test]
+    fn valid_escapes_untouched() {
+        let text = r#"{"emoji":"\ud83d\ude00","quote":"\u00ab","literal":"\\ud835"}"#;
+        assert!(matches!(
+            repair_surrogates(text),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+
+    /// Одинокая верхняя половина пары заменяется символом U+FFFD, и ответ
+    /// снова разбирается serde_json.
+    #[test]
+    fn lone_high_surrogate_repaired() {
+        let text = r#"{"data":[{"text":"К20 \ud835: Ого"}]}"#;
+        assert!(serde_json::from_str::<serde_json::Value>(text).is_err());
+        let fixed = repair_surrogates(text);
+        assert_eq!(fixed, "{\"data\":[{\"text\":\"К20 \u{FFFD}: Ого\"}]}");
+        let value: serde_json::Value = serde_json::from_str(&fixed).unwrap();
+        assert_eq!(value["data"][0]["text"], "К20 \u{FFFD}: Ого");
+    }
+
+    /// Одинокая нижняя половина пары тоже заменяется.
+    #[test]
+    fn lone_low_surrogate_repaired() {
+        let text = r#"{"text":"\ude00 хвост"}"#;
+        assert!(serde_json::from_str::<serde_json::Value>(text).is_err());
+        assert_eq!(repair_surrogates(text), "{\"text\":\"\u{FFFD} хвост\"}");
+    }
+
+    /// Несколько битых пар в одном ответе чинятся все, а соседние целые пары
+    /// остаются на месте (целая пара тоже остаётся escape-текстом).
+    #[test]
+    fn repairs_every_lone_half() {
+        let text = r#""a\ud835 b\ud83d\ude00 c\ud835""#;
+        assert_eq!(
+            repair_surrogates(text),
+            "\"a\u{FFFD} b\\ud83d\\ude00 c\u{FFFD}\""
+        );
+    }
 }

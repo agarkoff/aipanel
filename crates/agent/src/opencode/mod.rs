@@ -33,8 +33,8 @@ use crate::{
 
 use convert::{
     convert, form_prompt, last_context, models_from, older_page, page_query, permission_prompt,
-    prompt_session_ids, prompts_hash, queued_from_prompt, queued_items, session_model, split_model,
-    text_hash, total_from_session, turn_from_messages,
+    prompt_session_ids, prompts_hash, queued_from_prompt, queued_items, repair_surrogates,
+    session_model, split_model, text_hash, total_from_session, turn_from_messages,
 };
 
 /// Сколько последних сообщений читается, чтобы собрать токены текущего хода.
@@ -573,7 +573,16 @@ impl OpenCode {
             return Err(format!("opencode: HTTP {status}: {}", truncate(&text, 300)));
         }
         let bytes = text.len();
-        Ok((serde_json::from_str(&text).unwrap_or(Value::Null), bytes))
+        // Одиночная половина суррогата (`\ud835` из обрезанного эмодзи)
+        // не даёт serde_json прочитать ответ целиком; чиним её и пробуем
+        // снова, иначе одна битая пара прячет всю ленту сессии.
+        // Прочие ошибки разбора, как и раньше, отдаём пустым ответом:
+        // по нему `service_up` решает, живой ли сервис opencode.
+        let value = match serde_json::from_str(&text) {
+            Ok(value) => value,
+            Err(_) => serde_json::from_str(&repair_surrogates(&text)).unwrap_or(Value::Null),
+        };
+        Ok((value, bytes))
     }
 
     async fn get(&self, path: &str) -> Result<Value, String> {
