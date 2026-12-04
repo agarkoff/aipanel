@@ -136,6 +136,17 @@
         </svg>
       </button>
       <div id="session-menu" class="session-menu" hidden>
+        <!-- Откуда пришла сессия: копия или продолжение в другом инструменте
+             помнит исходную, и к ней можно вернуться одним нажатием. -->
+        <div id="sm-source-row" class="sm-row sm-source-row" hidden>
+          <span class="sm-key">Исходная сессия</span>
+          <button id="sm-source" class="sm-source" type="button" title="Открыть исходную сессию">
+            <span id="sm-source-text" class="sm-source-text"></span>
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 3.5 10.5 8 6 12.5"></path>
+            </svg>
+          </button>
+        </div>
         <div class="sm-row">
           <span class="sm-key">Модель</span>
           <button id="sm-model-btn" class="sm-model" type="button" aria-haspopup="dialog" title="Сменить модель сессии">

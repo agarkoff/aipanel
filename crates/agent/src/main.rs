@@ -38,7 +38,7 @@ mod util;
 mod voice;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering},
@@ -97,9 +97,14 @@ struct Agent {
     /// Недописанные сообщения сессий: файл `drafts.json` в общем каталоге памяти
     /// панели. Хранятся у агента, поэтому черновик общий для всех устройств.
     drafts: Mutex<drafts::Store>,
-    /// Родство копий сессий: файл `forks.json` в общем каталоге памяти. По нему
-    /// панель строит дерево — копия под исходной сессией.
+    /// Родство сессий: файл `forks.json` в общем каталоге памяти. По нему
+    /// панель строит дерево — копия или продолжение в другом инструменте под
+    /// исходной сессией.
     forks: Mutex<forks::Store>,
+    /// Переходы, чья новая сессия ещё не появилась в списке: Claude Code
+    /// создаёт её окном и ключ становится известен только со следующего
+    /// сканирования. По нему ставится родство с исходной сессией.
+    pending_handoffs: Mutex<Vec<PendingHandoff>>,
     /// Параметры окна «Новая сессия» — последний инструмент, модель каждого и
     /// недавние модели: файл `launch.json` в общем каталоге памяти панели. Тоже
     /// общие для всех устройств.
@@ -264,7 +269,79 @@ fn clean_ai_title(raw: &str) -> Option<String> {
     spawn_title(line)
 }
 
+/// Сколько ждать появления новой сессии после перехода: Claude Code пишет её
+/// в реестр через пару секунд, а если окно ждёт доверия к каталогу — дольше.
+const HANDOFF_WAIT_MS: i64 = 60_000;
+
+/// Переход в инструмент, который не вернул ключ новой сессии: она появится в
+/// следующем сканировании, и её нужно связать с исходной. `keys` — сессии
+/// этого инструмента в каталоге до перехода; чего в них нет, то и новое.
+struct PendingHandoff {
+    tool: String,
+    cwd: String,
+    parent: String,
+    keys: HashSet<String>,
+    since: i64,
+}
+
+/// Каталоги сессий приходят из разных инструментов и могут отличаться
+/// разделителями, а на Windows — ещё и регистром.
+fn same_dir(a: &str, b: &str) -> bool {
+    let norm = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_owned();
+    let (a, b) = (norm(a), norm(b));
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(&b)
+    } else {
+        a == b
+    }
+}
+
+/// Связи перехода, которые можно поставить по этому сканированию: первая
+/// сессия инструмента в том же каталоге, которой не было до перехода. Запись
+/// снимается, когда сессия нашлась или время ожидания вышло.
+fn take_handoff_links(
+    pending: &mut Vec<PendingHandoff>,
+    list: &[SessionInfo],
+    now: i64,
+) -> Vec<(String, String)> {
+    let mut links = Vec::new();
+    let mut claimed = HashSet::new();
+    pending.retain(|p| {
+        if now.saturating_sub(p.since) > HANDOFF_WAIT_MS {
+            return false;
+        }
+        let hit = list.iter().find(|s| {
+            s.tool == p.tool
+                && !p.keys.contains(&s.key)
+                && !claimed.contains(&s.key)
+                && same_dir(&s.cwd, &p.cwd)
+        });
+        match hit {
+            Some(s) => {
+                claimed.insert(s.key.clone());
+                links.push((s.key.clone(), p.parent.clone()));
+                false
+            }
+            None => true,
+        }
+    });
+    links
+}
+
 impl Agent {
+    /// Сессии инструмента `tool` в каталоге `cwd` до перехода: по этому
+    /// набору следующее сканирование узнает новую сессию.
+    fn handoff_baseline(&self, tool: &str, cwd: &str) -> HashSet<String> {
+        let prefix = format!("{tool}:");
+        self.cwds
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(key, dir)| key.starts_with(&prefix) && same_dir(dir, cwd))
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
     fn handle(self: &Arc<Self>, msg: ServerMsg) {
         match msg {
             ServerMsg::Watch { session, page } => {
@@ -1507,9 +1584,38 @@ impl Agent {
         } else {
             model.to_owned()
         };
+        // Сессии инструмента в этом каталоге до запуска: появившаяся среди них
+        // новая — продолжение. Нужно только Claude Code: остальные возвращают
+        // ключ новой сессии сразу.
+        let baseline = self.handoff_baseline(tool, &cwd);
         let result = target
             .start_with_prompt(&cwd, Some(&text), model.as_str())
             .await;
+        match &result {
+            // Ключ известен: панель сразу покажет новую сессию под исходной,
+            // а ссылка в её панели вернёт к исходной.
+            Ok(Some(child)) => {
+                if let Err(e) = self.forks.lock().unwrap().set(child, session) {
+                    util::log(&format!("handoff: родство с исходной сессией не сохранено: {e}"));
+                }
+            }
+            // Окно ещё не записало сессию в реестр: свяжем её при следующем
+            // сканировании, когда она появится в списке.
+            Ok(None) => {
+                let mut pending = self.pending_handoffs.lock().unwrap();
+                // Второй переход в тот же инструмент и каталог отменяет первый:
+                // иначе обе записи могли бы взять одну и ту же новую сессию.
+                pending.retain(|p| !(p.tool == tool && same_dir(&p.cwd, &cwd)));
+                pending.push(PendingHandoff {
+                    tool: tool.to_owned(),
+                    cwd: cwd.clone(),
+                    parent: session.to_owned(),
+                    keys: baseline,
+                    since: util::now_ms(),
+                });
+            }
+            Err(_) => {}
+        }
         // Удачный переход — это и есть «так запускали в прошлый раз»: окно
         // «Новая сессия» и следующие переходы подставят выбранную модель.
         if result.is_ok() && !model.is_empty() {
@@ -1767,7 +1873,21 @@ async fn scanner(agent: Arc<Agent>) {
                     list.extend(backend.scan().await);
                 }
             }
-            // Родство копий: у Claude Code его знает только агент, у opencode —
+            // Переход в Claude Code: ключ новой сессии появлялся только в этом
+            // сканировании. Связываем её с исходной до того, как родство
+            // раздаётся списку, — тогда панель увидит связь сразу.
+            let links = {
+                let mut pending = agent.pending_handoffs.lock().unwrap();
+                take_handoff_links(&mut pending, &list, util::now_ms())
+            };
+            for (child, parent) in links {
+                if let Err(e) = agent.forks.lock().unwrap().set(&child, &parent) {
+                    util::log(&format!(
+                        "handoff: родство с исходной сессией не сохранено: {e}"
+                    ));
+                }
+            }
+            // Родство сессий: у Claude Code его знает только агент, у opencode —
             // ещё и API форка. Пустое поле заполняем сохранённым.
             let parents = {
                 let store = agent.forks.lock().unwrap();
@@ -2226,6 +2346,7 @@ async fn run(cfg: Config) {
         favorites: Mutex::new(favorites::Store::open()),
         drafts: Mutex::new(drafts::Store::open()),
         forks: Mutex::new(forks::Store::open()),
+        pending_handoffs: Mutex::new(Vec::new()),
         launch: Mutex::new(launch::Store::open()),
         liststate: Mutex::new(liststate::Store::open()),
         list_stamp: Mutex::new(util::Stamp::of(&liststate::path())),
@@ -2602,5 +2723,60 @@ mod tests {
         assert_eq!((l.meters[0].left, l.meters[0].resets_at), (100, 0));
         let l = refresh_expired(limits(0, 5_000), 4_999);
         assert_eq!((l.meters[0].left, l.meters[0].resets_at), (0, 5_000));
+    }
+
+    fn sess(key: &str, tool: &str, cwd: &str) -> SessionInfo {
+        SessionInfo {
+            key: key.into(),
+            tool: tool.into(),
+            title: key.into(),
+            cwd: cwd.into(),
+            status: "idle".into(),
+            live: false,
+            updated_at: 0,
+            delivery: "api".into(),
+            model: String::new(),
+            turn: None,
+            total: None,
+            repo: None,
+            parent: None,
+        }
+    }
+
+    fn pending(tool: &str, cwd: &str, parent: &str, keys: &[&str]) -> PendingHandoff {
+        PendingHandoff {
+            tool: tool.into(),
+            cwd: cwd.into(),
+            parent: parent.into(),
+            keys: keys.iter().map(|k| (*k).to_owned()).collect(),
+            since: 1_000,
+        }
+    }
+
+    #[test]
+    fn handoff_links_only_a_new_session_in_the_same_dir() {
+        let mut list = vec![pending("claude", "D:\\p", "opencode:a", &["claude:old"])];
+        let sessions = vec![
+            sess("claude:old", "claude", "D:\\p"),
+            sess("claude:new", "claude", "D:/p/"),
+            sess("claude:elsewhere", "claude", "D:\\q"),
+            sess("codex:new", "codex", "D:\\p"),
+        ];
+        assert_eq!(
+            take_handoff_links(&mut list, &sessions, 2_000),
+            vec![("claude:new".into(), "opencode:a".into())]
+        );
+        assert!(list.is_empty());
+    }
+
+    #[test]
+    fn handoff_link_expires_if_the_session_never_appears() {
+        let mut list = vec![pending("claude", "D:\\p", "codex:a", &["claude:old"])];
+        let sessions = vec![sess("claude:old", "claude", "D:\\p")];
+        assert!(take_handoff_links(&mut list, &sessions, 2_000).is_empty());
+        assert_eq!(list.len(), 1);
+        let late = 1_000 + HANDOFF_WAIT_MS + 1;
+        assert!(take_handoff_links(&mut list, &sessions, late).is_empty());
+        assert!(list.is_empty());
     }
 }

@@ -713,7 +713,7 @@ function rowEntry(agent, session, inProject, tree) {
       entry.toggle.classList.toggle('open', open);
       entry.toggle.tabIndex = hasChildren ? 0 : -1;
       entry.toggle.setAttribute('aria-expanded', String(hasChildren && open));
-      const toggleTitle = hasChildren ? (open ? 'Свернуть копии' : 'Показать копии') : '';
+      const toggleTitle = hasChildren ? (open ? 'Свернуть вложенные' : 'Показать вложенные') : '';
       entry.toggle.title = toggleTitle;
       entry.toggle.setAttribute('aria-label', toggleTitle);
       const pinned = isPinned(agentName, key);
@@ -1917,6 +1917,14 @@ $('more').addEventListener('click', () => {
   // помнит агент (`launch.json`), поэтому ответ нужен при каждом открытии.
   const cur = current();
   if (cur && cur.agent.online) requestAgentLaunchPrefs(cur.agent.name);
+});
+// Возврат к сессии, из которой пришли переходом в другой инструмент (или
+// копией): связь хранит агент, поэтому она есть на любом устройстве.
+$('sm-source').addEventListener('click', () => {
+  const cur = current();
+  setSessionMenu(false);
+  const source = cur && sessionSource(cur.agent, cur.session);
+  if (source) select(cur.agent.name, source.key);
 });
 document.addEventListener('click', (e) => {
   if ($('session-menu').hidden) return;

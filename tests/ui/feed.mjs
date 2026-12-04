@@ -1604,6 +1604,26 @@ try {
     handoffMsg,
   );
   await waitFor(`!document.getElementById('models').open`, 3000);
+  // Переход помнит исходную сессию: агент присылает её как `parent`, панель
+  // открывает новую сессию сама и даёт вернуться к исходной из панели.
+  await waitFor(`typeof pendingLaunch !== 'undefined' && pendingLaunch !== null`);
+  await evaluate(`window.__sock.emit({ t: 'agents', agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test', sessions: [
+    window.__session,
+    { ...window.__session, key: 'claude:handoff-test', tool: 'claude', title: 'Продолжение', model: 'claude-sonnet-4-5', parent: 'opencode:ui-test' },
+  ] }] })`);
+  const handoffOpened = await waitFor(`location.hash.includes('claude%3Ahandoff-test')`);
+  const sourceRow = await evaluate(`(() => {
+    const row = document.getElementById('sm-source-row');
+    return { hidden: row.hidden, text: document.getElementById('sm-source-text').textContent };
+  })()`);
+  check(
+    'продолжение открылось и помнит исходную сессию',
+    handoffOpened && !sourceRow.hidden && sourceRow.text.includes('opencode'),
+    sourceRow,
+  );
+  await evaluate(`document.getElementById('sm-source').click()`);
+  const backToSource = await waitFor(`location.hash.includes('session=opencode%3Aui-test')`);
+  check('из перехода можно вернуться в исходную сессию', backToSource, await evaluate(`location.hash`));
   // Подписи провайдеров панель взяла из параметров запуска; возвращаем их к
   // пустым, как ждёт остальной тест окна «Новая сессия».
   await evaluate(`window.__launchPrefs = {}`);

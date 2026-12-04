@@ -138,6 +138,7 @@ function renderHeader() {
     $('session-id').hidden = true;
     $('copy-id').hidden = true;
     badge.hidden = true;
+    $('sm-source-row').hidden = true;
     $('sm-handoff-row').hidden = true;
     $('interrupt').hidden = true;
     $('composer').hidden = true;
@@ -176,6 +177,7 @@ function renderHeader() {
   badge.title = limit ? limitHint(agent, session) : '';
   const busy = agent.online && ['busy', 'stalled'].includes(session.status);
   $('interrupt').hidden = !busy;
+  renderSource(agent, session);
   renderHandoff(agent, session);
   // Панель под стрелкой на телефоне: модель и продолжение в другом инструменте.
   if (menuKey !== session.key) setSessionMenu(false);
@@ -217,6 +219,22 @@ function renderHeader() {
         ? STALLED_HINT
         : DELIVERY[session.delivery] || '';
   }
+}
+
+// Исходная сессия: копия или продолжение в другом инструменте помнит её в
+// `parent`, а агент хранит это родство в своей памяти — оно общее для всех
+// устройств. Если исходной уже нет в списке, ссылку не показываем.
+function sessionSource(agent, session) {
+  const key = session.parent || '';
+  return key ? agent.sessions.find((s) => s.key === key) || null : null;
+}
+
+function renderSource(agent, session) {
+  const source = sessionSource(agent, session);
+  $('sm-source-row').hidden = !source;
+  if (!source) return;
+  $('sm-source-text').textContent = `${toolName(source.tool)} · ${source.title || source.key}`;
+  $('sm-source').title = `Открыть исходную сессию: ${source.title || source.key}`;
 }
 
 // Продолжение сессии в другом инструменте: три провайдера списком, у каждого —
