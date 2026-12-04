@@ -45,16 +45,41 @@ impl Store {
     pub fn open() -> Self {
         let path = path();
         let own = crate::util::aipanel_dir().join("drafts.json");
-        if own != path {
-            if let Some(theirs) = Self::read(&own) {
-                let mut file = Self::read(&path).unwrap_or_default();
-                merge(&mut file, theirs);
-                if Self::save_to(&path, &file).is_ok() {
-                    crate::util::retire_own(&own);
-                }
-            }
+        let store = Self { path };
+        if own != store.path {
+            let _ = store.migrate(&own);
         }
-        Self { path }
+        store
+    }
+
+    fn migrate(&self, own: &Path) -> Result<(), String> {
+        let _guard = self.lock_file()?;
+        if let Some(theirs) = Self::read(own) {
+            let mut file = self.load();
+            merge(&mut file, theirs);
+            self.save(&file)?;
+            crate::util::retire_own(own);
+        }
+        Ok(())
+    }
+
+    // Отдельный постоянный файл: drafts.json заменяется при записи. Удалять
+    // lock-файл нельзя, иначе процессы могут заблокировать разные файлы.
+    // Закрытие дескриптора освобождает блокировку, в том числе при сбое агента.
+    fn lock_file(&self) -> Result<std::fs::File, String> {
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let path = self.path.with_extension("json.lock");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        fs2::FileExt::lock_exclusive(&file).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(file)
     }
 
     #[cfg(test)]
@@ -89,6 +114,7 @@ impl Store {
     /// Запоминает черновик сессии (пустой текст стирает его) и сохраняет файл.
     /// `ts` — время правки, мс с эпохи Unix.
     pub fn set(&mut self, session: &str, text: String, ts: i64) -> Result<(), String> {
+        let _guard = self.lock_file()?;
         let mut file = self.load();
         if text.is_empty() {
             if file.sessions.remove(session).is_none() {
@@ -122,6 +148,9 @@ impl Store {
 
     /// Сессию удалили: её черновику больше некуда возвращаться.
     pub fn remove_session(&mut self, session: &str) {
+        let Ok(_guard) = self.lock_file() else {
+            return;
+        };
         let mut file = self.load();
         if file.sessions.remove(session).is_some() {
             let _ = self.save(&file);
@@ -228,6 +257,71 @@ mod tests {
         assert_eq!(first.get("claude:b"), "с телефона");
         assert_eq!(second.get("claude:c"), "ещё");
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// Метка «дочерний процесс дошёл до записи»: по ней главный тест узнаёт,
+    /// что оба процесса уже стоят на блокировке, а не ещё запускаются.
+    fn started(path: &Path, session: &str) -> PathBuf {
+        path.with_extension(format!("started-{}", session.replace(':', "-")))
+    }
+
+    #[test]
+    fn concurrent_process_worker() {
+        let Ok(path) = std::env::var("AIPANEL_DRAFT_TEST_PATH") else {
+            return;
+        };
+        let session = std::env::var("AIPANEL_DRAFT_TEST_SESSION").unwrap();
+        std::fs::write(std::env::var("AIPANEL_DRAFT_TEST_STARTED").unwrap(), "").unwrap();
+        let mut store = Store::at(PathBuf::from(path));
+        for i in 0..100 {
+            store.set(&session, format!("текст {i}"), i).unwrap();
+        }
+    }
+
+    #[test]
+    fn concurrent_processes_keep_both_drafts() {
+        let path = tmp("processes");
+        let store = Store::at(path.clone());
+        let guard = store.lock_file().unwrap();
+        let spawn = |session: &str| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "drafts::tests::concurrent_process_worker"])
+                .env("AIPANEL_DRAFT_TEST_PATH", &path)
+                .env("AIPANEL_DRAFT_TEST_SESSION", session)
+                .env("AIPANEL_DRAFT_TEST_STARTED", started(&path, session))
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut first = spawn("claude:a");
+        let mut second = spawn("claude:b");
+        let markers = [started(&path, "claude:a"), started(&path, "claude:b")];
+        for _ in 0..500 {
+            if markers.iter().all(|marker| marker.exists()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            markers.iter().all(|marker| marker.exists()),
+            "дочерние процессы не дошли до записи"
+        );
+        // Метки поставлены, а файл не появился: обе копии ждут блокировку.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(first.try_wait().unwrap().is_none());
+        assert!(second.try_wait().unwrap().is_none());
+        assert!(!path.exists(), "запись прошла без блокировки");
+        drop(guard);
+        assert!(first.wait().unwrap().success());
+        assert!(second.wait().unwrap().success());
+        assert_eq!(store.get("claude:a"), "текст 99");
+        assert_eq!(store.get("claude:b"), "текст 99");
+        for marker in &markers {
+            let _ = std::fs::remove_file(marker);
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(path.with_extension("json.lock")).unwrap();
     }
 
     #[test]
