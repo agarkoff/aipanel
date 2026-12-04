@@ -148,6 +148,8 @@ const stub = `
   window.__olderPages = [];
   window.__setModels = [];
   window.__starts = [];
+  window.__handoffs = [];
+  window.__launchPrefs = {};
   // Недавние модели окна запуска: их помнит агент и присылает вместе со списком.
   window.__launchRecents = {};
   // Избранное: агент хранит список и присылает его целиком на каждый запрос
@@ -260,6 +262,18 @@ const stub = `
       } else if (msg.t === 'set_model') {
         window.__setModels.push(msg);
         setTimeout(() => this.emit({ t: 'result', id: msg.id, ok: true }), 0);
+      } else if (msg.t === 'launch_state') {
+        const prefs = window.__launchPrefs || {};
+        setTimeout(() => this.emit({
+          t: 'launch_state', id: msg.id,
+          tool: prefs.tool || '',
+          claude: prefs.claude || '',
+          opencode: prefs.opencode || '',
+          codex: prefs.codex || '',
+        }), 0);
+      } else if (msg.t === 'handoff') {
+        window.__handoffs.push(msg);
+        setTimeout(() => this.emit({ t: 'result', id: msg.id, ok: true, session: 'claude:handoff-test' }), 0);
       } else if (msg.t === 'screens') {
         window.__screens.push(msg);
         const shots = window.__screenShots || [];
@@ -1530,6 +1544,72 @@ try {
   check('окно закрылось после смены модели', switched && !afterModel.open && afterModel.text === '', afterModel);
   const modelHint = await evaluate(`document.getElementById('hint').textContent`);
   check('панель сообщила о выбранной модели', modelHint.includes('GPT 6'), modelHint);
+
+  // ------------------------------------------------- продолжение в другом инструменте
+  // Кнопки перехода в шапке больше нет: три провайдера с их моделями живут в
+  // панели под стрелкой, рядом со счётчиком токенов. Выбор модели сразу
+  // запускает переход в этом каталоге.
+  await evaluate(`window.__launchPrefs = { claude: 'sonnet', codex: 'gpt-6.1-sol' }`);
+  await evaluate(`document.getElementById('more').click()`);
+  const providers = await waitFor(`(() => {
+    const rows = document.querySelectorAll('#sm-providers .sm-provider');
+    return rows.length === 3 && rows[0].querySelector('.sm-provider-model').textContent === 'sonnet';
+  })()`);
+  const handoffPanel = await evaluate(`(() => {
+    const row = document.getElementById('sm-handoff-row');
+    return {
+      headerButton: Boolean(document.getElementById('handoff')),
+      rowHidden: row.hidden,
+      rows: [...document.querySelectorAll('#sm-providers .sm-provider')].map((b) => ({
+        name: b.querySelector('.sm-provider-name').textContent,
+        model: b.querySelector('.sm-provider-model').textContent,
+        current: b.classList.contains('current'),
+        disabled: b.disabled,
+      })),
+    };
+  })()`);
+  check('перехода в шапке больше нет', handoffPanel.headerButton === false, handoffPanel);
+  check(
+    'в панели три провайдера с моделями',
+    providers && !handoffPanel.rowHidden && handoffPanel.rows.length === 3 &&
+      handoffPanel.rows[0].model === 'sonnet' && handoffPanel.rows[2].model === 'gpt-6.1-sol',
+    handoffPanel.rows,
+  );
+  check(
+    'текущий провайдер отмечен и не нажимается',
+    handoffPanel.rows[1].name === 'opencode' && handoffPanel.rows[1].current && handoffPanel.rows[1].disabled,
+    handoffPanel.rows[1],
+  );
+
+  await evaluate(`document.querySelectorAll('#sm-providers .sm-provider')[0].click()`);
+  const handoffDialog = await waitFor(`(() => {
+    const d = document.getElementById('models');
+    return d.open && d.querySelectorAll('.model').length === 2;
+  })()`);
+  const handoffView = await evaluate(`({
+    title: document.getElementById('models-title').textContent,
+    note: document.getElementById('models-note').hidden ? '' : document.getElementById('models-note').textContent,
+    rows: [...document.querySelectorAll('#models .model .model-name')].map((n) => n.textContent),
+  })`);
+  check('переход открывает модели выбранного инструмента', handoffDialog && handoffView.title === 'Продолжить в Claude Code', handoffView);
+  check('в окне модели Claude Code', handoffView.rows.join(',') === 'Sonnet — на каждый день,Opus — самая мощная', handoffView.rows);
+
+  await evaluate(`document.querySelector('#models .model').click()`);
+  const handoffSent = await waitFor(`window.__handoffs.length === 1`);
+  const handoffMsg = await evaluate(`window.__handoffs[0]`);
+  check(
+    'выбор модели сразу запускает переход',
+    handoffSent && handoffMsg.tool === 'claude' && handoffMsg.model === 'sonnet' &&
+      handoffMsg.session === 'opencode:ui-test',
+    handoffMsg,
+  );
+  await waitFor(`!document.getElementById('models').open`, 3000);
+  // Подписи провайдеров панель взяла из параметров запуска; возвращаем их к
+  // пустым, как ждёт остальной тест окна «Новая сессия».
+  await evaluate(`window.__launchPrefs = {}`);
+  await evaluate(`document.getElementById('more').click()`);
+  await sleep(100);
+  await evaluate(`document.getElementById('more').click()`);
 
   // ------------------------------------------------------------ новая сессия
   // В окне запуска модель выбирается списком для выбранного инструмента.

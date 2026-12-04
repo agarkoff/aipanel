@@ -116,11 +116,6 @@ function toolName(tool) {
   return TOOL_NAMES[tool] || tool;
 }
 
-function nextTool(tool) {
-  const i = TOOL_ORDER.indexOf(tool);
-  return i < 0 ? null : TOOL_ORDER[(i + 1) % TOOL_ORDER.length];
-}
-
 // Тратит ли сессия лимит инструмента: у opencode он относится только к моделям
 // подписки OpenCode Go, остальные модели её не расходуют. У Claude Code — всегда.
 function limitApplies(session) {
@@ -218,9 +213,10 @@ let pendingLaunch = null;
 const DIR_MISSING = 'каталог не найден: ';
 // Запуск, который ждёт ответа на вопрос о создании каталога.
 let mkdirRequest = null;
-// Модели для окна «Новая сессия»: список по «компьютер + инструмент».
+// Модели для окна «Новая сессия» и выбора модели при переходе: список по
+// «компьютер + инструмент».
 const launchModelCache = new Map();
-let launchModelsRequest = null; // { id, key } — ждём ответ для этой пары
+const launchModelAsks = new Map(); // id команды -> пара «компьютер + инструмент»
 // Недавние модели для подсказки, по той же паре: их помнит агент (`launch.json`),
 // поэтому подсказка одинакова во всех браузерах и на телефоне.
 const launchModelRecents = new Map();
@@ -285,6 +281,9 @@ const sessionModels = new Map();
 const modelsAsked = new Map();
 // Для какой сессии открыто окно выбора модели и что в нём показано.
 let modelsSession = null; // { agent, session, current }
+// Окно моделей в режиме продолжения: { agent, tool, cwd, session }. Выбранная
+// модель сразу запускает переход, поэтому два режима не открываются вместе.
+let modelsHandoff = null;
 // Отправленная смена модели: id команды и подпись выбранной модели.
 let modelSet = null;
 

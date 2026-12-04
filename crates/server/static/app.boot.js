@@ -208,7 +208,7 @@ function connect() {
     modelsAsked.clear();
     launchModelCache.clear();
     launchModelRecents.clear();
-    launchModelsRequest = null;
+    launchModelAsks.clear();
     // Параметры запуска тоже могли измениться: их помнит агент.
     launchPrefs.clear();
     launchPrefsAsks.clear();
@@ -331,23 +331,29 @@ function onMessage(msg) {
     sessionModels.set(key, Array.isArray(msg.models) ? msg.models : []);
     // Окно выбора уже открыто и ждёт список.
     if (modelsSession && msg.agent === modelsSession.agent && msg.session === modelsSession.session) {
-      renderModels(modelsSession);
+      renderModels();
     }
   } else if (msg.t === 'search') {
     onSearchResult(msg);
   } else if (msg.t === 'tool_models') {
-    const req = launchModelsRequest;
-    if (!req || msg.id !== req.id) return;
-    launchModelsRequest = null;
-    launchModelCache.set(req.key, Array.isArray(msg.models) ? msg.models : []);
+    const key = launchModelAsks.get(msg.id);
+    if (!key) return;
+    launchModelAsks.delete(msg.id);
+    launchModelCache.set(key, Array.isArray(msg.models) ? msg.models : []);
     // Недавние — тоже от агента: в подсказке они идут первыми.
-    launchModelRecents.set(req.key, Array.isArray(msg.recents) ? msg.recents : []);
+    launchModelRecents.set(key, Array.isArray(msg.recents) ? msg.recents : []);
     // Окно запуска открыто на этой же паре компьютер + инструмент.
-    if ($('launch').open && launchModelKey() === req.key) {
+    if ($('launch').open && launchModelKey() === key) {
       // Подставленная из параметров модель могла исчезнуть из свежего списка.
       dropStaleLaunchModel();
       launchModelSuggest.refresh();
     }
+    // Окно выбора модели открыто для перехода в этот инструмент.
+    if (modelsHandoff && modelCacheKey(modelsHandoff.agent, modelsHandoff.tool) === key) {
+      renderModels();
+    }
+    // Панель сессии подписывает провайдеров моделью из недавних.
+    if (!$('session-menu').hidden) renderHeader();
   } else if (msg.t === 'launch_state') {
     const agent = launchPrefsAsks.get(msg.id);
     if (!agent) return;

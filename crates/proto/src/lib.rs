@@ -1954,11 +1954,14 @@ pub enum ServerMsg {
         #[serde(default)]
         create: bool,
     },
-    /// Продолжить сессию `session` в другом инструменте `tool`.
+    /// Продолжить сессию `session` в другом инструменте `tool` на модели
+    /// `model` (пусто — сохранённая модель этого инструмента в `launch.json`).
     Handoff {
         id: String,
         session: String,
         tool: String,
+        #[serde(default)]
+        model: String,
     },
     /// Создать копию сессии `session` и положить `text` в поле ввода копии.
     /// Ответ — `AgentMsg::Result` с ключом новой сессии: панель открывает её и

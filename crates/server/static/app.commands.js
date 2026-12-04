@@ -126,13 +126,40 @@ function askModels(agent, session) {
 function openModels() {
   const cur = current();
   if (!cur || (cur.session.tool !== 'opencode' && cur.session.tool !== 'codex') || !cur.agent.online) return;
+  modelsHandoff = null;
   modelsSession = { agent: cur.agent.name, session: cur.session.key, current: cur.session.model || '' };
+  prepareModels('Модель сессии', '');
+  askModels(modelsSession.agent, modelsSession.session);
+}
+
+// Общее открытие окна: смена модели сессии и переход в другой инструмент
+// пользуются одним списком, но подпись и пояснение у режимов разные.
+function prepareModels(title, note) {
+  $('models-title').textContent = title;
+  $('models-note').hidden = !note;
+  $('models-note').textContent = note;
   $('models-filter').value = '';
   setModelsHint('');
-  renderModels(modelsSession);
+  renderModels();
   if (!$('models').open) $('models').showModal();
   $('models-filter').focus();
-  askModels(modelsSession.agent, modelsSession.session);
+}
+
+// Выбор модели при переходе: тот же список, что в окне «Новая сессия», но
+// открывается из панели сессии. Выбранная модель сразу запускает переход,
+// отдельной кнопки «Продолжить» нет.
+function openHandoffModel(tool) {
+  const cur = current();
+  if (!cur || !cur.agent.online || handoffId !== null || tool === cur.session.tool) return;
+  setSessionMenu(false);
+  modelsSession = null;
+  modelsHandoff = { agent: cur.agent.name, tool, cwd: cur.session.cwd, session: cur.session.key };
+  const name = toolName(tool);
+  prepareModels(
+    `Продолжить в ${name}`,
+    `В этом каталоге откроется новая сессия ${name} и получит выжимку из переписки этой сессии.`,
+  );
+  requestToolModels(modelsHandoff.agent, tool, modelsHandoff.cwd);
 }
 
 function setModelsHint(text, isError) {
@@ -141,10 +168,35 @@ function setModelsHint(text, isError) {
   hint.className = isError ? 'hint error' : 'hint';
 }
 
-function renderModels(req) {
+function modelsTarget() {
+  return modelsHandoff || modelsSession;
+}
+
+// Список моделей открытого окна: при переходе — модели инструмента из общего
+// кэша окна запуска, при смене модели — модели самой сессии.
+function modelsList(req) {
+  if (!req) return null;
+  return req.tool
+    ? launchModelCache.get(modelCacheKey(req.agent, req.tool))
+    : sessionModels.get(commandKey(req.agent, req.session));
+}
+
+// Текущая модель для перехода: сохранённая у агента (`launch.json`), а если её
+// нет — самая свежая из недавних. Пусто — ни одна ещё не отмечена.
+function handoffCurrent(req) {
+  const prefs = launchPrefs.get(req.agent);
+  const saved = prefs && prefs[req.tool];
+  if (saved) return saved;
+  const recents = launchModelRecents.get(modelCacheKey(req.agent, req.tool));
+  return recents && recents.length ? recents[0] : '';
+}
+
+function renderModels() {
+  const req = modelsTarget();
   const list = $('models-list');
   list.replaceChildren();
-  const all = sessionModels.get(commandKey(req.agent, req.session));
+  if (!req) return;
+  const all = modelsList(req);
   if (!all) {
     list.append(el('div', 'models-empty', 'Загружаем модели…'));
     return;
@@ -155,16 +207,30 @@ function renderModels(req) {
     list.append(el('div', 'models-empty', all.length ? 'Ничего не найдено.' : 'Список моделей пуст.'));
     return;
   }
+  const current = req.tool ? handoffCurrent(req) : req.current;
   for (const m of rows) {
-    const full = `${m.provider}/${m.id}`;
+    // У opencode модель — «провайдер/модель», у Claude Code и Codex — идентификатор.
+    const full = req.tool ? launchModelValue(req.tool, m) : `${m.provider}/${m.id}`;
     const btn = el('button', 'model');
     btn.type = 'button';
-    if (full === req.current) btn.classList.add('current');
+    if (full === current) btn.classList.add('current');
     btn.title = full;
     btn.append(el('span', 'model-name', m.name || m.id), el('span', 'model-meta', full));
-    btn.addEventListener('click', () => setSessionModel(m));
+    btn.addEventListener('click', () => {
+      if (modelsHandoff) pickHandoffModel(m);
+      else setSessionModel(m);
+    });
     list.append(btn);
   }
+}
+
+// Модель выбрана для перехода: окно закрывается, и переход начинается сразу.
+function pickHandoffModel(m) {
+  const req = modelsHandoff;
+  if (!req || handoffId !== null) return;
+  const value = launchModelValue(req.tool, m);
+  $('models').close();
+  startHandoff(req.tool, value);
 }
 
 function setSessionModel(m) {
@@ -212,6 +278,8 @@ function onModelResult(msg) {
     cur.session.model = done.value;
     $('model-btn-name').textContent = shortModel(done.value) || 'модель';
     $('sm-model').textContent = done.value;
+    // Строка текущего провайдера в панели показывает новую модель сразу.
+    renderHeader();
   }
   setHint(done && done.label ? `Модель: ${done.label}` : 'Модель переключена.');
 }
@@ -243,7 +311,7 @@ $('text').addEventListener('keydown', (e) => {
 });
 
 $('models-filter').addEventListener('input', () => {
-  if (modelsSession) renderModels(modelsSession);
+  if (modelsTarget()) renderModels();
 });
 // Enter в фильтре выбирает первую подходящую модель — как в списке команд.
 $('models-form').addEventListener('submit', (e) => {
@@ -257,5 +325,6 @@ $('models').addEventListener('close', () => {
   // оно относится к прошлому разу, и обнулять сессию нового списка нельзя.
   if ($('models').open) return;
   modelsSession = null;
+  modelsHandoff = null;
   setModelsHint('');
 });

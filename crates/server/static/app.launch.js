@@ -27,7 +27,7 @@ const launchModelSuggest = Suggest.attach($('launch-model'), {
   emptyText: (q) =>
     q
       ? 'Ничего не найдено.'
-      : launchModelsRequest
+      : modelsLoading($('launch-agent').value, $('launch-tool').value)
         ? 'Загружаем модели…'
         : 'Список моделей не пришёл: без него запуск не уходит.',
   emptyOnQueryless: true,
@@ -41,8 +41,14 @@ function modelRecents() {
   return launchModelRecents.get(launchModelKey()) || [];
 }
 
+// Ключ списка моделей — компьютер и инструмент. Тот же список нужен не только
+// окну запуска, но и выбору модели при продолжении сессии в другом инструменте.
+function modelCacheKey(agent, tool) {
+  return `${agent}\n${tool}`;
+}
+
 function launchModelKey() {
-  return `${$('launch-agent').value}\n${$('launch-tool').value}`;
+  return modelCacheKey($('launch-agent').value, $('launch-tool').value);
 }
 
 // Состояние полей окна: что подставлено, а что человек выбрал сам. Пока поле не
@@ -117,21 +123,39 @@ $('launch-model').addEventListener('focus', selectLaunchModel);
 $('launch-model').addEventListener('click', selectLaunchModel);
 
 function requestLaunchModels() {
-  const agent = $('launch-agent').value;
-  const tool = $('launch-tool').value;
-  const key = launchModelKey();
-  if (!agent || launchModelCache.has(key)) return;
-  if (launchModelsRequest && launchModelsRequest.key === key) return;
+  requestToolModels($('launch-agent').value, $('launch-tool').value, $('launch-cwd').value.trim());
+}
+
+// Ждёт ли агент ответа на вопрос о моделях этой пары: подсказке нужно знать,
+// показать «Загружаем модели…» или «Список не пришёл».
+function modelsLoading(agent, tool) {
+  const key = modelCacheKey(agent, tool);
+  for (const waiting of launchModelAsks.values()) if (waiting === key) return true;
+  return false;
+}
+
+// Список моделей инструмента на компьютере: ответ агента кладёт его в общий
+// кэш, поэтому окно запуска и выбор модели при переходе не спрашивают дважды.
+function requestToolModels(agent, tool, cwd) {
+  if (!agent || !tool) return;
+  const key = modelCacheKey(agent, tool);
+  if (launchModelCache.has(key)) return;
+  for (const waiting of launchModelAsks.values()) if (waiting === key) return;
   const id = String(++cmdSeq);
-  if (!send({ t: 'tool_models', id, agent, tool, cwd: $('launch-cwd').value.trim() })) return;
-  launchModelsRequest = { id, key };
+  if (!send({ t: 'tool_models', id, agent, tool, cwd })) return;
+  launchModelAsks.set(id, key);
 }
 
 // Параметры окна запуска хранит агент: на телефоне открытой сессии нет, и
 // инструмент с моделью неоткуда было бы взять. Спрашиваем при каждом открытии
 // окна: за это время новую сессию могли запустить с другого устройства.
 function requestLaunchPrefs() {
-  const agent = $('launch-agent').value;
+  requestAgentLaunchPrefs($('launch-agent').value);
+}
+
+// Параметры запуска спрашивает не только окно «Новая сессия»: панель сессии
+// подписывает ими провайдеров для перехода, поэтому запрос общий.
+function requestAgentLaunchPrefs(agent) {
   if (!agent) return;
   // Такой же запрос уже в пути: второй ответ ничего не добавит.
   for (const pending of launchPrefsAsks.values()) if (pending === agent) return;
@@ -143,6 +167,9 @@ function requestLaunchPrefs() {
 // Ответ агента пришёл: подставляем то, чем запускали на этом компьютере в
 // прошлый раз, если человек ещё ничего не выбрал в этом окне.
 function onLaunchPrefs(agent) {
+  // Панель сессии показывает модель каждого инструмента для перехода: ответ
+  // обновляет и её, даже когда окно «Новая сессия» закрыто.
+  if (!$('session-menu').hidden) renderHeader();
   if (!$('launch').open || $('launch-agent').value !== agent) return;
   const tool = launchToolChoice(agent);
   const switched = tool && tool !== $('launch-tool').value && !launchToolPinned && !launchToolEdited;

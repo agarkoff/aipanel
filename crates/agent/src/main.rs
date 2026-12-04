@@ -1136,10 +1136,15 @@ impl Agent {
                     me.finish(id, result);
                 });
             }
-            ServerMsg::Handoff { id, session, tool } => {
+            ServerMsg::Handoff {
+                id,
+                session,
+                tool,
+                model,
+            } => {
                 let me = Arc::clone(self);
                 tokio::spawn(async move {
-                    let result = me.handoff(&session, &tool).await;
+                    let result = me.handoff(&session, &tool, &model).await;
                     me.finish(id, result);
                 });
             }
@@ -1469,8 +1474,9 @@ impl Agent {
     }
 
     /// Продолжает сессию в другом инструменте: собирает выжимку из её переписки
-    /// и открывает новую сессию в том же каталоге.
-    async fn handoff(&self, session: &str, tool: &str) -> Result<Option<String>, String> {
+    /// и открывает новую сессию в том же каталоге. Модель выбирают в панели —
+    /// она приходит в `model`; пусто — сохранённый выбор агента (`launch.json`).
+    async fn handoff(&self, session: &str, tool: &str, model: &str) -> Result<Option<String>, String> {
         let (source, id) = self.session(session)?;
         if source.tool() == tool {
             return Err("сессия уже открыта в этом инструменте".into());
@@ -1480,20 +1486,33 @@ impl Agent {
         if !target.enabled() {
             return Err(format!("инструмент {tool} выключен в agent.toml"));
         }
-        // Та же модель, что подставлена в окно «Новая сессия»: сохранённый выбор
-        // агента (`launch.json`), а не модель по умолчанию инструмента. Если этим
-        // инструментом из панели ещё не запускали, берётся свежая модель из его
-        // недавних; модель другого инструмента (например, Claude) сюда не попадает.
-        let model = {
+        // Явная модель из панели главнее сохранённой. Если её не выбрали, берём
+        // ту же, что подставлена в окно «Новая сессия»: сохранённую (`launch.json`)
+        // или свежую из недавних. Модель другого инструмента сюда не попадает.
+        let model = if model.is_empty() {
             let store = self
                 .launch
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             store.model_for_new(tool)
+        } else {
+            model.to_owned()
         };
-        target
+        let result = target
             .start_with_prompt(&cwd, Some(&text), model.as_str())
-            .await
+            .await;
+        // Удачный переход — это и есть «так запускали в прошлый раз»: окно
+        // «Новая сессия» и следующие переходы подставят выбранную модель.
+        if result.is_ok() && !model.is_empty() {
+            let mut store = self
+                .launch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Err(e) = store.remember(tool, &model) {
+                crate::util::log(&format!("launch: {e}"));
+            }
+        }
+        result
     }
 
     /// ИИ-название копии: одна короткая генерация, без новой сессии в списке.

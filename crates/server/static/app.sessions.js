@@ -1789,10 +1789,14 @@ function setSessionMenu(open) {
   $('more').setAttribute('aria-expanded', String(open));
 }
 
-$('more').addEventListener('click', () => setSessionMenu($('session-menu').hidden));
-$('sm-handoff').addEventListener('click', () => {
-  setSessionMenu(false);
-  $('handoff').click();
+$('more').addEventListener('click', () => {
+  const opening = $('session-menu').hidden;
+  setSessionMenu(opening);
+  if (!opening) return;
+  // Панель подписывает провайдеров последней моделью каждого инструмента: её
+  // помнит агент (`launch.json`), поэтому ответ нужен при каждом открытии.
+  const cur = current();
+  if (cur && cur.agent.online) requestAgentLaunchPrefs(cur.agent.name);
 });
 document.addEventListener('click', (e) => {
   if ($('session-menu').hidden) return;
@@ -1807,31 +1811,35 @@ document.addEventListener('keydown', (e) => {
 
 // ------------------------------------------------------------ продолжение сессии
 
-$('handoff').addEventListener('click', () => {
+// Переход запускает выбор модели в окне моделей (app.commands.js), а панель
+// сессии (app.feed.js) показывает провайдеров с их моделями.
+function startHandoff(tool, model) {
   const cur = current();
-  if (!cur || handoffId !== null) return;
-  const tool = nextTool(cur.session.tool);
-  const name = toolName(tool);
+  if (!cur || handoffId !== null || !tool || tool === cur.session.tool) return;
+  const value = String(model || '').trim();
+  if (!value) {
+    setHint('Выберите модель для продолжения.', true);
+    return;
+  }
   const id = String(++cmdSeq);
   // Снимок ключей: новая сессия ищется как появившаяся в этом каталоге.
   const keys = new Set(cur.agent.sessions.map((s) => s.key));
-  if (!send({ t: 'handoff', id, agent: cur.agent.name, session: cur.session.key, tool })) {
+  if (!send({ t: 'handoff', id, agent: cur.agent.name, session: cur.session.key, tool, model: value })) {
     setHint('Нет соединения с сервером.', true);
     return;
   }
   handoffId = id;
   handoffRequest = { agent: cur.agent.name, tool, cwd: cur.session.cwd, keys };
-  $('handoff').disabled = true;
-  $('sm-handoff').disabled = true;
-  setHint(`Собираем выжимку и открываем сессию ${name} в этом каталоге…`);
-});
+  // Строки провайдеров гаснут на время перехода.
+  renderHeader();
+  setHint(`Собираем выжимку и открываем сессию ${toolName(tool)} в этом каталоге…`);
+}
 
 function onHandoffResult(msg) {
   const req = handoffRequest;
   handoffId = null;
   handoffRequest = null;
-  $('handoff').disabled = false;
-  $('sm-handoff').disabled = false;
+  renderHeader();
   if (!req) return;
   if (!msg.ok) {
     setHint(`Ошибка: ${msg.error || 'неизвестная'}`, true);

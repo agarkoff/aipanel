@@ -138,7 +138,7 @@ function renderHeader() {
     $('session-id').hidden = true;
     $('copy-id').hidden = true;
     badge.hidden = true;
-    $('handoff').hidden = true;
+    $('sm-handoff-row').hidden = true;
     $('interrupt').hidden = true;
     $('composer').hidden = true;
     $('more').hidden = true;
@@ -176,18 +176,8 @@ function renderHeader() {
   badge.title = limit ? limitHint(agent, session) : '';
   const busy = agent.online && ['busy', 'stalled'].includes(session.status);
   $('interrupt').hidden = !busy;
-  const target = nextTool(session.tool);
-  const targetName = target ? toolName(target) : '';
-  $('handoff').hidden = !agent.online || !target;
-  if (target) {
-    $('handoff').querySelector('.label').textContent = `В ${targetName}`;
-    $('handoff').setAttribute('aria-label', `Продолжить в ${targetName}`);
-    $('handoff').title =
-      `Продолжить в ${targetName}: в этом каталоге откроется новая сессия ` +
-      'и получит выжимку из переписки этой сессии';
-  }
-  $('handoff').disabled = handoffId !== null;
-  // Панель под стрелкой на телефоне: модель и та же кнопка смены агента.
+  renderHandoff(agent, session);
+  // Панель под стрелкой на телефоне: модель и продолжение в другом инструменте.
   if (menuKey !== session.key) setSessionMenu(false);
   menuKey = session.key;
   $('more').hidden = false;
@@ -208,10 +198,6 @@ function renderHeader() {
     : 'Смена модели есть только у сессий opencode и Codex';
   renderLimits(agent, session);
   $('sm-id-text').textContent = sessionId(session.key);
-  $('sm-handoff').hidden = $('handoff').hidden;
-  $('sm-handoff').textContent = target ? `Продолжить в ${targetName}` : '';
-  $('sm-handoff').title = $('handoff').title;
-  $('sm-handoff').disabled = $('handoff').disabled;
   const canSend = agent.online && session.delivery !== 'none';
   // Поле ввода всегда пишет в саму сессию, какой бы ни была открытая панель:
   // и вкладка файла, и панель подагента смотрят на её работу со стороны и
@@ -230,6 +216,46 @@ function renderHeader() {
       : session.status === 'stalled'
         ? STALLED_HINT
         : DELIVERY[session.delivery] || '';
+  }
+}
+
+// Продолжение сессии в другом инструменте: три провайдера списком, у каждого —
+// модель. Живёт в панели под стрелкой, рядом со счётчиком токенов: в шапке
+// кнопка перехода занимала место у модели и прерывания. Текущий инструмент
+// отмечен и не нажимается; нажатие на другого открывает выбор модели, а выбор
+// сразу запускает переход — отдельной кнопки «Продолжить» нет.
+function handoffModelName(agent, session, tool) {
+  if (tool === session.tool) return shortModel(session.model) || 'модель неизвестна';
+  const prefs = launchPrefs.get(agent.name);
+  const saved = prefs && prefs[tool];
+  if (saved) return shortModel(saved);
+  const recents = launchModelRecents.get(modelCacheKey(agent.name, tool));
+  return recents && recents.length ? shortModel(recents[0]) : 'выбрать модель';
+}
+
+function renderHandoff(agent, session) {
+  const row = $('sm-handoff-row');
+  row.hidden = !agent.online;
+  const list = $('sm-providers');
+  list.replaceChildren();
+  if (!agent.online) return;
+  for (const tool of TOOL_ORDER) {
+    const current = tool === session.tool;
+    const btn = el('button', 'sm-provider');
+    btn.type = 'button';
+    if (current) btn.classList.add('current');
+    btn.disabled = current || handoffId !== null;
+    btn.title = current
+      ? `Сессия уже открыта в ${toolName(tool)}: модель — ${session.model || 'неизвестна'}`
+      : `Продолжить в ${toolName(tool)}: выберите модель — в этом каталоге откроется ` +
+        'новая сессия и получит выжимку из переписки этой сессии';
+    btn.append(
+      el('span', 'sm-provider-name', toolName(tool)),
+      el('span', 'sm-provider-model', handoffModelName(agent, session, tool)),
+      current ? icon(['M3.5 8 6.5 11 12.5 4.5']) : icon(['M6 3.5 10.5 8 6 12.5']),
+    );
+    if (!current) btn.addEventListener('click', () => openHandoffModel(tool));
+    list.append(btn);
   }
 }
 

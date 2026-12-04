@@ -830,7 +830,45 @@ input, textarea, select {
 .sm-model:disabled:hover { background: none; }
 .sm-model svg { flex: none; color: var(--muted); }
 #sm-model { min-width: 0; overflow-wrap: anywhere; }
-#sm-handoff { min-height: 36px; }
+/* Продолжение в другом инструменте: три провайдера списком, у каждого — его
+   модель. Строка нажимается целиком и открывает выбор модели; текущий
+   инструмент отмечен галочкой и не нажимается. */
+.sm-handoff-row { border-top: 1px solid var(--line); padding-top: 10px; }
+.sm-providers { display: flex; flex-direction: column; gap: 2px; }
+.sm-provider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin: 0 -8px;
+  width: calc(100% + 16px);
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.sm-provider:hover { background: var(--tool); }
+.sm-provider-name { flex: none; font-weight: 600; }
+.sm-provider-model {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.sm-provider svg { flex: none; color: var(--muted); }
+.sm-provider.current { cursor: default; }
+.sm-provider.current .sm-provider-model { color: var(--muted); }
+.sm-provider.current svg { color: var(--idle); }
+.sm-provider:disabled { cursor: default; }
+.sm-provider:disabled:not(.current) { opacity: .55; }
+.sm-provider:disabled:hover:not(.current) { background: none; }
 /* Идентификатор сессии живёт в панели; копируется нажатием на всю строку.
    Токены сессии за всё время — под строкой: вход и выход стоят текстом. */
 #session-id, #copy-id { display: none; }
@@ -3030,7 +3068,9 @@ body.term-height-resizing { cursor: row-resize; user-select: none; }
   .tree-twist svg { transition: none; }
 }
 
-/* Выбор модели: строки в прокручиваемом списке, текущая отмечена. */
+/* Выбор модели: строки в прокручиваемом списке, текущая отмечена.
+   Пояснение появляется, когда модель выбирают для перехода в другой инструмент. */
+.models .models-note { margin: -4px 0 0; font-size: 12px; color: var(--muted); }
 .models .models-list {
   display: grid;
   gap: 2px;
@@ -3231,7 +3271,7 @@ button .icon { display: none; }
   /* На узком экране кнопки действий — круглые значки, подписи остаются в aria-label. */
   button .icon { display: inline; }
   button .label { display: none; }
-  #interrupt, #handoff, .composer button {
+  #interrupt, .composer button {
     flex: none;
     width: 44px;
     height: 44px;
@@ -3240,16 +3280,15 @@ button .icon { display: none; }
     border-radius: 50%;
     line-height: 1;
   }
-  #interrupt, #handoff { font-size: 16px; }
+  #interrupt { font-size: 16px; }
 
-  /* Вместо кнопки «⇄» — стрелка вниз; смена агента и модель — в выпадающей панели. */
-  #handoff { display: none; }
+  /* Стрелка вниз: модель и продолжение в другом инструменте — в выпадающей панели. */
   .model-btn:not([hidden]) { display: none; }
   .more:not([hidden]) { width: 44px; height: 44px; }
   .favorites { width: 40px; height: 40px; }
   .fav-menu:not([hidden]) { width: min(320px, calc(100vw - 16px)); }
   .session-menu:not([hidden]) { width: min(320px, calc(100vw - 16px)); }
-  #sm-handoff { min-height: 44px; }
+  .sm-provider { min-height: 44px; }
   .sm-id { min-height: 40px; }
   .composer button { font-size: 22px; font-weight: 600; }
 

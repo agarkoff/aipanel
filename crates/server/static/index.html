@@ -126,7 +126,6 @@
           <path d="M3.5 6 8 10.5 12.5 6"></path>
         </svg>
       </button>
-      <button id="handoff" type="button" aria-label="Продолжить в другом инструменте" hidden><span class="icon">⇄</span><span class="label">В другой агент</span></button>
       <button id="interrupt" class="danger" type="button" aria-label="Прервать" hidden><span class="icon">■</span><span class="label">Прервать</span></button>
       <button id="more" class="more" type="button" aria-label="Модель, лимиты и действия с сессией" aria-expanded="false" aria-controls="session-menu" hidden>
         <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -159,7 +158,12 @@
           <!-- Токены сессии за всё время: сумма, а рядом вход и выход по отдельности. -->
           <span id="sm-total" class="sm-total" hidden></span>
         </div>
-        <button id="sm-handoff" type="button" hidden></button>
+        <!-- Продолжение в другом инструменте: три провайдера и модель каждого.
+             Переход живёт только здесь, рядом со счётчиком токенов, а не в шапке. -->
+        <div id="sm-handoff-row" class="sm-row sm-handoff-row" hidden>
+          <span class="sm-key">Продолжить в</span>
+          <div id="sm-providers" class="sm-providers"></div>
+        </div>
       </div>
     </header>
     <div class="feed-wrap">
@@ -461,6 +465,7 @@
 <dialog id="models" class="launch models" aria-labelledby="models-title">
   <form id="models-form">
     <h2 id="models-title">Модель сессии</h2>
+    <p id="models-note" class="models-note" hidden></p>
     <input id="models-filter" type="search" placeholder="Название или провайдер" autocomplete="off" spellcheck="false">
     <div id="models-list" class="models-list" role="listbox" aria-label="Модели"></div>
     <p id="models-hint" class="hint"></p>

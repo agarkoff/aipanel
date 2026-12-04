@@ -98,6 +98,9 @@ pub(crate) enum BrowserMsg {
         agent: String,
         session: String,
         tool: String,
+        /// Модель, выбранная в панели; пусто — модель инструмента по умолчанию.
+        #[serde(default)]
+        model: String,
     },
     /// Копия сессии с выделенным текстом в поле ввода. `until` — id элемента
     /// ленты, по который включительно нужна переписка; пусто — вся сессия.
@@ -1300,6 +1303,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             agent,
             session,
             tool,
+            model,
         } => {
             if !matches!(tool.as_str(), "claude" | "opencode" | "codex") {
                 reply(&inner, browser, &id, "неизвестный тип сессии");
@@ -1316,6 +1320,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     id: cmd,
                     session,
                     tool,
+                    model,
                 },
             );
         }
