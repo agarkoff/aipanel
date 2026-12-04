@@ -2804,6 +2804,7 @@ body.term-height-resizing { cursor: row-resize; user-select: none; }
 
 .composer {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 10px 16px;
   border-top: 1px solid var(--line);
@@ -2811,6 +2812,67 @@ body.term-height-resizing { cursor: row-resize; user-select: none; }
   align-items: flex-end;
   /* Скрепка висит поверх поля слева: форма — её система координат. */
   position: relative;
+}
+/* Миниатюры вставленных картинок: отдельная строка над полем ввода. */
+.composer .attachments {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.composer .attachments[hidden] { display: none; }
+.composer .attachment {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--tool);
+  color: var(--muted);
+}
+.composer .attachment img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.composer .attachment.uploading img { opacity: .45; }
+/* Пока картинка идёт на сервер — тонкая полоса снизу; ошибка — красная рамка. */
+.composer .attachment.uploading::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--muted), transparent);
+  background-size: 200% 100%;
+  animation: attach-run 1s linear infinite;
+}
+.composer .attachment.failed { border-color: var(--wait); }
+.composer .attachment .remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .55);
+  color: #fff;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+@keyframes attach-run { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .composer .attachment.uploading::after { animation: none; }
 }
 /* Кнопка у поля одна на всё, как в Telegram: пустое поле показывает микрофон,
    набранный текст — отправку, идёт запись — остановку. Значок у всех состояний

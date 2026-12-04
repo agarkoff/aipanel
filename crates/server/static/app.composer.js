@@ -123,6 +123,9 @@ function onRemoteDraft(agent, session, text) {
 }
 
 function loadDraft() {
+  // Картинки относятся к той сессии, в которую их вставили: при переходе и
+  // закрытии их не переносим, а неотправленные байты просим сервер выбросить.
+  clearPastedImages(true);
   const area = $('text');
   area.value = selected ? drafts.get(historyKey()) || '' : '';
   resetHistoryNav();
@@ -227,6 +230,10 @@ $('history-nav').addEventListener('click', stepHistory);
 
 $('composer').addEventListener('submit', (e) => {
   e.preventDefault();
+  submitComposer().catch((err) => setHint(err.message || 'Не удалось отправить.', true));
+});
+
+async function submitComposer() {
   // Кнопка у поля одна, как в Telegram: на пустом поле это микрофон. Микрофон
   // включает только нажатие на саму кнопку — Enter в пустом поле ничего не
   // делает, иначе запись начиналась бы случайно.
@@ -236,19 +243,45 @@ $('composer').addEventListener('submit', (e) => {
     stopVoice();
     return;
   }
-  const text = $('text').value;
   if (!selected) return;
-  if (!text.trim()) {
+  const text = $('text').value;
+  if (!text.trim() && !pendingImages.length) {
     if (tapped) startVoice();
     return;
   }
-  const msg = { t: 'send', id: String(++cmdSeq), agent: selected.agent, session: selected.session, text };
+  if (imageSending) return;
+  const agent = selected.agent;
+  const session = selected.session;
+  let paths = [];
+  if (pendingImages.length) {
+    // Картинки сохраняются в проект до отправки: если одна не сохранилась,
+    // сообщение не уходит, а поле остаётся с миниатюрами — можно повторить.
+    imageSending = true;
+    const wasDisabled = $('send').disabled;
+    $('send').disabled = true;
+    try {
+      paths = await saveImagesForSend(agent, session);
+    } finally {
+      imageSending = false;
+      $('send').disabled = wasDisabled;
+      updateSendButton();
+    }
+    if (!selected || selected.agent !== agent || selected.session !== session) {
+      setHint('Картинки сохранены в проект, но открыта другая сессия — сообщение не отправлено.', true);
+      return;
+    }
+  }
+  // Текст читаем после сохранения картинок: пока шла передача, его могли
+  // дополнить, и терять напечатанное нельзя.
+  const outgoing = composeOutgoing($('text').value, paths);
+  const msg = { t: 'send', id: String(++cmdSeq), agent, session, text: outgoing };
   if (send(msg)) {
     // Ответ на отправку узнаём по id: он относится к этому чату, а не к списку.
     sendIds.set(msg.id, commandKey(msg.agent, msg.session));
-    rememberSent(text);
+    rememberSent(outgoing);
     $('text').value = '';
     resetHistoryNav();
+    clearPastedImages(false);
     // Отправленный текст черновиком больше не считается: агент стирает его у
     // себя, и на других устройствах поле тоже очищается.
     saveDraft();
@@ -259,7 +292,7 @@ $('composer').addEventListener('submit', (e) => {
   } else {
     setHint('Нет соединения с сервером.', true);
   }
-});
+}
 
 // Ответ агента на отправленное сообщение. Доставка — новость самого чата: если
 // он уже закрыт (человек ушёл в список сессий) или открыт другой, подсказку не
@@ -316,6 +349,315 @@ function insertAtCaret(text) {
   // дойти до других устройств и пережить перезапуск панели.
   saveDraft();
   if (!touchInput) area.focus();
+}
+
+// ------------------------------------------------------------ картинки из буфера
+
+// Предел картинки — как `MAX_PASTE_BYTES` в протоколе: она едет на сервер
+// одним сообщением в base64, а оно должно помещаться в предел WebSocket.
+const PASTE_MAX_BYTES = 5 * 1024 * 1024;
+// Столько ждём путь от агента, когда картинку уже шлёт сервер.
+const STAGED_SAVE_MS = 60000;
+
+// id команды загрузки -> запись, ожидающая `paste_uploaded`.
+const pasteWaits = new Map();
+// id команды `attach_staged` -> ожидание пути сохранённой картинки.
+const stagedSaves = new Map();
+// Идёт сохранение картинок перед отправкой: повторный Enter ничего не ломает.
+let imageSending = false;
+
+// Вставка из буфера обмена: скриншот приходит файлом, а не текстом. Миниатюра
+// появляется сразу, байты в это же время уходят на сервер; в каталог проекта
+// они попадут только при отправке.
+$('text').addEventListener('paste', (e) => {
+  if (!selected || $('text').disabled) return;
+  const data = e.clipboardData;
+  if (!data) return;
+  const files = [...(data.items || [])]
+    .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+    .map((item) => item.getAsFile())
+    .filter(Boolean);
+  if (!files.length) {
+    // Некоторые браузеры кладут картинку только в `files`.
+    files.push(...[...(data.files || [])].filter((file) => file.type.startsWith('image/')));
+  }
+  if (!files.length) return;
+  // Картинку браузер иначе вставил бы как HTML или ссылку — нам нужен файл.
+  e.preventDefault();
+  acceptPastedImages(files);
+});
+
+function acceptPastedImages(files) {
+  if (!selected) return;
+  const agent = selected.agent;
+  const session = selected.session;
+  let told = false;
+  for (const file of files) {
+    if (file.size > PASTE_MAX_BYTES) {
+      setHint(`Картинка «${file.name || 'из буфера'}» больше ${PASTE_MAX_BYTES >> 20} МБ.`, true);
+      told = true;
+      continue;
+    }
+    if (!file.size) {
+      setHint('Пустая картинка из буфера обмена.', true);
+      told = true;
+      continue;
+    }
+    const entry = {
+      name: pastedName(file),
+      blob: file,
+      url: URL.createObjectURL(file),
+      staged: '',
+      path: '',
+      failed: '',
+      removed: false,
+    };
+    pendingImages.push(entry);
+    entry.ready = uploadPasted(entry, agent, session);
+    // Отказ покажет миниатюра; без обработчика браузер ругался бы в консоли,
+    // даже если картинку убрали до конца загрузки.
+    entry.ready.catch(() => {});
+  }
+  if (!told) setHint('');
+  renderAttachments();
+  updateSendButton();
+}
+
+// Имя файла для проекта: снимок из буфера обычно безымянный, поэтому даём ему
+// время вставки. Настоящее имя картинки сохраняем: его бывает видно в проекте.
+function pastedName(file) {
+  const ext = imageExtension(file.type, file.name);
+  const stamp = (() => {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  })();
+  const raw = (file.name || '').trim();
+  const base = raw.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '');
+  const safe = base && !/^image$/i.test(base) ? base.replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^[.\-_]+|[.\-_]+$/g, '') : '';
+  return `${safe || `screenshot-${stamp}`}.${ext}`;
+}
+
+function imageExtension(type, name) {
+  const byType = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/gif': 'gif',
+    'image/webp': 'webp',
+    'image/avif': 'avif',
+    'image/bmp': 'bmp',
+    'image/x-icon': 'ico',
+    'image/vnd.microsoft.icon': 'ico',
+  };
+  if (byType[type]) return byType[type];
+  const ext = (String(name || '').match(/\.([a-z0-9]+)$/i) || [])[1];
+  return ext && /^(png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(ext) ? ext.toLowerCase().replace('jpeg', 'jpg') : 'png';
+}
+
+// Загрузка картинки в память сервера. Обещание разрешается ключом `staged`, по
+// которому сервер отдаст байты агенту при отправке.
+function uploadPasted(entry, agent, session) {
+  return new Promise((resolve, reject) => {
+    blobToBase64(entry.blob).then((data) => {
+      if (!data) {
+        failPasted(entry, 'не удалось прочитать файл');
+        reject(new Error('не удалось прочитать файл'));
+        return;
+      }
+      const id = String(++cmdSeq);
+      pasteWaits.set(id, { entry, agent, session, resolve, reject });
+      if (!send({ t: 'paste', id, agent, session, name: entry.name, data })) {
+        pasteWaits.delete(id);
+        failPasted(entry, 'нет соединения с сервером');
+        reject(new Error('нет соединения с сервером'));
+      }
+    });
+  });
+}
+
+function failPasted(entry, text) {
+  entry.failed = text;
+  renderAttachments();
+}
+
+// Соединение оборвалось: загрузки и сохранения, которые ждали ответа, уже не
+// дождутся его. Миниатюры скажут об этом, а не будут крутиться вечно.
+function abortPasteWaits(text) {
+  for (const [id, wait] of [...pasteWaits]) {
+    pasteWaits.delete(id);
+    failPasted(wait.entry, text);
+    wait.reject(new Error(text));
+  }
+  for (const wait of [...stagedSaves.values()]) wait.finish(text);
+}
+
+// Сервер принял картинку: запоминаем ключ. Если её уже убрали из поля, пока
+// шла загрузка, сразу просим сервер её выбросить.
+function onPasteUploaded(msg) {
+  const wait = pasteWaits.get(msg.id);
+  if (!wait) return;
+  pasteWaits.delete(msg.id);
+  const { entry } = wait;
+  if (msg.error || !msg.staged) {
+    failPasted(entry, msg.error || 'сервер не принял картинку');
+    wait.reject(new Error(msg.error || 'сервер не принял картинку'));
+    return;
+  }
+  entry.staged = msg.staged;
+  entry.failed = '';
+  renderAttachments();
+  if (entry.removed) {
+    send({ t: 'paste_drop', staged: entry.staged });
+    entry.staged = '';
+    wait.resolve('');
+    return;
+  }
+  wait.resolve(msg.staged);
+}
+
+function renderAttachments() {
+  const box = $('attachments');
+  if (!box) return;
+  box.replaceChildren();
+  box.hidden = !pendingImages.length;
+  for (const entry of pendingImages) {
+    const card = el('div', 'attachment');
+    card.setAttribute('role', 'listitem');
+    card.classList.toggle('uploading', !entry.staged && !entry.failed);
+    card.classList.toggle('failed', Boolean(entry.failed));
+    card.title = entry.failed || entry.name;
+    const img = el('img');
+    img.src = entry.url;
+    img.alt = entry.name;
+    const remove = el('button', 'remove', '×');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', `Убрать «${entry.name}»`);
+    remove.title = 'Убрать';
+    remove.addEventListener('click', (e) => {
+      e.preventDefault();
+      removePastedImage(entry);
+    });
+    card.append(img, remove);
+    box.append(card);
+  }
+  updateSendButton();
+}
+
+function removePastedImage(entry) {
+  const i = pendingImages.indexOf(entry);
+  if (i < 0) return;
+  pendingImages.splice(i, 1);
+  entry.removed = true;
+  if (entry.staged) {
+    send({ t: 'paste_drop', staged: entry.staged });
+    entry.staged = '';
+  }
+  URL.revokeObjectURL(entry.url);
+  renderAttachments();
+}
+
+// Забыть картинки: при смене сессии и после отправки. `drop` — попросить сервер
+// выбросить ещё не отправленные байты.
+function clearPastedImages(drop) {
+  for (const entry of pendingImages) {
+    entry.removed = true;
+    if (drop && entry.staged) send({ t: 'paste_drop', staged: entry.staged });
+    entry.staged = '';
+    URL.revokeObjectURL(entry.url);
+  }
+  pendingImages = [];
+  renderAttachments();
+}
+
+// Сохранение картинок в проект перед отправкой. Серверу уже есть что слать
+// агенту; здесь только ждём подтверждённые пути.
+async function saveImagesForSend(agent, session) {
+  const list = pendingImages.slice();
+  const staged = [];
+  for (const entry of list) {
+    if (entry.removed) continue;
+    if (entry.path) {
+      staged.push({ entry, key: '' });
+      continue;
+    }
+    let key = entry.staged;
+    if (!key) {
+      setHint(`Загружаю «${entry.name}»…`);
+      try {
+        key = await entry.ready;
+      } catch (err) {
+        throw new Error(`«${entry.name}»: ${err.message || 'не загрузилась'}`);
+      }
+    }
+    if (entry.removed) continue;
+    if (!key) throw new Error(`«${entry.name}»: не загрузилась`);
+    staged.push({ entry, key });
+  }
+  const paths = [];
+  for (const { entry, key } of staged) {
+    if (entry.path) {
+      paths.push(entry.path);
+      continue;
+    }
+    setHint(`Сохраняю «${entry.name}»…`);
+    entry.path = await saveStagedImage(key, agent, session);
+    paths.push(entry.path);
+  }
+  setHint('');
+  return paths;
+}
+
+// Сервер уже держит байты и сам шлёт их агенту. От нас — команда и ожидание
+// пути, как у обычного вложения.
+function saveStagedImage(staged, agent, session) {
+  return new Promise((resolve, reject) => {
+    const id = String(++cmdSeq);
+    const wait = { timer: 0 };
+    // Один выход у всех событий: таймер, ответ сервера и отмена не спорят.
+    wait.finish = (error, path) => {
+      if (!stagedSaves.delete(id)) return;
+      clearTimeout(wait.timer);
+      if (error) reject(new Error(error));
+      else resolve(path);
+    };
+    stagedSaves.set(id, wait);
+    armStagedSave(id);
+    if (!send({ t: 'attach_staged', id, agent, session, staged })) {
+      wait.finish('нет соединения с сервером');
+    }
+  });
+}
+
+function armStagedSave(id) {
+  const wait = stagedSaves.get(id);
+  if (!wait) return;
+  clearTimeout(wait.timer);
+  wait.timer = setTimeout(() => {
+    if (!stagedSaves.has(id)) return;
+    send({ t: 'attach_cancel', id });
+    wait.finish('агент не ответил');
+  }, STAGED_SAVE_MS);
+}
+
+function finishStagedSave(id, msg) {
+  const wait = stagedSaves.get(id);
+  if (!wait) return;
+  if (msg.error) wait.finish(msg.error);
+  else if (!msg.path) wait.finish('агент не вернул путь');
+  else wait.finish('', msg.path);
+}
+
+function stagedSaveError(id, error) {
+  const wait = stagedSaves.get(id);
+  if (wait) wait.finish(error || 'агент не ответил');
+}
+
+// Текст запроса вместе с путями картинок: агент читает их как обычные файлы
+// проекта, а путь встаёт отдельной строкой после вопроса.
+function composeOutgoing(text, paths) {
+  if (!paths.length) return text;
+  const list = paths.join('\n');
+  return text.trim() ? `${text.replace(/\s+$/, '')}\n\n${list}` : list;
 }
 
 // ------------------------------------------------------------ вложения
@@ -429,6 +771,11 @@ function cancelAttach(id) {
 
 // Агент открыл файл: передачу можно начинать.
 function onAttachReady(msg) {
+  const save = stagedSaves.get(msg.id);
+  if (save) {
+    armStagedSave(msg.id);
+    return;
+  }
   const wait = attachWait;
   if (!wait || msg.id !== wait.id) return;
   armAttachTimer(
@@ -481,6 +828,14 @@ async function pumpAttach() {
 
 // Агент записал часть: показываем, сколько прошло, и шлём следующую.
 function onAttachProgress(msg) {
+  // Картинку из буфера шлёт сервер: нам остаётся продлить сторож и показать,
+  // сколько уже сохранено.
+  const save = stagedSaves.get(msg.id);
+  if (save) {
+    armStagedSave(msg.id);
+    setHint(`Сохраняю картинку — ${fileSize(Number(msg.got) || 0)}…`);
+    return;
+  }
   const wait = attachWait;
   if (!wait || msg.id !== wait.id) return;
   if (msg.seq < wait.acked) return;
@@ -498,6 +853,10 @@ function onAttachProgress(msg) {
 // Ответ агента: он сохранил файл в каталог проекта и вернул путь. Ошибку
 // показывает подсказка, а следующий файл из пачки отправляется в любом случае.
 function onAttached(msg) {
+  if (stagedSaves.has(msg.id)) {
+    finishStagedSave(msg.id, msg);
+    return;
+  }
   if (!attachWait || msg.id !== attachWait.id) return;
   const { name, agent, session } = attachWait;
   endAttachWait();

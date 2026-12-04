@@ -1047,10 +1047,15 @@ pub(crate) fn on_agent_msg(
                 .get(&id)
                 .filter(|p| p.owner == owner && p.agent == agent)?;
             if let Some(b) = inner.browsers.get(&p.browser) {
-                let _ = b
-                    .tx
-                    .try_send(json!({ "t": "attach_ready", "id": p.id }).to_string());
+                let _ =
+                    b.tx.try_send(json!({ "t": "attach_ready", "id": p.id }).to_string());
             }
+            // Картинку из буфера обмена сервер шлёт сам: файл открыт — можно
+            // отправлять первые части.
+            if let Some(s) = inner.staged_out.get_mut(&id) {
+                s.ready = true;
+            }
+            inner.pump_staged(&id);
         }
         AgentMsg::AttachProgress { id, seq, got } => {
             let p = inner
@@ -1063,6 +1068,11 @@ pub(crate) fn on_agent_msg(
                         .to_string(),
                 );
             }
+            // Часть записана — можно отправить следующую.
+            if let Some(s) = inner.staged_out.get_mut(&id) {
+                s.acked = s.acked.max(seq + 1);
+            }
+            inner.pump_staged(&id);
         }
         AgentMsg::Attached { id, path, error } => {
             // Путь — только тому браузеру, который прикрепил файл, и только от
@@ -1078,6 +1088,9 @@ pub(crate) fn on_agent_msg(
                 // Передача могла сорваться до конца: снимаем её с учёта, иначе
                 // часть, пришедшая следом, уйдёт агенту в никуда.
                 inner.uploads.retain(|_, up| up.cmd != id);
+                // Картинка из буфера обмена доехала (или сорвалась): её байты
+                // больше не нужны.
+                inner.staged_out.remove(&id);
                 if let Some(b) = inner.browsers.get(&p.browser) {
                     let path = truncate(path, MAX_ATTACH_PATH);
                     let _ = b.tx.try_send(

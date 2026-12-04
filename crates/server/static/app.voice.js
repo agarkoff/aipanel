@@ -370,7 +370,9 @@ function updateSendButton() {
   const btn = $('send');
   if (!btn) return;
   const recording = Boolean(voiceRec);
-  const empty = !$('text').value.trim();
+  // Вставленная картинка — такое же содержимое сообщения, как текст: с ней
+  // кнопка отправляет, а не включает микрофон.
+  const empty = !$('text').value.trim() && !pendingImages.length;
   btn.classList.toggle('recording', recording);
   btn.classList.toggle('voice', !recording && empty);
   const [label, title] = recording

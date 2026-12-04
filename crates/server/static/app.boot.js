@@ -241,6 +241,8 @@ function connect() {
     if (sock !== ws) return;
     ws = null;
     $('conn').classList.remove('on');
+    // Вставленные картинки ждут ответа сервера: без соединения его не будет.
+    abortPasteWaits('нет соединения с сервером');
     // В фоне не тревожим и не переподключаемся: вернёмся — подключимся сразу.
     if (awaySince) return;
     markConnOffline();
@@ -400,6 +402,10 @@ function onMessage(msg) {
       attachQueue = [];
       endAttachWait(`Вложение: ${msg.error || 'агент не ответил'}`, true);
     }
+    else if (stagedSaves.has(msg.id)) stagedSaveError(msg.id, msg.error);
+    else if (pasteWaits.has(msg.id)) {
+      onPasteUploaded({ id: msg.id, error: msg.error || 'сервер не принял картинку' });
+    }
     else if (sendIds.has(msg.id)) onSendResult(msg);
     else if (onTerminalError(msg.id, msg.error || 'агент не ответил')) return;
     // Остальные ответы никто не ждёт: так приходит тихая подписка на push,
@@ -427,6 +433,8 @@ function onMessage(msg) {
     onAttachProgress(msg);
   } else if (msg.t === 'attached') {
     onAttached(msg);
+  } else if (msg.t === 'paste_uploaded') {
+    onPasteUploaded(msg);
   } else if (msg.t === 'transcript') {
     onTranscript(msg);
   } else if (msg.t === 'screen') {

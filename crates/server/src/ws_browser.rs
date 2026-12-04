@@ -8,8 +8,8 @@ use std::{
 
 use aipanel_proto::{
     PushSub, ScrollPos, ServerMsg, MAX_ATTACH_BYTES, MAX_ATTACH_CHUNK_BYTES, MAX_AUDIO_BYTES,
-    MAX_DRAFT_TEXT, MAX_FAVORITE_TEXT, MAX_ITEM_ID, MAX_PROJECT_KEY, MAX_PUSH_SUBS,
-    MAX_SEARCH_QUERY,
+    MAX_DRAFT_TEXT, MAX_FAVORITE_TEXT, MAX_ITEM_ID, MAX_PASTE_BYTES, MAX_PROJECT_KEY,
+    MAX_PUSH_SUBS, MAX_SEARCH_QUERY,
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
@@ -26,7 +26,8 @@ use crate::{
     auth::{header_str, origin_ok},
     push,
     ws_agent::{safe_id, valid_name},
-    App, BrowserEntry, CachedPlace, Inner, Pending, TerminalWait, Upload, DEAD_AFTER, PING_EVERY,
+    App, BrowserEntry, CachedPlace, Inner, Pending, StagedSend, TerminalWait, Upload, DEAD_AFTER,
+    PING_EVERY,
 };
 
 pub(crate) const MAX_TEXT: usize = 200_000;
@@ -314,6 +315,29 @@ pub(crate) enum BrowserMsg {
     /// Вложение отменено: браузер закрыли или передача сорвалась.
     AttachCancel {
         id: String,
+    },
+    /// Картинка из буфера обмена: `data` — байты в base64. Сервер хранит их в
+    /// памяти и отвечает `paste_uploaded` с ключом `staged`. Файл в каталоге
+    /// проекта появится только при отправке (`attach_staged`), а до этого
+    /// панель показывает миниатюру.
+    Paste {
+        id: String,
+        agent: String,
+        session: String,
+        name: String,
+        data: String,
+    },
+    /// Картинку убрали из поля ввода: её байты в памяти сервера больше не нужны.
+    PasteDrop {
+        staged: String,
+    },
+    /// Записать загруженную картинку `staged` в каталог проекта. Части к агенту
+    /// шлёт сервер: байты уже здесь, повторно их гонять через браузер незачем.
+    AttachStaged {
+        id: String,
+        agent: String,
+        session: String,
+        staged: String,
     },
     /// Открыть (`open`) или закрыть правую панель файлов, закрепить её
     /// (`pinned`) и задать ширину у сессии `session` (`width`, 0 — по
@@ -604,6 +628,22 @@ pub(crate) async fn browser_conn(
     for key in keys {
         if let Some(up) = inner.uploads.remove(&key) {
             inner.to_agent(&up.owner, &up.agent, ServerMsg::AttachCancel { id: up.cmd });
+        }
+    }
+    // Картинки из буфера обмена, уже едущие к агенту: дописывать их некому,
+    // поэтому передача отменяется. Сами загруженные картинки остаются в памяти
+    // до отправки: страницу могли просто перезагрузить, и переподключившийся
+    // браузер ещё может их отправить.
+    let cmds: Vec<String> = inner
+        .staged_out
+        .iter()
+        .filter(|(_, s)| s.browser == id)
+        .map(|(cmd, _)| cmd.clone())
+        .collect();
+    for cmd in cmds {
+        if let Some(s) = inner.staged_out.remove(&cmd) {
+            inner.pending.remove(&cmd);
+            inner.to_agent(&s.owner, &s.agent, ServerMsg::AttachCancel { id: cmd });
         }
     }
 }
@@ -2096,18 +2136,194 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 return;
             }
             // Ожидание ответа остаётся: агент допишет файл и пришлёт `Attached`.
-            if !inner
-                .to_agent(&up.owner, &up.agent, ServerMsg::AttachEnd { id: up.cmd.clone() })
-            {
+            if !inner.to_agent(
+                &up.owner,
+                &up.agent,
+                ServerMsg::AttachEnd { id: up.cmd.clone() },
+            ) {
                 inner.pending.remove(&up.cmd);
                 reply(&inner, browser, &id, "агент не в сети");
             }
         }
         BrowserMsg::AttachCancel { id } => {
-            if let Some(up) = inner.uploads.remove(&(browser, id)) {
+            if let Some(up) = inner.uploads.remove(&(browser, id.clone())) {
                 inner.pending.remove(&up.cmd);
                 inner.to_agent(&up.owner, &up.agent, ServerMsg::AttachCancel { id: up.cmd });
             }
+            // Картинку из буфера обмена тоже можно отменить: тогда передача к
+            // агенту обрывается, а недописанный файл он убирает сам.
+            let cmd = inner
+                .staged_out
+                .iter()
+                .find(|(_, s)| s.browser == browser && s.id == id)
+                .map(|(cmd, _)| cmd.clone());
+            if let Some(cmd) = cmd {
+                if let Some(s) = inner.staged_out.remove(&cmd) {
+                    inner.pending.remove(&cmd);
+                    inner.to_agent(&s.owner, &s.agent, ServerMsg::AttachCancel { id: cmd });
+                }
+            }
+        }
+        BrowserMsg::Paste {
+            id,
+            agent,
+            session,
+            name,
+            data,
+        } => {
+            if !inner.browser_owns(browser, &agent) {
+                reply(&inner, browser, &id, "нет доступа к этому агенту");
+                return;
+            }
+            if name.is_empty()
+                || name.chars().count() > MAX_ATTACH_NAME
+                || name.chars().any(char::is_control)
+                || name.contains(['/', '\\'])
+            {
+                reply(&inner, browser, &id, "некорректное имя файла");
+                return;
+            }
+            // В base64 картинка вырастает на треть: больше предела — это уже не
+            // скриншот, а что-то, чего панель не ждёт.
+            if data.len() > MAX_PASTE_BYTES * 4 / 3 + 8 {
+                reply(
+                    &inner,
+                    browser,
+                    &id,
+                    &format!("картинка больше {} МБ", MAX_PASTE_BYTES >> 20),
+                );
+                return;
+            }
+            let Some(bytes) = aipanel_proto::b64::decode(&data) else {
+                reply(&inner, browser, &id, "повреждённые данные картинки");
+                return;
+            };
+            if bytes.is_empty() {
+                reply(&inner, browser, &id, "пустая картинка");
+                return;
+            }
+            if bytes.len() > MAX_PASTE_BYTES {
+                reply(
+                    &inner,
+                    browser,
+                    &id,
+                    &format!("картинка больше {} МБ", MAX_PASTE_BYTES >> 20),
+                );
+                return;
+            }
+            // Тип определяем по содержимому, а не по имени от браузера: имя и
+            // расширение в памяти сервера всё равно не доверенные.
+            let Some(ext) = image_extension(&bytes) else {
+                reply(&inner, browser, &id, "это не картинка");
+                return;
+            };
+            let owner = inner
+                .browsers
+                .get(&browser)
+                .map(|b| b.owner.clone())
+                .unwrap_or_default();
+            let name = with_extension(&name, ext);
+            let staged = inner.stage_image(owner, agent, session, name, bytes);
+            if let Some(b) = inner.browsers.get(&browser) {
+                let _ = b.tx.try_send(
+                    json!({ "t": "paste_uploaded", "id": id, "staged": staged }).to_string(),
+                );
+            }
+        }
+        BrowserMsg::PasteDrop { staged } => {
+            // Чужую картинку убрать нельзя: ключ не привязан к соединению, а
+            // владелец у него один.
+            let owner = inner.browsers.get(&browser).map(|b| b.owner.clone());
+            let mine = inner
+                .staged
+                .get(&staged)
+                .is_some_and(|s| Some(&s.owner) == owner.as_ref());
+            if mine {
+                inner.staged.remove(&staged);
+            }
+        }
+        BrowserMsg::AttachStaged {
+            id,
+            agent,
+            session,
+            staged,
+        } => {
+            if !inner.browser_owns(browser, &agent) {
+                reply(&inner, browser, &id, "нет доступа к этому агенту");
+                return;
+            }
+            let owner = inner
+                .browsers
+                .get(&browser)
+                .map(|b| b.owner.clone())
+                .unwrap_or_default();
+            let cmd = format!("{browser}:{}", inner.id());
+            let Some(image) = inner.staged.get(&staged) else {
+                reply(
+                    &inner,
+                    browser,
+                    &id,
+                    "картинка не найдена или уже отправлена",
+                );
+                return;
+            };
+            if image.owner != owner || image.agent != agent || image.session != session {
+                reply(
+                    &inner,
+                    browser,
+                    &id,
+                    "картинка загружена для другой сессии — вставьте её заново",
+                );
+                return;
+            }
+            let bytes = image.bytes.clone();
+            let size = bytes.len() as u64;
+            if size == 0 {
+                reply(&inner, browser, &id, "пустая картинка");
+                return;
+            }
+            if !inner.to_agent(
+                &owner,
+                &agent,
+                ServerMsg::AttachBegin {
+                    id: cmd.clone(),
+                    session,
+                    name: image.name.clone(),
+                    size,
+                },
+            ) {
+                // Байты остаются в памяти: связь бывает недолгой, и терять
+                // картинку из-за одного неудачного нажатия незачем.
+                reply(&inner, browser, &id, "агент не в сети");
+                return;
+            }
+            let Some(image) = inner.staged.remove(&staged) else {
+                return;
+            };
+            inner.pending.insert(
+                cmd.clone(),
+                Pending {
+                    browser,
+                    id: id.clone(),
+                    owner: owner.clone(),
+                    agent: agent.clone(),
+                },
+            );
+            inner.staged_out.insert(
+                cmd.clone(),
+                StagedSend {
+                    browser,
+                    id,
+                    owner,
+                    agent,
+                    cmd: cmd.clone(),
+                    bytes: image.bytes,
+                    sent: 0,
+                    acked: 0,
+                    ready: false,
+                    ended: false,
+                },
+            );
         }
         BrowserMsg::PushSubscribe { id, sub } => {
             let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
@@ -2258,6 +2474,42 @@ pub(crate) fn reply(inner: &Inner, browser: u64, id: &str, error: &str) {
             .tx
             .try_send(json!({ "t": "result", "id": id, "ok": false, "error": error }).to_string());
     }
+}
+
+/// Расширение картинки по её первым байтам. Имени от браузера сервер не
+/// доверяет: по содержимому видно, что это действительно картинка, и какое у
+/// неё расширение — иначе файл в проекте открывался бы как чужие байты.
+fn image_extension(data: &[u8]) -> Option<&'static str> {
+    let at = |off: usize, sig: &[u8]| data.get(off..off + sig.len()) == Some(sig);
+    if at(0, b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if at(0, b"\xff\xd8\xff") {
+        Some("jpg")
+    } else if at(0, b"GIF87a") || at(0, b"GIF89a") {
+        Some("gif")
+    } else if at(0, b"RIFF") && at(8, b"WEBP") {
+        Some("webp")
+    } else if at(4, b"ftypavif") || at(4, b"ftypavis") {
+        Some("avif")
+    } else if at(0, b"BM") {
+        Some("bmp")
+    } else if at(0, b"\0\0\x01\0") {
+        Some("ico")
+    } else {
+        None
+    }
+}
+
+/// Имя файла с расширением по содержимому: `Снимок экрана.png` от браузера
+/// может оказаться JPEG, и в проекте он должен называться честно. Остальное
+/// (недопустимые символы, повторы) приводит в порядок агент при сохранении.
+fn with_extension(name: &str, ext: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("image");
+    let stem = base.rsplit_once('.').map_or(base, |(stem, _)| stem);
+    let stem = stem.trim_matches(['.', ' ', '-', '_']);
+    let stem = if stem.is_empty() { "image" } else { stem };
+    let stem: String = stem.chars().take(120).collect();
+    format!("{stem}.{ext}")
 }
 
 /// Строка от агента не должна занимать сообщение целиком: подпись экрана

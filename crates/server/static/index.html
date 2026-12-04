@@ -277,6 +277,9 @@
     </details>
     <div id="prompts" class="prompts" role="region" aria-label="Запросы opencode" aria-live="polite"></div>
     <form id="composer" class="composer" hidden>
+      <!-- Вставленные картинки до отправки: миниатюры под полем, как в Claude.
+           Байты уже на сервере, в каталог проекта они попадут при отправке. -->
+      <div id="attachments" class="attachments" role="list" aria-label="Вставленные картинки" hidden></div>
       <!-- Вложение: файл сохраняется в каталог проекта на машине агента, а в
            поле ввода возвращается его путь — как будто его набрали руками.
            Поле выбора файла скрыто: его открывает скрепка. -->

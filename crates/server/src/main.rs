@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use aipanel_proto::{Limits, PushSub, ScrollPos, ServerMsg, SessionInfo};
+use aipanel_proto::{Limits, PushSub, ScrollPos, ServerMsg, SessionInfo, MAX_ATTACH_CHUNK_BYTES};
 use axum::{
     http::HeaderMap,
     routing::{get, post},
@@ -42,6 +42,16 @@ const FEED_CACHE_PAGE: usize = 8 * 1024 * 1024;
 const FEED_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 /// Сколько мест чтения помнить. Они крошечные, но и им нужен предел.
 const FEED_PLACES: usize = 512;
+/// Сколько картинка, загруженная в память сервера, считается свежей. Старше
+/// этой отметки она вытесняется при следующей загрузке: не отправили — значит,
+/// она больше не нужна.
+const STAGED_TTL: Duration = Duration::from_secs(30 * 60);
+/// Сколько памяти сервер держит под такие картинки. Вытесняется самая старая:
+/// предел нужен, чтобы пачка вставок не съела память VPS.
+const STAGED_BYTES: usize = 64 * 1024 * 1024;
+/// Сколько частей картинки держим в пути к агенту. Очередь агента маленькая
+/// (четыре части), поэтому в пути две — как у браузера при обычном вложении.
+const STAGED_WINDOW: u64 = 2;
 
 /// Время в миллисекундах с эпохи Unix: по нему сравниваются место прокрутки
 /// списка, записанное разными устройствами и агентами.
@@ -124,6 +134,38 @@ struct Upload {
     next_seq: u64,
 }
 
+/// Картинка из буфера обмена, загруженная в память сервера. Файл в каталоге
+/// проекта появится только при отправке запроса (`BrowserMsg::AttachStaged`):
+/// до этого панель показывает миниатюру, а сервер хранит байты.
+struct StagedImage {
+    owner: String,
+    agent: String,
+    session: String,
+    name: String,
+    bytes: Arc<Vec<u8>>,
+    at: Instant,
+}
+
+/// Картинка, которая уже едет к агенту частями: сервер сам шлёт их и ждёт
+/// `AttachProgress`, чтобы держать в пути `STAGED_WINDOW` частей.
+struct StagedSend {
+    browser: u64,
+    /// id команды в браузере — по нему он узнаёт `attach_ready`, прогресс и путь.
+    id: String,
+    owner: String,
+    agent: String,
+    /// id команды на сервере — по нему агент отвечает.
+    cmd: String,
+    bytes: Arc<Vec<u8>>,
+    /// Сколько частей отправлено и подтверждено агентом.
+    sent: u64,
+    acked: u64,
+    /// Агент открыл файл: только после этого можно слать части.
+    ready: bool,
+    /// `AttachEnd` уже ушёл.
+    ended: bool,
+}
+
 /// Идущая команда терминала: кому отдавать её вывод. Живёт до последней
 /// порции, потому что вывод приходит многими сообщениями.
 struct TerminalWait {
@@ -152,6 +194,11 @@ struct Inner {
     pending: HashMap<String, Pending>,
     /// (браузер, id вложения в браузере) -> идущая передача файла.
     uploads: HashMap<(u64, String), Upload>,
+    /// id загруженной картинки из буфера обмена -> её байты в памяти сервера.
+    /// Ключ не привязан к соединению: переподключение не теряет неотправленное.
+    staged: HashMap<String, StagedImage>,
+    /// id команды агенту -> картинка, которую сервер шлёт частями.
+    staged_out: HashMap<String, StagedSend>,
     /// id команды терминала на сервере -> браузер, который её запустил.
     /// Ожидание живёт до последней порции вывода: `pending` снимается уже
     /// после первой.
@@ -301,6 +348,128 @@ impl Inner {
         {
             Some(tx) => tx.try_send(msg).is_ok(),
             None => false,
+        }
+    }
+
+    /// Положить картинку из буфера обмена в память сервера. Старые картинки
+    /// вытесняются: и по времени (их так и не отправили), и по объёму (пачка
+    /// вставок не должна занять всю память VPS).
+    fn stage_image(
+        &mut self,
+        owner: String,
+        agent: String,
+        session: String,
+        name: String,
+        bytes: Vec<u8>,
+    ) -> String {
+        let now = Instant::now();
+        self.staged
+            .retain(|_, s| now.duration_since(s.at) <= STAGED_TTL);
+        let bytes = Arc::new(bytes);
+        while self.staged_bytes() + bytes.len() > STAGED_BYTES {
+            let Some(oldest) = self
+                .staged
+                .iter()
+                .min_by_key(|(_, s)| s.at)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            self.staged.remove(&oldest);
+        }
+        let key = format!("paste:{}", self.id());
+        self.staged.insert(
+            key.clone(),
+            StagedImage {
+                owner,
+                agent,
+                session,
+                name,
+                bytes,
+                at: now,
+            },
+        );
+        key
+    }
+
+    /// Сколько памяти занимают ещё не отправленные картинки.
+    fn staged_bytes(&self) -> usize {
+        self.staged.values().map(|s| s.bytes.len()).sum()
+    }
+
+    /// Отправить картинку агенту частями. Вызывается после `AttachReady` и
+    /// после каждого `AttachProgress`: в пути не больше `STAGED_WINDOW` частей,
+    /// иначе очередь агента переполнится и передача сорвётся.
+    fn pump_staged(&mut self, cmd: &str) {
+        loop {
+            let Some(s) = self.staged_out.get(cmd) else {
+                return;
+            };
+            if !s.ready || s.ended {
+                return;
+            }
+            let total = (s.bytes.len() as u64).div_ceil(MAX_ATTACH_CHUNK_BYTES as u64);
+            let (owner, agent, cmd_id) = (s.owner.clone(), s.agent.clone(), s.cmd.clone());
+            if s.sent >= total {
+                if !self.to_agent(&owner, &agent, ServerMsg::AttachEnd { id: cmd_id }) {
+                    self.abort_staged(cmd, "агент не в сети");
+                    return;
+                }
+                if let Some(s) = self.staged_out.get_mut(cmd) {
+                    s.ended = true;
+                }
+                return;
+            }
+            if s.sent - s.acked >= STAGED_WINDOW {
+                return;
+            }
+            let seq = s.sent;
+            let Ok(start) = usize::try_from(seq) else {
+                self.abort_staged(cmd, "часть вложения вне файла");
+                return;
+            };
+            let start = start.saturating_mul(MAX_ATTACH_CHUNK_BYTES);
+            let end = start
+                .saturating_add(MAX_ATTACH_CHUNK_BYTES)
+                .min(s.bytes.len());
+            if start >= end {
+                self.abort_staged(cmd, "часть вложения вне файла");
+                return;
+            }
+            let data = aipanel_proto::b64::encode(&s.bytes[start..end]);
+            if !self.to_agent(
+                &owner,
+                &agent,
+                ServerMsg::AttachChunk {
+                    id: cmd_id,
+                    seq,
+                    data,
+                },
+            ) {
+                self.abort_staged(cmd, "агент не в сети");
+                return;
+            }
+            if let Some(s) = self.staged_out.get_mut(cmd) {
+                s.sent += 1;
+            }
+        }
+    }
+
+    /// Передача картинки сорвалась: агент убирает недописанный файл, браузер
+    /// получает причину, ожидание снимается.
+    fn abort_staged(&mut self, cmd: &str, error: &str) {
+        if let Some(s) = self.staged_out.remove(cmd) {
+            self.pending.remove(cmd);
+            self.to_agent(
+                &s.owner,
+                &s.agent,
+                ServerMsg::AttachCancel { id: s.cmd.clone() },
+            );
+            if let Some(b) = self.browsers.get(&s.browser) {
+                let _ = b.tx.try_send(
+                    json!({ "t": "attached", "id": s.id, "path": "", "error": error }).to_string(),
+                );
+            }
         }
     }
 
@@ -3961,6 +4130,222 @@ mod tests {
 
     /// Параметры окна «Новая сессия» — тоже ответ на команду одного браузера:
     /// другой агент их не пересылает и ожидание не снимает.
+    /// Вставленная картинка лежит в памяти сервера и не трогает каталог
+    /// проекта, пока сообщение не отправили. Убрать её может только владелец.
+    #[test]
+    fn pasted_image_waits_on_the_server_until_sent() {
+        let (agent_tx, mut agent_rx) = mpsc::channel::<ServerMsg>(8);
+        let (browser_tx, mut browser_rx) = mpsc::channel::<String>(8);
+        let (other_tx, _other_rx) = mpsc::channel::<String>(8);
+        let mut inner = Inner::default();
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(agent_tx),
+                ..entry()
+            },
+        );
+        inner.browsers.insert(
+            7,
+            BrowserEntry {
+                tx: browser_tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.browsers.insert(
+            8,
+            BrowserEntry {
+                tx: other_tx,
+                owner: "bob".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[0u8; 32]].concat();
+        on_browser_msg(
+            &app,
+            7,
+            BrowserMsg::Paste {
+                id: "p".into(),
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+                name: "Снимок экрана.png".into(),
+                data: aipanel_proto::b64::encode(&png),
+            },
+        );
+        let sent = browser_rx.try_recv().unwrap();
+        assert!(sent.contains("\"t\":\"paste_uploaded\""), "{sent}");
+        let staged: Vec<String> = app.lock().staged.keys().cloned().collect();
+        assert_eq!(staged.len(), 1, "картинка ждёт отправки");
+        assert!(
+            app.lock()
+                .staged
+                .values()
+                .all(|s| s.name == "Снимок экрана.png"),
+            "имя картинки сохранено"
+        );
+        assert!(
+            agent_rx.try_recv().is_err(),
+            "до отправки агенту нечего слать"
+        );
+
+        // Чужой браузер не может выбросить картинку по её ключу.
+        let key = staged[0].clone();
+        on_browser_msg(
+            &app,
+            8,
+            BrowserMsg::PasteDrop {
+                staged: key.clone(),
+            },
+        );
+        assert_eq!(app.lock().staged.len(), 1, "чужую картинку не убрали");
+        on_browser_msg(&app, 7, BrowserMsg::PasteDrop { staged: key });
+        assert!(app.lock().staged.is_empty(), "свою картинку убрали");
+    }
+
+    /// При отправке сервер сам шлёт картинку агенту частями: две в пути, конец
+    /// — после последней. Путь и очистка — как у обычного вложения.
+    #[test]
+    fn staged_image_is_sent_to_the_agent_in_chunks() {
+        let (agent_tx, mut agent_rx) = mpsc::channel::<ServerMsg>(32);
+        let (browser_tx, mut browser_rx) = mpsc::channel::<String>(8);
+        let mut inner = Inner::default();
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(agent_tx),
+                ..entry()
+            },
+        );
+        inner.browsers.insert(
+            7,
+            BrowserEntry {
+                tx: browser_tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        // Три части: две уйдут сразу, третья — после подтверждения первой.
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.resize(MAX_ATTACH_CHUNK_BYTES * 2 + 10, 0);
+        on_browser_msg(
+            &app,
+            7,
+            BrowserMsg::Paste {
+                id: "p".into(),
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+                name: "shot.png".into(),
+                data: aipanel_proto::b64::encode(&png),
+            },
+        );
+        let sent = browser_rx.try_recv().unwrap();
+        assert!(sent.contains("\"t\":\"paste_uploaded\""), "{sent}");
+        let staged = app.lock().staged.keys().next().cloned().unwrap();
+
+        on_browser_msg(
+            &app,
+            7,
+            BrowserMsg::AttachStaged {
+                id: "s".into(),
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+                staged,
+            },
+        );
+        let cmd = match agent_rx.try_recv().unwrap() {
+            ServerMsg::AttachBegin { id, name, size, .. } => {
+                assert_eq!(name, "shot.png");
+                assert_eq!(size, png.len() as u64);
+                id
+            }
+            other => panic!("не начало картинки: {other:?}"),
+        };
+        assert!(
+            app.lock().staged.is_empty(),
+            "байты перешли в передачу и не хранятся дважды"
+        );
+        assert!(
+            agent_rx.try_recv().is_err(),
+            "части ждут, пока агент откроет файл"
+        );
+
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::AttachReady { id: cmd.clone() },
+        );
+        for seq in 0..2 {
+            match agent_rx.try_recv().unwrap() {
+                ServerMsg::AttachChunk { seq: got, .. } => assert_eq!(got, seq),
+                other => panic!("не часть картинки: {other:?}"),
+            }
+        }
+        assert!(
+            agent_rx.try_recv().is_err(),
+            "в пути ровно две части, третья ждёт подтверждения"
+        );
+
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::AttachProgress {
+                id: cmd.clone(),
+                seq: 0,
+                got: MAX_ATTACH_CHUNK_BYTES as u64,
+            },
+        );
+        match agent_rx.try_recv().unwrap() {
+            ServerMsg::AttachChunk { seq, .. } => assert_eq!(seq, 2),
+            other => panic!("не последняя часть: {other:?}"),
+        }
+        match agent_rx.try_recv().unwrap() {
+            ServerMsg::AttachEnd { id } => assert_eq!(id, cmd),
+            other => panic!("не конец картинки: {other:?}"),
+        }
+        assert!(app.lock().pending.len() == 1, "путь ещё ждём");
+
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Attached {
+                id: cmd.clone(),
+                path: ".aipanel-uploads/shot.png".into(),
+                error: None,
+            },
+        );
+        // Браузер получал и «файл открыт», и прогресс; путь — последним.
+        let mut sent = String::new();
+        while let Ok(msg) = browser_rx.try_recv() {
+            if msg.contains("\"t\":\"attached\"") {
+                sent = msg;
+            }
+        }
+        assert!(sent.contains(".aipanel-uploads/shot.png"), "{sent}");
+        assert!(app.lock().pending.is_empty(), "ожидание снято");
+        assert!(app.lock().staged_out.is_empty(), "передача снята с учёта");
+    }
+
     #[test]
     fn launch_state_reaches_only_the_browser_that_asked() {
         let (tx, mut rx) = mpsc::channel::<String>(4);
