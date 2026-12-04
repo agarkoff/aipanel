@@ -1745,6 +1745,7 @@ fn commands_for(home: &Path, cwd: &str) -> Vec<Command> {
         .map(|(name, description)| Command {
             name: (*name).into(),
             description: (*description).into(),
+            mention: false,
         })
         .collect();
     let mut roots = vec![home.join("commands")];
@@ -1808,6 +1809,7 @@ fn collect_commands(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Command
         out.push(Command {
             name,
             description: described(&text),
+            mention: false,
         });
     }
 }
@@ -1830,6 +1832,7 @@ fn collect_skills(root: &Path, out: &mut Vec<Command>) {
         out.push(Command {
             name,
             description: described(&text),
+            mention: false,
         });
     }
 }

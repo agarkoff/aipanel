@@ -198,6 +198,10 @@ pub struct Command {
     /// Что делает команда; пусто, если инструмент не сообщил описание.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// Загружается упоминанием `@имя`, а не слэшем: так opencode принимает
+    /// навыки, и панель подставляет его иначе.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mention: bool,
 }
 
 /// Каталог в дереве выбора папки: имя для показа и полный путь на машине агента.

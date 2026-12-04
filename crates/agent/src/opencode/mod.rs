@@ -115,6 +115,57 @@ fn endpoint(cfg: &OpenCodeCfg) -> Result<Endpoint, String> {
     }
 }
 
+/// Команды из ответа `/api/command`: имя, под которым opencode ждёт `/имя`.
+fn command_list(v: &Value) -> Vec<Command> {
+    v["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let name = c["name"].as_str().filter(|n| !n.is_empty())?;
+            Some(Command {
+                name: name.to_owned(),
+                description: short_text(&c["description"]),
+                mention: false,
+            })
+        })
+        .collect()
+}
+
+/// Навыки из ответа `/api/skill`. В панели навык называется по `id`: именно его
+/// opencode загружает упоминанием `@id`, а `name` из заголовка — только подпись.
+fn skill_list(v: &Value) -> Vec<Command> {
+    v["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            let name = s["id"].as_str().filter(|n| !n.is_empty())?;
+            Some(Command {
+                name: name.to_owned(),
+                description: short_text(&s["description"]),
+                mention: true,
+            })
+        })
+        .collect()
+}
+
+/// Навыки дополняют список команд. Одноимённую команду навык не перекрывает:
+/// команда выполняется слэшем и знает свои аргументы.
+fn append_skills(out: &mut Vec<Command>, v: &Value) {
+    let known: HashSet<String> = out.iter().map(|c| c.name.clone()).collect();
+    out.extend(
+        skill_list(v)
+            .into_iter()
+            .filter(|c| !known.contains(&c.name)),
+    );
+}
+
+/// Описание одной строкой и умеренной длины, чтобы список в панели не раздувался.
+fn short_text(v: &Value) -> String {
+    v.as_str().unwrap_or_default().chars().take(200).collect()
+}
+
 /// Состояние ленты: хэши доставленного и буферы потоковых частей.
 #[derive(Default)]
 struct Feed {
@@ -536,39 +587,35 @@ impl OpenCode {
 
     /// Команды, доступные сессии (`/init`, `/review`, пользовательские из
     /// настроек opencode). Их отдаёт сам opencode — для каталога сессии,
-    /// поэтому список у каждого проекта свой.
+    /// поэтому список у каждого проекта свой. Отдельно opencode отдаёт навыки
+    /// (`/api/skill`): это не слэш-команды, а упоминания `@имя`, поэтому в
+    /// панели они стоят в том же списке, но с флагом `mention`.
     pub async fn commands(&self, id: &str) -> Vec<Command> {
         let cwd = self.session_dir(id).await;
-        // Каталог сессии уточняет список (команды проекта), но без него opencode
-        // отдаёт хотя бы пользовательские команды.
+        // Каталог сессии уточняет список (команды и навыки проекта), но без него
+        // opencode отдаёт хотя бы пользовательские.
         let query: &[(&str, &str)] = if cwd.is_empty() {
             &[]
         } else {
             &[("location[directory]", cwd.as_str())]
         };
-        let Ok(v) = self
+        let mut out = match self
             .call_with(reqwest::Method::GET, "/api/command", query, None)
             .await
-        else {
-            return Vec::new();
+        {
+            Ok(v) => command_list(&v),
+            Err(_) => Vec::new(),
         };
-        v["data"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|c| {
-                let name = c["name"].as_str().filter(|n| !n.is_empty())?;
-                Some(Command {
-                    name: name.to_owned(),
-                    description: c["description"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .chars()
-                        .take(200)
-                        .collect(),
-                })
-            })
-            .collect()
+        // Навыки дополняют список: одноимённая команда важнее, потому что
+        // выполняется слэшем и знает свои аргументы.
+        let Ok(v) = self
+            .call_with(reqwest::Method::GET, "/api/skill", query, None)
+            .await
+        else {
+            return out;
+        };
+        append_skills(&mut out, &v);
+        out
     }
 
     /// Модели, которые можно выбрать в сессии: их отдаёт opencode для её каталога.
@@ -2892,6 +2939,32 @@ mod tests {
         }));
         assert!(f.is_none());
         assert!(form_prompt(&json!({"id":"frm_3","fields":[]})).is_none());
+    }
+
+    #[test]
+    fn merges_commands_and_skills() {
+        // Команды приходят из `/api/command`, навыки — из `/api/skill`; в панели
+        // это один список, но навык подставляется упоминанием `@id`.
+        let mut out = command_list(&json!({"data": [
+            {"name": "init", "description": "guided setup"},
+            {"name": "", "description": "мусор"},
+        ]}));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].name, "init");
+        assert!(!out[0].mention);
+
+        append_skills(
+            &mut out,
+            &json!({"data": [
+                {"id": "daily-report", "name": "Отчёт", "description": "собрать отчёт"},
+                {"id": "init", "name": "дубль", "description": ""},
+                {"id": "", "description": "мусор"},
+            ]}),
+        );
+        let names: Vec<_> = out.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["init", "daily-report"]);
+        assert!(out[1].mention);
+        assert_eq!(out[1].description, "собрать отчёт");
     }
 
     #[test]

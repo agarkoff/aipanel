@@ -2609,6 +2609,7 @@ mod tests {
                 commands: vec![aipanel_proto::Command {
                     name: "init".into(),
                     description: "guided setup".into(),
+                    mention: false,
                 }],
             },
         );

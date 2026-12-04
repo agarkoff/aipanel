@@ -78,11 +78,13 @@ const session = {
   model: 'opencode-go/deepseek-v4.1-flash',
 };
 
-// Команды, которые «пришлёт агент» в ответ на запрос списка по «/».
+// Команды, которые «пришлёт агент» в ответ на запрос списка по «/». Навык
+// opencode приходит тем же списком, но подставляется упоминанием `@имя`.
 const commands = [
   { name: 'init', description: 'guided AGENTS.md setup' },
   { name: 'review', description: 'review changes' },
   { name: 'clear', description: 'start a new session' },
+  { name: 'daily-report', description: 'собрать отчёт для дейлика', mention: true },
 ];
 
 // Модели для окна выбора, которое открывает пункт /models.
@@ -1192,7 +1194,7 @@ try {
   );
   const all = await slashState();
   check('«/» открывает список команд', listed && all.open, all);
-  check('в списке команды с описаниями', all.items.join(',') === 'clear,init,models,review', all);
+  check('в списке команды с описаниями', all.items.join(',') === 'clear,daily-report,init,models,review', all);
 
   await typeSlash('/cl');
   await sleep(100);
@@ -1206,6 +1208,18 @@ try {
   const sentBefore = await evaluate(`window.__sent.length`);
   check('Enter подставляет выбранную команду', picked.text === '/clear ' && !picked.open, picked);
   check('выбор из списка не отправляет сообщение', sentBefore === 0, sentBefore);
+
+  // Навык opencode подставляется упоминанием `@имя`: слэшем он остался бы
+  // обычным текстом и не загрузился.
+  await typeSlash('/da');
+  await sleep(100);
+  const skillFound = await slashState();
+  check('навык ищется в том же списке', skillFound.items.join(',') === 'daily-report', skillFound);
+  await press('ArrowDown');
+  await press('Enter');
+  await sleep(100);
+  const skillPicked = await slashState();
+  check('навык подставляется упоминанием', skillPicked.text === '@daily-report ' && !skillPicked.open, skillPicked);
 
   // Enter без выбранного стрелками пункта — обычная отправка набранного.
   await evaluate(`window.__sendReply = true`);

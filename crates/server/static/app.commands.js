@@ -18,7 +18,9 @@ const slash = Suggest.attach($('text'), {
   emptyText: slashEmptyText,
   token: slashToken,
   items: slashItems,
-  text: (item) => `/${item.value} `,
+  // Команда подставляется слэшем, навык opencode — упоминанием: так его
+  // загружает сам opencode, слэш для навыка остался бы обычным текстом.
+  text: (item) => (item.mention ? `@${item.value} ` : `/${item.value} `),
   // Совпадение с начала имени — выше совпадения в середине.
   rank: (item, q) => (q && item.value.toLowerCase().startsWith(q) ? 0 : 1),
   // `models` — не текстовая команда, а действие панели: окно выбора модели.
@@ -55,7 +57,12 @@ function slashItems() {
     askCommands(cur.agent.name, cur.session.key);
     return [];
   }
-  const items = list.map((c) => ({ value: c.name, label: c.name, hint: c.description || '' }));
+  const items = list.map((c) => ({
+    value: c.name,
+    label: c.name,
+    hint: c.description || '',
+    mention: !!c.mention,
+  }));
   // Модель можно менять у opencode и Codex: `/models` — действие панели, а не
   // команда инструмента, поэтому пункт добавляем сами.
   if ((cur.session.tool === 'opencode' || cur.session.tool === 'codex') && !items.some((i) => i.value === 'models')) {
