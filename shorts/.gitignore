@@ -1,0 +1,17 @@
+# В git — только сценарии, тексты и код роликов. Картинки, звук и видео
+# собираются локально и в репозиторий не попадают: они тяжёлые, а сервер
+# сборки не принимает такие пакеты.
+node_modules/
+out/
+assets/*/voice/.tmp/
+assets/**/*.png
+assets/**/*.jpg
+assets/**/*.jpeg
+assets/**/*.gif
+assets/**/*.webp
+assets/**/*.avif
+assets/**/*.wav
+assets/**/*.mp3
+assets/**/*.mp4
+assets/**/*.webm
+assets/**/*.mov

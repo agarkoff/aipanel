@@ -1,0 +1,9 @@
+{
+  "cards": { "hook": "hook-voice.png", "cta": "cta.png" },
+  "layout": { "titleY": 1120, "noteY": 1216, "resultY": 1570 },
+  "captions": {
+    "prompt": { "title": "Говорю задачу телефону", "note": "кнопка стала остановкой" },
+    "tap": { "title": "Распознавание — на моём ПК", "note": "GigaAM работает локально" },
+    "result": { "title": "Проверяю текст и отправляю" }
+  }
+}
