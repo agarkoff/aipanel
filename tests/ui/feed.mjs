@@ -2671,7 +2671,7 @@ try {
   // Каталог сессии: для git — репозиторий и ветка, путь — в подсказке.
   const place = await evaluate(`(() => {
     const load = (patch) => window.__sock.emit({ t: 'agents', agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test',
-      sessions: [{ ...window.__session, ...patch }] }] });
+      sessions: [{ ...window.__session, model: 'provider/test-model', ...patch }] }] });
     const meta = () => document.querySelector('#sessions .session .meta');
     load({ cwd: 'C:\\\\wt\\\\refactor-split', repo: { name: 'ai-panel', url: 'git.example.ru/root/ai-panel', branch: 'refactor-master', worktree: true, root: 'D:\\\\Projects\\\\demo' } });
     document.querySelector('#sessions .session').click();
@@ -2689,11 +2689,11 @@ try {
     load({});
     return out;
   })()`);
-  check('каталог: в списке репозиторий и ветка', place.list === 'opencode · ai-panel ⎇ refactor-master', place);
+  check('в списке инструмент, модель и ветка', place.list === 'opencode · test-model ⎇ refactor-master', place);
   check('каталог: путь и основная копия — в подсказке',
     place.listTip.includes('C:\\wt\\refactor-split') && place.listTip.includes('worktree репозитория D:\\Projects\\demo'), place);
   check('каталог: в шапке адрес репозитория', place.sub.endsWith('git.example.ru/root/ai-panel ⎇ refactor-master') && place.subTip.includes('refactor-split'), place);
-  check('каталог: без git — имя папки', place.plain === 'opencode · Баланс', place);
+  check('без git в списке инструмент и модель', place.plain === 'opencode · test-model', place);
   check('лента: отметка о смене каталога', place.markClass && place.mark.includes('Каталог сменился') && place.mark.includes('refactor-split'), place);
 
   // Значок панели в шапке: снимок экрана машины агента поверх панели. Агент

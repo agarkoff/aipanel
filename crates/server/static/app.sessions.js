@@ -718,9 +718,9 @@ function rowEntry(agent, session, inProject, tree) {
       entry.dot.className = dotClass(agent, session);
       entry.name.textContent = session.title || key;
       entry.when.textContent = ago(session.updated_at);
-      // В строке видно инструмент и место: у git-каталога это репозиторий с
-      // веткой, поэтому в одном проекте строки с разными worktree различимы.
-      entry.meta.textContent = `${session.tool} · ${placeLabel(session)}`;
+      const branch = session.repo?.branch;
+      const label = [session.tool, shortModel(session.model)].filter(Boolean).join(' · ');
+      entry.meta.textContent = branch ? `${label} ⎇ ${branch}` : label;
       entry.meta.title = placeHint(session);
       // Подсвечивается открытая сессия, а после выхода из неё — та, где только что были.
       const mark = selected || lastViewed;
