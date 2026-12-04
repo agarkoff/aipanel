@@ -438,6 +438,19 @@ function pastedName(file) {
   return `${safe || `screenshot-${stamp}`}.${ext}`;
 }
 
+// Картинка, которую можно провести через предпросмотр: формат понимает сервер,
+// а размер позволяет отправить её одним сообщением. Остальные (HEIC с iPhone,
+// фото больше 5 МБ) идут старым путём — агент сохраняет их сразу, без миниатюры.
+function previewableImage(file) {
+  if (!file.size || file.size > PASTE_MAX_BYTES) return false;
+  const type = (file.type || '').toLowerCase();
+  if (/^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)$/.test(type)) {
+    return true;
+  }
+  // Некоторые браузеры не ставят тип у картинки — тогда решает расширение.
+  return !type && /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(file.name || '');
+}
+
 function imageExtension(type, name) {
   const byType = {
     'image/png': 'png',
@@ -700,7 +713,13 @@ $('attach-file').addEventListener('change', () => {
   // Поле очищается сразу: иначе повторный выбор того же файла не даст события.
   $('attach-file').value = '';
   if (!selected) return;
+  // На телефоне скрепка — основной способ приложить снимок из галереи или
+  // камеры. Такие картинки идут тем же путём, что и вставленные из буфера:
+  // миниатюра до отправки и сохранение в проект только вместе с вопросом.
+  const preview = new Set(files.filter(previewableImage));
+  if (preview.size) acceptPastedImages([...preview]);
   for (const file of files) {
+    if (preview.has(file)) continue;
     if (!file.size) {
       setHint(`Вложение: «${file.name}» пустой.`, true);
     } else if (file.size > ATTACH_MAX_BYTES) {

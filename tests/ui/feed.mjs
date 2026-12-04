@@ -134,6 +134,10 @@ const stub = `
   window.__attach = [];
   window.__attachPath = '.aipanel-uploads/план.txt';
   window.__attachError = '';
+  // Картинка из скрепки идёт через предпросмотр: сначала на сервер (paste),
+  // затем в проект (attach_staged). Обе команды и их ответы — как настоящие.
+  window.__paste = null;
+  window.__staged = null;
   // Отвечать ли на «send» результатом агента: доставку проверяем отдельно,
   // остальным проверкам лишняя подсказка не нужна.
   window.__sendReply = false;
@@ -244,6 +248,15 @@ const stub = `
         }), 0);
       } else if (msg.t === 'attach_cancel') {
         window.__attachCancelled = msg.id;
+      } else if (msg.t === 'paste') {
+        window.__paste = msg;
+        setTimeout(() => this.emit({ t: 'paste_uploaded', id: msg.id, staged: 'staged-1' }), 0);
+      } else if (msg.t === 'attach_staged') {
+        window.__staged = msg;
+        setTimeout(() => this.emit({ t: 'attach_ready', id: msg.id }), 0);
+        setTimeout(() => this.emit({
+          t: 'attached', id: msg.id, path: window.__attachPath, error: null,
+        }), 0);
       } else if (msg.t === 'set_model') {
         window.__setModels.push(msg);
         setTimeout(() => this.emit({ t: 'result', id: msg.id, ok: true }), 0);
@@ -1370,6 +1383,59 @@ try {
   const attachError = await waitFor(`document.getElementById('hint').textContent.includes('каталог сессии недоступен')`);
   check('ошибка вложения видна подсказкой', attachError, await evaluate(`document.getElementById('hint').textContent`));
   await evaluate(`window.__attachError = ''`);
+
+  // Картинка из скрепки (на телефоне так выбирают снимок из галереи или камеры)
+  // идёт через предпросмотр: до отправки — миниатюра, в проект — вместе с
+  // сообщением. Это тот же путь, что и у вставки из буфера.
+  await evaluate(`(() => {
+    const t = document.getElementById('text');
+    t.value = '';
+    t.dispatchEvent(new Event('input', { bubbles: true }));
+    const dt = new DataTransfer();
+    dt.items.add(new File([
+      new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]),
+    ], 'снимок.png', { type: 'image/png' }));
+    const input = document.getElementById('attach-file');
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  const tray = await waitFor(
+    `(() => {
+      const box = document.getElementById('attachments');
+      return box && !box.hidden && box.querySelectorAll('.attachment').length === 1;
+    })()`,
+  );
+  check('картинка из скрепки видна миниатюрой', tray);
+  await waitFor(`window.__paste !== null`);
+  const pasteMsg = await evaluate(`(() => {
+    const m = window.__paste || {};
+    return { name: m.name, agent: m.agent, session: m.session, data: m.data || '' };
+  })()`);
+  check(
+    'картинка из скрепки ушла на сервер',
+    pasteMsg.name === 'снимок.png' &&
+      pasteMsg.agent === 'ui-test' &&
+      pasteMsg.session === session.key &&
+      pasteMsg.data.length > 0,
+    pasteMsg,
+  );
+  await waitFor(`!document.querySelector('#attachments .attachment.uploading')`);
+  const sentBeforeImage = await evaluate(`window.__sent.length`);
+  await evaluate(`document.getElementById('composer').requestSubmit()`);
+  await waitFor(`window.__sent.length === ${sentBeforeImage + 1}`);
+  const imageMsg = await evaluate(`({
+    text: window.__sent[window.__sent.length - 1].text,
+    staged: (window.__staged || {}).staged,
+  })`);
+  check(
+    'путь картинки ушёл вместе с сообщением',
+    imageMsg.text.includes('.aipanel-uploads/план.txt') && imageMsg.staged === 'staged-1',
+    imageMsg,
+  );
+  check(
+    'после отправки миниатюра убрана',
+    await evaluate(`document.getElementById('attachments').hidden`),
+  );
 
   // ------------------------------------------------------------ выбор модели
   // `/models` — действие панели: не подставляется в текст, а открывает окно
