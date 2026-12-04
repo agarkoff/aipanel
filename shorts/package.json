@@ -1,0 +1,14 @@
+{
+  "name": "aipanel-shorts",
+  "private": true,
+  "type": "module",
+  "description": "Съёмка и сборка коротких роликов AiPanel",
+  "scripts": {
+    "record": "node record.mjs",
+    "voice": "node voice.mjs",
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1"
+  }
+}
