@@ -1,0 +1,37 @@
+{
+  "provider": "yandex",
+  "voice": "filipp",
+  "total": 17.02,
+  "lines": [
+    {
+      "id": "01-hook",
+      "text": "Задачи агенту я не печатаю. Я их диктую.",
+      "file": "01-hook.wav",
+      "duration": 3.79
+    },
+    {
+      "id": "02-prompt",
+      "text": "Нажимаю микрофон и говорю задачу.",
+      "file": "02-prompt.wav",
+      "duration": 2.79
+    },
+    {
+      "id": "03-tap",
+      "text": "Запись распознаёт GigaAM на моём компьютере.",
+      "file": "03-tap.wav",
+      "duration": 3.57
+    },
+    {
+      "id": "04-result",
+      "text": "Текст проверяю и отправляю агенту.",
+      "file": "04-result.wav",
+      "duration": 2.82
+    },
+    {
+      "id": "05-cta",
+      "text": "AiPanel. Панель к Claude Code, opencode и Codex.",
+      "file": "05-cta.wav",
+      "duration": 4.05
+    }
+  ]
+}
