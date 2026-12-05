@@ -1,0 +1,37 @@
+{
+  "provider": "eleven",
+  "voice": "George",
+  "total": 17.32,
+  "lines": [
+    {
+      "id": "01-hook",
+      "text": "Агент изменил файл — дифф уже в ленте.",
+      "file": "01-hook.wav",
+      "duration": 3.24
+    },
+    {
+      "id": "02-prompt",
+      "text": "Видно, что добавил, а что убрал.",
+      "file": "02-prompt.wav",
+      "duration": 2.69
+    },
+    {
+      "id": "03-tap",
+      "text": "Свернул — осталась строка с файлом.",
+      "file": "03-tap.wav",
+      "duration": 2.85
+    },
+    {
+      "id": "04-result",
+      "text": "Вся сессия — в браузере, без терминала.",
+      "file": "04-result.wav",
+      "duration": 3.63
+    },
+    {
+      "id": "05-cta",
+      "text": "AiPanel. Панель к Claude Code, opencode и Codex.",
+      "file": "05-cta.wav",
+      "duration": 4.91
+    }
+  ]
+}

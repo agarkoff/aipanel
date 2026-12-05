@@ -47,7 +47,7 @@ captions.
 | 1 | 1 | A | "The agent stopped for permission. I was on the subway." | published |
 | 2 | 1 | C | "The panel server takes 0.7 MB — less than this tab" | published |
 | 3 | 2 | B | Voice input: dictate a task from your phone, GigaAM runs on your machine | published |
-| 4 | 2 | B | Diffs in the feed: see what the agent changed without scrolling a terminal | |
+| 4 | 2 | B | Diffs in the feed: see what the agent changed without scrolling a terminal | published |
 | 5 | 3 | A | "Went to lunch, the agent hit a question" — the card waits in the browser | |
 | 6 | 3 | B | Subagents as cards: tokens, time, their own feed over the session | |
 | 7 | 4 | B | Admin terminal without UAC: one confirmation, done | |

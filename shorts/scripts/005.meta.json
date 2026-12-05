@@ -1,0 +1,9 @@
+{
+  "cards": { "hook": "hook-diffs.png", "cta": "cta.png" },
+  "layout": { "titleY": 1590, "noteY": 1686, "resultY": 1590 },
+  "captions": {
+    "prompt": { "title": "Агент изменил файл", "note": "дифф — уже в ленте" },
+    "tap": { "title": "Свернул в одну строку", "note": "файл и счётчик +3 −1" },
+    "result": { "title": "Вся сессия — в браузере" }
+  }
+}
