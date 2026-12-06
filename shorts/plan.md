@@ -1,6 +1,6 @@
 # AiPanel on YouTube Shorts — growth plan
 
-Version 1.1 · 2 December 2026. The Russian original is in git history (`git show HEAD:shorts/plan.md`).
+Version 1.2 · 6 December 2026. The Russian original is in git history (`git show HEAD:shorts/plan.md`).
 
 ## 1. What we are promoting
 
@@ -49,6 +49,7 @@ captions.
 | 3 | 2 | B | Voice input: dictate a task from your phone, GigaAM runs on your machine | published |
 | 4 | 2 | B | Diffs in the feed: see what the agent changed without scrolling a terminal | published |
 | 5 | 3 | A | "Went to lunch, the agent hit a question" — the card waits in the browser | published |
+| 5a | 3 | B | "Not phone-only": the same session full-width on a monitor — sessions, feed and files at once | planned 7 Dec |
 | 6 | 3 | B | Subagents as cards: tokens, time, their own feed over the session | |
 | 7 | 4 | B | Admin terminal without UAC: one confirmation, done | |
 | 8 | 4 | C | "One panel for three agents at once: Claude Code, opencode, Codex" | |
@@ -56,6 +57,13 @@ captions.
 | 10 | 5 | A | The home machine's screen in one tap from the phone | |
 | 11 | 6 | B | "Load earlier messages" — the feed never truncates silently | |
 | 12 | 6 | C | "Built in an evening" — Rust + WebSocket, no inbound ports | |
+
+**Why 5a (desktop).** Shorts 001–006 are recorded at a 432×768 phone viewport (`record.mjs`,
+`record-voice.mjs`, `record-diffs.mjs`, `record-waits.mjs`), so the frame only ever shows the mobile
+layout. Someone who does not know the product can read that as "a phone-only panel" and skip it.
+5a is the counterpoint: open on a desktop monitor (≥1200 px, where the files panel pins next to the
+feed), show the session list, the feed and a diff at once, then cut to the same session on the
+phone — one session, two screens. Script: `scripts/007-desktop.md`.
 
 ## 5. Packaging every Short
 
