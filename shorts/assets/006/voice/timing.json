@@ -1,0 +1,37 @@
+{
+  "provider": "eleven",
+  "voice": "George",
+  "total": 16.23,
+  "lines": [
+    {
+      "id": "01-hook",
+      "text": "Ушёл за кофе, а агент ждёт ответа.",
+      "file": "01-hook.wav",
+      "duration": 2.93
+    },
+    {
+      "id": "02-prompt",
+      "text": "Разрешение ждёт в панели почти десять минут.",
+      "file": "02-prompt.wav",
+      "duration": 3.08
+    },
+    {
+      "id": "03-tap",
+      "text": "Разрешаю с телефона — ход пошёл.",
+      "file": "03-tap.wav",
+      "duration": 2.77
+    },
+    {
+      "id": "04-result",
+      "text": "Тесты пошли. Ничего не потерялось.",
+      "file": "04-result.wav",
+      "duration": 2.77
+    },
+    {
+      "id": "05-cta",
+      "text": "AiPanel. Работа с Claude Code, opencode и Codex.",
+      "file": "05-cta.wav",
+      "duration": 4.68
+    }
+  ]
+}

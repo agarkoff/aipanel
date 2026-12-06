@@ -1,0 +1,17 @@
+{
+  "provider": "auto",
+  "voice": {
+    "eleven": "George",
+    "yandex": "filipp",
+    "sber": "Bys_24000",
+    "sapi": "Microsoft Pavel"
+  },
+  "speed": 1.1,
+  "lines": [
+    { "id": "01-hook", "text": "Ушёл за кофе, а агент ждёт ответа." },
+    { "id": "02-prompt", "text": "Разрешение ждёт в панели почти десять минут." },
+    { "id": "03-tap", "text": "Разрешаю с телефона — ход пошёл." },
+    { "id": "04-result", "text": "Тесты пошли. Ничего не потерялось." },
+    { "id": "05-cta", "text": "AiPanel. Работа с Claude Code, opencode и Codex." }
+  ]
+}

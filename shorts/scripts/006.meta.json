@@ -1,0 +1,9 @@
+{
+  "cards": { "hook": "hook-waits.png", "cta": "cta.png" },
+  "layout": { "titleY": 1250, "noteY": 1346, "resultY": 1440 },
+  "captions": {
+    "prompt": { "title": "Агент просит cargo test", "note": "сессия стоит и ждёт" },
+    "tap": { "title": "Разрешаю с телефона", "note": "одно нажатие — ход пошёл" },
+    "result": { "title": "Ход пошёл — тесты идут" }
+  }
+}

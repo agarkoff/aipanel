@@ -48,7 +48,7 @@ captions.
 | 2 | 1 | C | "The panel server takes 0.7 MB — less than this tab" | published |
 | 3 | 2 | B | Voice input: dictate a task from your phone, GigaAM runs on your machine | published |
 | 4 | 2 | B | Diffs in the feed: see what the agent changed without scrolling a terminal | published |
-| 5 | 3 | A | "Went to lunch, the agent hit a question" — the card waits in the browser | |
+| 5 | 3 | A | "Went to lunch, the agent hit a question" — the card waits in the browser | published |
 | 6 | 3 | B | Subagents as cards: tokens, time, their own feed over the session | |
 | 7 | 4 | B | Admin terminal without UAC: one confirmation, done | |
 | 8 | 4 | C | "One panel for three agents at once: Claude Code, opencode, Codex" | |
@@ -98,6 +98,19 @@ not boring — it is not *started*. The problem is the first two seconds, exactl
 What we do about it: keep the Short (it is the channel's only entry point and the only result for
 that search query), and re-shoot the opening beat for a new upload in three to four weeks, when the
 seed audience is new. Options for the hook are in `scripts/001-permission-metro.md`.
+
+Public counters on the channel's Shorts tab, 6 December 2026:
+
+| Short | Views |
+|---|---|
+| 005 — Diffs in the feed | 350 |
+| 004 — Voice input | 652 |
+| 003 — The number | 1.1K |
+| 002 — English cut of 001 | 13 |
+| 001 — Permission from the phone | 868 |
+
+The English cut is dead, the number Short is the only one past a thousand, and the newest Short is
+still inside its first day.
 
 ## 8. Pipeline (everything in git)
 
