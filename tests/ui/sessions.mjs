@@ -109,6 +109,15 @@ const stub = `
         save();
         this.emitAgents();
         return;
+      } else if (msg.t === 'delete') {
+        // Удаление убирает сессию из списка; ответ приходит уже после того, как
+        // панель запомнила номер команды, — как у настоящего агента.
+        sessions = sessions.filter((s) => s.key !== msg.session);
+        setTimeout(() => {
+          this.emit({ t: 'result', id: msg.id, ok: true });
+          this.emitAgents();
+        }, 0);
+        return;
       } else {
         return;
       }
@@ -1199,6 +1208,45 @@ try {
     JSON.stringify(openedChild) === JSON.stringify(['Родитель']) &&
       (await evaluate(`window.__state.collapsed.includes('claude:p')`)),
     openedChild,
+  );
+
+  // Удаление открытой сессии убирает и её ленту: под заголовком «Выберите
+  // сессию» переписка удалённой сессии оставаться не должна.
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('#sessions .session-row')]
+      .find((r) => r.querySelector('.name')?.textContent === 'Родитель');
+    row.querySelector('.session-toggle').click();
+  })()`);
+  await sleep(120);
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('#sessions .session-row')]
+      .find((r) => r.querySelector('.name')?.textContent === 'Копия');
+    row.querySelector('.session').click();
+  })()`);
+  await sleep(150);
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('#sessions .session-row')]
+      .find((r) => r.querySelector('.name')?.textContent === 'Копия');
+    row.querySelector('.session-delete').click();
+  })()`);
+  await sleep(80);
+  await evaluate(`document.getElementById('delete-ok').click()`);
+  await sleep(250);
+  const afterDelete = await evaluate(`(() => ({
+    viewing: document.getElementById('app').classList.contains('viewing'),
+    title: document.getElementById('title').textContent,
+    rows: [...document.querySelectorAll('#sessions .session-row .name')].map((n) => n.textContent),
+    feed: [...document.getElementById('feed').children].map((n) => n.id || n.className),
+    hash: location.hash,
+  }))()`);
+  check(
+    'удалённая сессия пропадает из списка и ленты',
+    !afterDelete.viewing &&
+      afterDelete.title === 'Выберите сессию' &&
+      !afterDelete.rows.includes('Копия') &&
+      JSON.stringify(afterDelete.feed) === JSON.stringify(['older']) &&
+      afterDelete.hash === '',
+    afterDelete,
   );
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
