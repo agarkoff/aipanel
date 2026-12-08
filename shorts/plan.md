@@ -121,6 +121,23 @@ Public counters on the channel's Shorts tab, 6 December 2026:
 The English cut is dead, the number Short is the only one past a thousand, and the newest Short is
 still inside its first day.
 
+Public counters on the channel's Shorts tab, 8 December 2026 (after 007's first four hours):
+
+| Short | Views |
+|---|---|
+| 006 — Permission waits in the panel | 1.2K |
+| 005 — Diffs in the feed | 1.1K |
+| 003 — The number | 1.0K |
+| 001 — Permission from the phone | 871 |
+| 004 — Voice input | 685 |
+| 007 — Not phone-only | 355 |
+| 002 — English cut | 15 |
+
+007 lost the first seconds harder than any other Short: **70.2% swiped away** against 53.6% on 001,
+while the body holds (62% average view). The opening card is the problem, not the topic. Three
+re-shoot hooks are prepared in `scripts/007-hooks.md`; the re-upload is planned for 8 January 2027
+with only the first beat changed.
+
 ## 8. Pipeline (everything in git)
 
 ```
