@@ -268,6 +268,13 @@ pub(crate) enum BrowserMsg {
     ListScroll {
         pos: ScrollPos,
     },
+    /// Запомнить ширину списка сессий. Списка нет ни у одной сессии, и он один
+    /// на всех агентов пользователя, поэтому ширина уходит всем им: диск есть
+    /// только у агентов, и после перезапуска сервера её должен отдать любой из
+    /// них. `width` 0 — ширина по умолчанию.
+    ListWidth {
+        width: u32,
+    },
     /// Закрепить сессию (`on`) или открепить её. Список хранится у агента.
     PinSession {
         agent: String,
@@ -1596,6 +1603,26 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             };
             inner.list_scroll.insert(owner.clone(), (ts, pos.clone()));
             inner.to_all_agents(&owner, &ServerMsg::ListScroll { pos, ts });
+        }
+        BrowserMsg::ListWidth { width } => {
+            let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
+                return;
+            };
+            // Ширина приходит из браузера: предел, чтобы файл состояния у агента
+            // не рос от случайного числа.
+            let width = width.min(aipanel_proto::MAX_LIST_WIDTH);
+            // Время ставит сервер: часы телефона и компьютера могут расходиться,
+            // а сравнивать значения будут и он, и агенты. Ширину применяем сразу:
+            // следующее обновление списка агентов иначе откатило бы нажатие до
+            // ответа агента.
+            let now = crate::unix_ms();
+            let ts = match inner.list_width.get(&owner) {
+                Some((was, _)) => now.max(was + 1),
+                None => now,
+            };
+            inner.list_width.insert(owner.clone(), (ts, width));
+            inner.broadcast_agents();
+            inner.to_all_agents(&owner, &ServerMsg::ListWidth { width, ts });
         }
         BrowserMsg::FilesStateSet {
             open,

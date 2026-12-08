@@ -459,6 +459,15 @@ impl Agent {
                     util::log(&format!("scroll: {e}"));
                 }
             }
+            ServerMsg::ListWidth { width, ts } => {
+                // Ширина списка одна на пользователя: пишем её в общий файл
+                // состояния и никому не пересылаем — остальные агенты получат
+                // её от сервера, если их значение оказалось старее.
+                let saved = self.liststate.lock().unwrap().set_width(width, ts);
+                if let Err(e) = saved {
+                    util::log(&format!("list width: {e}"));
+                }
+            }
             ServerMsg::SessionList => {
                 let _ = self.out.send(list_msg(&self.liststate));
             }
@@ -2019,6 +2028,19 @@ async fn session(agent: &Arc<Agent>, ws: Ws, rx: &mut mpsc::UnboundedReceiver<Ag
     if let Some((pos, ts)) = list_scroll {
         if sink
             .send(text_msg(&AgentMsg::ListScroll { pos, ts }))
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+    // Ширина списка сессий — тоже состояние агента: без неё после перезапуска
+    // сервера список стоял бы по умолчанию, хотя человек его растянул.
+    let list_width = agent.liststate.lock().unwrap().width();
+    if list_width.1 > 0 {
+        let (width, ts) = list_width;
+        if sink
+            .send(text_msg(&AgentMsg::ListWidth { width, ts }))
             .await
             .is_err()
         {

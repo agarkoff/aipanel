@@ -213,6 +213,11 @@ struct Inner {
     /// Хранится у агентов; сервер помнит последнее, чтобы отдать его браузеру,
     /// который только что открыл панель.
     list_scroll: HashMap<String, (i64, ScrollPos)>,
+    /// Ширина списка сессий по пользователям: (время записи, ширина). Список
+    /// показывает сессии всех агентов сразу, поэтому ширина у него одна, а
+    /// хранится у агентов — сервер помнит последнее значение, чтобы отдать его
+    /// браузеру и агентам после перезапуска.
+    list_width: HashMap<String, (i64, u32)>,
     /// (пользователь, агент, сессия), о которых устройствам уже отправлено
     /// уведомление: когда сессию откроют, эти плашки нужно убрать.
     notified: HashSet<(String, String, String)>,
@@ -263,7 +268,13 @@ impl Inner {
         let scroll = self.list_scroll.get(owner).map(|(ts, pos)| {
             json!({ "id": pos.id, "off": pos.off, "top": pos.top, "end": pos.end, "ts": ts })
         });
-        json!({ "t": "agents", "agents": agents, "scroll": scroll }).to_string()
+        // Ширина списка сессий: одна на пользователя, а не у каждого агента —
+        // сессии всех агентов видны в одном списке.
+        let list_width = self.list_width.get(owner).map_or(0, |(_, width)| *width);
+        json!({
+            "t": "agents", "agents": agents, "scroll": scroll, "list_width": list_width,
+        })
+        .to_string()
     }
 
     fn broadcast_agents(&self) {
@@ -2803,6 +2814,80 @@ mod tests {
             serde_json::from_str(&app.lock().agents_json("alice")).unwrap();
         assert_eq!(json["scroll"]["id"], "row:pc\nopencode:s1");
         assert_eq!(json["scroll"]["top"], 900.0);
+    }
+
+    #[test]
+    fn list_width_is_kept_for_all_agents_of_the_owner() {
+        let (a1, mut r1) = mpsc::channel::<ServerMsg>(4);
+        let (a2, mut r2) = mpsc::channel::<ServerMsg>(4);
+        let (btx, mut brx) = mpsc::channel::<String>(4);
+        let mut inner = Inner::default();
+        let mut first = entry();
+        first.tx = Some(a1);
+        let mut second = entry();
+        second.conn = 2;
+        second.tx = Some(a2);
+        inner.agents.insert(("alice".into(), "pc".into()), first);
+        inner.agents.insert(("alice".into(), "pc2".into()), second);
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(&app, 1, BrowserMsg::ListWidth { width: 420 });
+        // Список один на пользователя, поэтому ширина уходит всем его агентам:
+        // хранится она у них, а не на сервере.
+        for rx in [&mut r1, &mut r2] {
+            let ServerMsg::ListWidth { width, ts } = rx.try_recv().unwrap() else {
+                panic!("агенту ушла не ширина списка");
+            };
+            assert_eq!(width, 420);
+            assert!(ts > 0);
+        }
+        // Браузер видит ширину сразу: следующее обновление списка агентов её не
+        // откатит, а новый браузер получит её вместе со списком агентов.
+        let sent = brx.try_recv().expect("нет рассылки браузерам");
+        let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(json["list_width"], 420);
+        let json: serde_json::Value =
+            serde_json::from_str(&app.lock().agents_json("alice")).unwrap();
+        assert_eq!(json["list_width"], 420);
+
+        // Значение от агента принимается только свежее: старое ничего не меняет,
+        // а нулевая ширина (по умолчанию) возвращает список к исходному виду.
+        on_agent_msg(&app, "alice", "pc", AgentMsg::ListWidth { width: 300, ts: 1 });
+        let kept = app.lock().list_width["alice"];
+        assert_eq!(kept.1, 420);
+        // Агенту со старым значением сервер присылает свежее: иначе он так и
+        // отдавал бы своё после каждого перезапуска.
+        let ServerMsg::ListWidth { width, ts } = r1.try_recv().unwrap() else {
+            panic!("агенту ушла не ширина списка");
+        };
+        assert_eq!((width, ts), (420, kept.0));
+        let fresh = kept.0 + 1;
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::ListWidth {
+                width: 0,
+                ts: fresh,
+            },
+        );
+        let json: serde_json::Value =
+            serde_json::from_str(&app.lock().agents_json("alice")).unwrap();
+        assert_eq!(json["list_width"], 0);
     }
 
     #[test]

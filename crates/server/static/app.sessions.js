@@ -873,6 +873,121 @@ function renderSessions() {
 
 $('filter').addEventListener('input', renderSessions);
 
+// ------------------------------------------------------------ ширина списка
+
+// Список сессий — такая же панель, как файлы, Git и терминал: его ширину
+// тянут за правый край, стрелками на разделителе меняют с клавиатуры, двойной
+// щелчок возвращает ширину по умолчанию. Список один на пользователя (в нём
+// сессии всех агентов), поэтому ширину помнит агент (`list.json`), а сервер
+// сверяет время записи: своё значение не должно откатываться чужим.
+const LIST_MIN_WIDTH = 240;
+
+const listPanel = {
+  width: 0, // ширина списка; 0 — по умолчанию из стилей
+  dragging: false, // тянут правый край панели
+};
+
+// Ширина списка: 0 — по умолчанию из стилей. Сохранённая ширина не должна
+// оставить ленте меньше ~520 точек, а списку — места для строки сессии.
+function listWidthBounds() {
+  const max = Math.max(LIST_MIN_WIDTH, Math.min(640, window.innerWidth - 520));
+  return { min: LIST_MIN_WIDTH, max };
+}
+
+// Ширина колонки задаётся сетке приложения: список — её первая колонка. На
+// телефоне колонка одна, список там не показан, и своя ширина только мешала бы.
+function applyListWidth(width) {
+  const value = Number(width) > 0 ? Math.min(Math.round(Number(width)), 2000) : 0;
+  const phone = window.matchMedia('(max-width: 760px)').matches;
+  // Запомненная ширина не подрезается под узкое окно: на широком экране она
+  // должна вернуться. Под окно подрезается только то, что видно сейчас.
+  listPanel.width = value;
+  let shown = value;
+  if (shown) {
+    const { min, max } = listWidthBounds();
+    shown = Math.min(max, Math.max(min, shown));
+  }
+  $('app').style.gridTemplateColumns = shown && !phone ? `${shown}px 1fr` : '';
+  syncListSplit();
+}
+
+// Разделитель живёт на правом краю списка; на телефоне его нет — там и края нет.
+function syncListSplit() {
+  const split = $('sidebar-resize');
+  const phone = window.matchMedia('(max-width: 760px)').matches;
+  split.hidden = phone;
+  if (!phone) {
+    split.setAttribute(
+      'aria-valuenow',
+      String(Math.round($('sidebar').getBoundingClientRect().width)),
+    );
+  }
+}
+
+function setListWidth(width, save) {
+  const { min, max } = listWidthBounds();
+  listPanel.width = Math.round(Math.min(max, Math.max(min, width)));
+  $('app').style.gridTemplateColumns = `${listPanel.width}px 1fr`;
+  syncListSplit();
+  if (save) saveListWidth();
+}
+
+// Ширина уходит агенту нажатием, а не движением мыши: пока тянут край, ему
+// нечего сохранять. Сохранённое значение сервер рассылает сразу, поэтому
+// следующее обновление списка агентов его уже не откатит.
+function saveListWidth() {
+  send({ t: 'list_width', width: listPanel.width });
+}
+
+// Ширина из состояния агента. Пока край тянут, чужим значением его не
+// перебиваем.
+function applyListWidthAgents(width) {
+  if (listPanel.dragging) return;
+  applyListWidth(width);
+}
+
+// Ширина тянется мышью за правый край: тянем вправо — список шире.
+function startListResize(e) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  listPanel.dragging = true;
+  $('sidebar-resize').classList.add('dragging');
+  document.body.classList.add('list-resizing');
+  const startX = e.clientX;
+  const startWidth = $('sidebar').getBoundingClientRect().width;
+  const move = (ev) => setListWidth(startWidth + (ev.clientX - startX), false);
+  const done = () => {
+    listPanel.dragging = false;
+    $('sidebar-resize').classList.remove('dragging');
+    document.body.classList.remove('list-resizing');
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', done);
+    document.removeEventListener('pointercancel', done);
+    saveListWidth();
+  };
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', done);
+  document.addEventListener('pointercancel', done);
+}
+
+// С клавиатуры то же самое: стрелка вправо — шире, влево — уже.
+function onListResizeKey(e) {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+  e.preventDefault();
+  const width = $('sidebar').getBoundingClientRect().width;
+  setListWidth(width + (e.key === 'ArrowRight' ? 24 : -24), true);
+}
+
+$('sidebar-resize').addEventListener('pointerdown', startListResize);
+$('sidebar-resize').addEventListener('keydown', onListResizeKey);
+$('sidebar-resize').addEventListener('dblclick', () => {
+  applyListWidth(0);
+  saveListWidth();
+});
+// Окно стало уже или шире: сохранённая ширина не должна оставить ленте ноль
+// места, а на телефоне — мешать списку занять весь экран.
+window.addEventListener('resize', () => applyListWidth(listPanel.width));
+
 // ------------------------------------------------------------ место списка
 
 // Место прокрутки списка хранится у агента вместе с местом чтения лент

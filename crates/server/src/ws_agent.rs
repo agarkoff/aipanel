@@ -433,6 +433,25 @@ pub(crate) fn on_agent_msg(
             inner.list_scroll.insert(owner.to_owned(), (ts, pos));
             inner.broadcast_agents();
         }
+        AgentMsg::ListWidth { width, ts } => {
+            // Ширина списка — тот же случай, что и место прокрутки: она одна на
+            // пользователя и хранится у агентов. Значение от агента, который был
+            // не в сети, ничего не меняет, но свежее — заодно уходит браузерам.
+            let width = width.min(aipanel_proto::MAX_LIST_WIDTH);
+            let stale = inner
+                .list_width
+                .get(owner)
+                .is_some_and(|(was, _)| *was >= ts);
+            if !stale {
+                inner.list_width.insert(owner.to_owned(), (ts, width));
+                inner.broadcast_agents();
+            }
+            // Текущая ширина уходит всем агентам пользователя: у кого на диске
+            // значение старее, тот запишет себе это и после перезапуска сервера
+            // отдаст именно его.
+            let (ts, width) = inner.list_width[owner];
+            inner.to_all_agents(owner, &ServerMsg::ListWidth { width, ts });
+        }
         AgentMsg::Prompts {
             session,
             mut prompts,

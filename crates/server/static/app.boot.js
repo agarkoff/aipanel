@@ -278,6 +278,9 @@ function onMessage(msg) {
   } else if (msg.t === 'agents') {
     agents = msg.agents;
     noteListPlace(msg.scroll);
+    // Ширина списка — одна на пользователя и живёт у агентов: сервер отдаёт
+    // последнюю её копию сверху того же сообщения.
+    applyListWidthAgents(msg.list_width || 0);
     noteSessions(agents);
     refreshSearchAgents();
     renderSessions();

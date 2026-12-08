@@ -25,6 +25,14 @@ struct File {
     /// Ключи свёрнутых сессий-родителей: их копии в списке не показаны.
     #[serde(default)]
     collapsed: Vec<String>,
+    /// Ширина списка сессий в точках; 0 — по умолчанию. Список показывает
+    /// сессии всех агентов сразу, поэтому ширина у него одна на пользователя.
+    #[serde(default)]
+    width: u32,
+    /// Когда ширину записали, мс с эпохи Unix: по этому времени сервер и
+    /// агенты выбирают свежее значение, а не то, что пришло последним.
+    #[serde(default)]
+    width_ts: i64,
 }
 
 pub struct Store {
@@ -78,6 +86,27 @@ impl Store {
     /// Свёрнутые сессии-родители: их копии в списке не показаны.
     pub fn collapsed(&self) -> Vec<String> {
         self.load().collapsed
+    }
+
+    /// Ширина списка сессий и время её записи: `(0, 0)` — ширину ещё не
+    /// задавали. Ширина одна на пользователя, поэтому сервер сверяет время.
+    pub fn width(&self) -> (u32, i64) {
+        let file = self.load();
+        (file.width, file.width_ts)
+    }
+
+    /// Запоминает ширину списка. Значение старее записанного не перебивает его:
+    /// ширина одна на пользователя, а приходят её копии от нескольких агентов.
+    /// Возвращает `true`, если файл изменился.
+    pub fn set_width(&mut self, width: u32, ts: i64) -> Result<bool, String> {
+        let mut file = self.load();
+        if ts <= file.width_ts {
+            return Ok(false);
+        }
+        file.width = width.min(aipanel_proto::MAX_LIST_WIDTH);
+        file.width_ts = ts;
+        self.save(&file)?;
+        Ok(true)
     }
 
     /// Закрепляет сессию или открепляет её. Свежий закреп встаёт в начало:
@@ -180,6 +209,11 @@ fn merge(file: &mut File, theirs: File) {
             file.collapsed.push(session);
         }
     }
+    // Ширина одна на пользователя: у общего файла остаётся более свежая.
+    if theirs.width_ts > file.width_ts {
+        file.width = theirs.width.min(aipanel_proto::MAX_LIST_WIDTH);
+        file.width_ts = theirs.width_ts;
+    }
     file.pins.truncate(MAX_PINS);
     file.closed.truncate(MAX_CLOSED_PROJECTS);
     file.collapsed.truncate(MAX_COLLAPSED_SESSIONS);
@@ -239,6 +273,7 @@ mod tests {
                 pins: vec!["opencode:b".into(), "claude:a".into()],
                 closed: vec!["dir:d:\\work".into()],
                 collapsed: vec!["claude:p".into()],
+                ..Default::default()
             },
         );
         store.save(&file).unwrap();
@@ -322,6 +357,32 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(store.collapsed().len(), MAX_COLLAPSED_SESSIONS);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn keeps_the_newest_list_width() {
+        let path = tmp("width");
+        let mut store = Store::at(path.clone());
+        assert_eq!(store.width(), (0, 0));
+        // Ширина запоминается и переживает перезапуск.
+        assert!(store.set_width(420, 10).unwrap());
+        assert_eq!(Store::at(path.clone()).width(), (420, 10));
+        // Более старое значение не перебивает записанное: ширина одна на
+        // пользователя, а приходят её копии от нескольких агентов.
+        assert!(!store.set_width(300, 5).unwrap());
+        assert_eq!(store.width(), (420, 10));
+        // Свежее — перебивает, и более старое после него уже нет.
+        assert!(store.set_width(300, 20).unwrap());
+        assert_eq!(store.width(), (300, 20));
+        assert!(!store.set_width(360, 15).unwrap());
+        assert_eq!(store.width(), (300, 20));
+        // Мусор из чужого браузера не раздувает файл состояния.
+        assert!(store.set_width(u32::MAX, 30).unwrap());
+        assert_eq!(store.width(), (aipanel_proto::MAX_LIST_WIDTH, 30));
+        // Нулевая ширина — снова по умолчанию, но только со свежим временем.
+        assert!(store.set_width(0, 40).unwrap());
+        assert_eq!(store.width(), (0, 40));
         let _ = std::fs::remove_file(&path);
     }
 

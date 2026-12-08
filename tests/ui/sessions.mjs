@@ -69,6 +69,8 @@ const stub = `
   state.pins = state.pins || [];
   state.closed = state.closed || [];
   state.collapsed = state.collapsed || [];
+  // Ширина списка сессий: её тоже помнит агент, как и закрепы.
+  state.width = state.width || 0;
   const save = () => sessionStorage.setItem('aipanel-test-list', JSON.stringify(state));
   let sessions = [];
   class FakeSocket {
@@ -95,6 +97,8 @@ const stub = `
         state.collapsed = msg.on
           ? [...state.collapsed.filter((k) => k !== msg.session), msg.session]
           : state.collapsed.filter((k) => k !== msg.session);
+      } else if (msg.t === 'list_width') {
+        state.width = msg.width;
       } else if (msg.t === 'move') {
         // Переезд сессии в другой каталог: у настоящего opencode меняется её
         // location.directory, и следующий список приходит уже с новым местом.
@@ -116,6 +120,7 @@ const stub = `
     emitAgents() {
       this.emit({
         t: 'agents',
+        list_width: state.width,
         agents: [
           { name: 'pc', online: true, os: 'win', version: window.__agentVersion || '17.4.0', limits: window.__limits, sessions, pins: state.pins, closed: state.closed, collapsed: state.collapsed },
         ],
@@ -822,6 +827,73 @@ try {
   await sendList(sessions());
   await sleep(80);
 
+  // Ширину списка тянут за правый край — как у панели файлов и Git. Ширина
+  // одна на пользователя, поэтому её помнит агент, а сервер сверяет время.
+  const split = await evaluate(`(() => {
+    const s = document.getElementById('sidebar-resize');
+    const sidebar = document.getElementById('sidebar');
+    const r = s.getBoundingClientRect();
+    return {
+      hidden: s.hidden,
+      width: Math.round(r.width),
+      cursor: getComputedStyle(s).cursor,
+      edge: Math.round(r.left + r.width / 2 - sidebar.getBoundingClientRect().right),
+      before: Math.round(sidebar.getBoundingClientRect().width),
+    };
+  })()`);
+  check(
+    'правый край списка — разделитель ширины',
+    !split.hidden && split.width >= 5 && split.cursor === 'col-resize' && Math.abs(split.edge) <= 2,
+    split,
+  );
+
+  const widened = await evaluate(`(() => {
+    const s = document.getElementById('sidebar-resize');
+    const sidebar = document.getElementById('sidebar');
+    const r = s.getBoundingClientRect();
+    const before = Math.round(sidebar.getBoundingClientRect().width);
+    s.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: r.left + 3 }));
+    document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 63 }));
+    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    return { before, after: Math.round(sidebar.getBoundingClientRect().width) };
+  })()`);
+  check('ширина списка тянется мышью', widened.after - widened.before >= 50, widened);
+  check(
+    'новая ширина списка ушла агенту',
+    await evaluate(`window.__state.width === ${widened.after}`),
+    widened,
+  );
+
+  const restoredWidth = await evaluate(`(() => {
+    window.__state.width = 420;
+    window.__socket.emitAgents();
+    return Math.round(document.getElementById('sidebar').getBoundingClientRect().width);
+  })()`);
+  check('ширина списка из состояния агента применяется', restoredWidth === 420, restoredWidth);
+
+  const keyedWidth = await evaluate(`(() => {
+    const s = document.getElementById('sidebar-resize');
+    const sidebar = document.getElementById('sidebar');
+    const before = Math.round(sidebar.getBoundingClientRect().width);
+    s.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    return { before, after: Math.round(sidebar.getBoundingClientRect().width) };
+  })()`);
+  check('стрелка вправо расширяет список', keyedWidth.after === keyedWidth.before + 24, keyedWidth);
+
+  const resetWidth = await evaluate(`(() => {
+    document.getElementById('sidebar-resize').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    return {
+      columns: document.getElementById('app').style.gridTemplateColumns,
+      width: Math.round(document.getElementById('sidebar').getBoundingClientRect().width),
+      saved: window.__state.width,
+    };
+  })()`);
+  check(
+    'двойной щелчок возвращает ширину списка по умолчанию',
+    resetWidth.columns === '' && resetWidth.width === 340 && resetWidth.saved === 0,
+    resetWidth,
+  );
+
   // На телефоне перенос начинается долгим нажатием: обычное движение пальцем
   // по-прежнему прокручивает список, а горизонтальный жест удаляет строку.
   const touchBox = await evaluate(`(() => {
@@ -874,6 +946,10 @@ try {
     'на телефоне в кнопку закрепа легко попасть',
     touch.width >= 40 && touch.height >= 40 && touch.pinLeft >= touch.whenRight,
     touch,
+  );
+  check(
+    'на телефоне разделителя ширины списка нет',
+    await evaluate(`document.getElementById('sidebar-resize').hidden`),
   );
   await send('Emulation.setTouchEmulationEnabled', { enabled: false, maxTouchPoints: 1 });
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });

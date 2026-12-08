@@ -113,7 +113,39 @@ input, textarea, select {
   /* Шапка с версиями шире колонки: без этого список вылезал за правый край
      экрана, и отступы справа выглядели меньше, чем слева. */
   min-width: 0;
+  /* Разделитель ширины лежит поверх правого края колонки. */
+  position: relative;
 }
+/* Разделитель ширины списка: на правом краю панели, тянется мышью. Ширину
+   задаёт сетке приложения, поэтому линия стоит ровно на границе колонки. */
+.sidebar-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -4px;
+  z-index: 4;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sidebar-resize[hidden] { display: none; }
+.sidebar-resize::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: var(--line);
+}
+.sidebar-resize:hover::after,
+.sidebar-resize.dragging::after,
+.sidebar-resize:focus-visible::after {
+  width: 2px;
+  background: var(--accent);
+}
+.sidebar-resize:focus-visible { outline: none; }
+body.list-resizing { cursor: col-resize; user-select: none; }
 .sidebar header { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; }
 .sidebar header .link { margin-left: auto; }
 /* Колокольчик push-уведомлений этого устройства: стоит справа, перед «Выйти». */
@@ -3209,6 +3241,8 @@ button .icon { display: none; }
   .app.releases .sidebar { display: none; }
 
   .sidebar { border-right: 0; }
+  /* На телефоне список занимает весь экран: своего правого края у него нет. */
+  .sidebar-resize { display: none; }
   .sidebar header {
     padding: calc(10px + env(safe-area-inset-top)) 16px 8px;
     font-size: 18px;

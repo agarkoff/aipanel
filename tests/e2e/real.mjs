@@ -698,6 +698,39 @@ enabled = false
     pinnedText.slice(0, 200),
   );
 
+  // Ширина списка сессий: её тянут за правый край, и агент запоминает её в том
+  // же list.json — список стоит так же после перезагрузки и на другом устройстве.
+  const widthDrag = await evaluate(`(() => {
+    const s = document.getElementById('sidebar-resize');
+    const sidebar = document.getElementById('sidebar');
+    const r = s.getBoundingClientRect();
+    const before = Math.round(sidebar.getBoundingClientRect().width);
+    s.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: r.left + 3 }));
+    document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 83 }));
+    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    return { before, after: Math.round(sidebar.getBoundingClientRect().width) };
+  })()`);
+  check('список сессий расширяется за правый край', widthDrag.after - widthDrag.before >= 60, widthDrag);
+  let widthText = '';
+  for (let i = 0; i < 100 && !widthText.includes('width'); i++) {
+    widthText = fs.existsSync(listFile) ? fs.readFileSync(listFile, 'utf8') : '';
+    if (!widthText.includes('width')) await sleep(100);
+  }
+  check(
+    'агент записал ширину списка в свой каталог',
+    widthText.includes(`"width": ${widthDrag.after}`),
+    widthText.slice(0, 200),
+  );
+  await send('Page.reload', { ignoreCache: true });
+  check(
+    'ширина списка вернулась после перезагрузки',
+    await waitFor(
+      `Math.round(document.getElementById('sidebar').getBoundingClientRect().width) === ${widthDrag.after}`,
+      15000,
+    ),
+    await evaluate(`Math.round(document.getElementById('sidebar').getBoundingClientRect().width)`),
+  );
+
   // Файлы проекта: дерево читает агент на машине сессии, файл открывается
   // вкладкой с номерами строк, а закреп панели агент запоминает в files.json.
   await evaluate(`(() => { document.getElementById('files-btn').click(); return true; })()`);
