@@ -116,8 +116,9 @@ input, textarea, select {
   /* Разделитель ширины лежит поверх правого края колонки. */
   position: relative;
 }
-/* Разделитель ширины списка: на правом краю панели, тянется мышью. Ширину
-   задаёт сетке приложения, поэтому линия стоит ровно на границе колонки. */
+/* Разделитель ширины списка: на правом краю панели, тянется мышью. Своей
+   линии у него нет — границу колонки уже рисует border-right панели: подсветка
+   в цвет акцента на краю окна выглядела бы яркой полосой во всю высоту. */
 .sidebar-resize {
   position: absolute;
   top: 0;
@@ -129,21 +130,6 @@ input, textarea, select {
   touch-action: none;
 }
 .sidebar-resize[hidden] { display: none; }
-.sidebar-resize::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 4px;
-  width: 1px;
-  background: var(--line);
-}
-.sidebar-resize:hover::after,
-.sidebar-resize.dragging::after,
-.sidebar-resize:focus-visible::after {
-  width: 2px;
-  background: var(--accent);
-}
 .sidebar-resize:focus-visible { outline: none; }
 body.list-resizing { cursor: col-resize; user-select: none; }
 .sidebar header { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; }

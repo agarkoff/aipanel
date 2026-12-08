@@ -847,6 +847,19 @@ try {
     split,
   );
 
+  // Край панели остаётся обычной границей: подсветки в цвет акцента нет ни при
+  // наведении, ни в фокусе, ни во время перетаскивания — иначе это яркая полоса
+  // во всю высоту окна.
+  const stripe = await evaluate(`(() => {
+    const s = document.getElementById('sidebar-resize');
+    s.focus();
+    const after = getComputedStyle(s, '::after');
+    const line = { content: after.content, background: after.backgroundColor };
+    s.blur();
+    return line;
+  })()`);
+  check('край списка не подсвечивается синей полосой', stripe.content === 'none', stripe);
+
   const widened = await evaluate(`(() => {
     const s = document.getElementById('sidebar-resize');
     const sidebar = document.getElementById('sidebar');

@@ -951,14 +951,12 @@ function startListResize(e) {
   if (e.button !== 0) return;
   e.preventDefault();
   listPanel.dragging = true;
-  $('sidebar-resize').classList.add('dragging');
   document.body.classList.add('list-resizing');
   const startX = e.clientX;
   const startWidth = $('sidebar').getBoundingClientRect().width;
   const move = (ev) => setListWidth(startWidth + (ev.clientX - startX), false);
   const done = () => {
     listPanel.dragging = false;
-    $('sidebar-resize').classList.remove('dragging');
     document.body.classList.remove('list-resizing');
     document.removeEventListener('pointermove', move);
     document.removeEventListener('pointerup', done);
