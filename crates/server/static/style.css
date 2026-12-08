@@ -440,28 +440,25 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   background: var(--accent);
 }
 .swipe-action.delete { background: var(--wait); }
+/* Кнопки строки: кружок меньше на пятую часть, а зона нажатия прежняя.
+   Фон рисуется только внутри полей, поэтому значок по-прежнему центруется
+   в круглом фоне. */
 .session-close,
 .session-delete {
   display: none;
   position: absolute;
-  top: 50%;
-  right: 8px;
   z-index: 2;
-  transform: translateY(-50%);
   width: 24px;
   height: 24px;
-  padding: 0;
+  padding: 2.4px;
   align-items: center;
   justify-content: center;
   border: 0;
   border-radius: 50%;
-  background: transparent;
-  color: var(--muted);
+  background-clip: content-box;
   opacity: 0;
   pointer-events: none;
 }
-/* Ближе к тексту — закрытие консоли, у края — удаление. */
-.session-close { right: 40px; color: var(--accent); }
 /* Закрепление сессии: строка не участвует в общей сортировке и всегда сверху. */
 .session-pin {
   position: absolute;
@@ -474,32 +471,55 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   justify-content: center;
   width: 24px;
   height: 24px;
-  padding: 0;
+  padding: 2.4px;
   border: 0;
   border-radius: 50%;
   background: transparent;
+  background-clip: content-box;
   color: var(--muted);
   opacity: 0;
   pointer-events: none;
 }
 .session-pin.on { opacity: .9; pointer-events: auto; color: var(--accent); }
-.session-pin:hover { background: var(--tool); opacity: 1; }
+.session-pin:hover { background-color: var(--tool); opacity: 1; }
+/* Компьютер: действия живут во второй строке — там, где у строки пусто.
+   Первой строке место под них больше не нужно, название влезает целиком. */
 @media (hover: hover) and (pointer: fine) {
+  .session { padding-right: 14px; }
+  /* Место под три кнопки отведено всегда: подпись не дёргается при наведении. */
+  .session .meta { padding-right: 88px; }
   .session-close,
-  .session-delete { display: flex; }
+  .session-delete,
+  .session-pin {
+    display: flex;
+    top: auto;
+    bottom: 3px;
+    transform: none;
+  }
+  /* Слева направо: закрепить, закрыть, удалить. Закрытие консоли — рабочее
+     действие, оно выделено синим; удаление — крайнее справа и красное. */
+  .session-pin { right: 62px; }
+  .session-close { right: 32px; background-color: var(--accent); color: #fff; }
+  .session-delete { right: 2px; background-color: var(--wait); color: #fff; }
+  /* Значок в кружке того же размера, что и у закрепа: без фона он не должен
+     выглядеть крупнее соседних. */
+  .session-close svg,
+  .session-delete svg,
+  .session-pin svg { width: 12px; height: 12px; }
+  /* У сессии без консоли закрывать нечего. */
+  .session-close[hidden] { display: none; }
   .session-row:hover .session-close,
   .session-row:hover .session-delete,
   .session-close:focus-visible,
   .session-delete:focus-visible { opacity: 1; pointer-events: auto; }
   .session-row:hover .session-pin,
   .session-pin:focus-visible { opacity: .6; pointer-events: auto; }
-  /* Три кнопки справа не должны наезжать на время и название. */
-  .session { padding-right: 96px; }
+  .session-close:hover,
+  .session-delete:hover { filter: brightness(1.12); }
 }
 /* На телефоне наведения нет: закреп видно всегда, а кнопки консоли и удаления
-   живут в свайпе. */
-/* На телефоне наведения нет: закреп видно всегда, а зона нажатия — под палец
-   (44×44 при строке 60 px), сам значок остаётся прежним. */
+   живут в свайпе. Зона нажатия — под палец (44×44 при строке 60 px), сам
+   значок остаётся прежним. */
 @media (hover: none) {
   .session-pin {
     /* Тот же отступ от кромки, что и у текста строки: значок не липнет к краю. */
@@ -511,13 +531,11 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   }
   .session-pin svg { width: 18px; height: 18px; }
   .session-pin.on { opacity: 1; }
-  .session-pin:active { background: var(--tool); opacity: 1; }
+  .session-pin:active { background-color: var(--tool); opacity: 1; }
   /* 8 кромка + 44 кнопка + 8 зазор: время не заходит под зону нажатия и не
      прижимается к правой кромке. */
   .session { padding-right: 60px; }
 }
-.session-delete:hover { background: var(--wait); color: #fff; }
-.session-close:hover { background: var(--accent); color: #fff; }
 .session .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Название открытой сессии правится нажатием: подчёркивание по наведению
    показывает, что строка ведёт себя как поле, а не как остальная строка. */
@@ -3402,12 +3420,6 @@ button .icon { display: none; }
     padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
     border-top: 1px solid var(--line);
   }
-}
-
-/* Узкое окно с мышью: кнопки строки видны, поэтому текст не должен под них
-   заходить — правило выше рассчитано на телефон без наведения. */
-@media (max-width: 760px) and (hover: hover) and (pointer: fine) {
-  .session { padding-right: 96px; }
 }
 
 /* Дерево копий: строка-копия отступает вправо, у родителя — стрелка. */

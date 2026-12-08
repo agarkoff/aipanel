@@ -388,15 +388,35 @@ try {
   );
   await evaluate(`document.getElementById('launch').close()`);
 
-  // Кнопки закрепа, закрытия и удаления нарисованы поверх строки: текст не
-  // должен под них заходить.
+  // Кнопки закрепа, закрытия и удаления стоят во второй строке: время первой
+  // строки не должно под них заходить, а сами кнопки идут по порядку.
   const layout = await evaluate(`(() => {
     const row = document.querySelector('#sessions .session-row');
     const when = row.querySelector('.when').getBoundingClientRect();
     const pin = row.querySelector('.session-pin').getBoundingClientRect();
-    return { whenRight: Math.round(when.right), pinLeft: Math.round(pin.left) };
+    const close = row.querySelector('.session-close').getBoundingClientRect();
+    const del = row.querySelector('.session-delete').getBoundingClientRect();
+    const meta = row.querySelector('.meta').getBoundingClientRect();
+    const metaPad = parseFloat(getComputedStyle(row.querySelector('.meta')).paddingRight);
+    const order = [...row.children].map((n) => n.className);
+    return {
+      whenBottom: Math.round(when.bottom),
+      pinTop: Math.round(pin.top),
+      pinRight: Math.round(pin.right),
+      closeLeft: Math.round(close.left),
+      delLeft: Math.round(del.left),
+      metaTextRight: Math.round(meta.right - metaPad),
+      pinLeft: Math.round(pin.left),
+      order,
+    };
   })()`);
-  check('время сессии не заходит под кнопку закрепа', layout.whenRight <= layout.pinLeft, layout);
+  check('время сессии выше кнопок второй строки', layout.whenBottom <= layout.pinTop, layout);
+  check(
+    'кнопки строки идут по порядку: закрепить, закрыть, удалить',
+    layout.pinRight <= layout.closeLeft && layout.pinRight <= layout.delLeft && layout.closeLeft < layout.delLeft,
+    layout,
+  );
+  check('подпись строки не заходит под кнопки', layout.metaTextRight <= layout.pinLeft, layout);
 
   // Длинный проект: сразу видно только пять строк, под ними — невысокая строка
   // с шевроном вниз. Она догружает следующую пятёрку, поиск показывает все

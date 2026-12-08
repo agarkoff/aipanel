@@ -654,7 +654,7 @@ function rowEntry(agent, session, inProject, tree) {
       entry.action = el('span', 'swipe-action');
       entry.action.setAttribute('aria-hidden', 'true');
 
-      // На компьютере консоль закрывает кнопка рядом с крестиком, на телефоне — свайп.
+      // На компьютере консоль закрывает кнопка во второй строке, на телефоне — свайп.
       // У закрытой сессии закрывать нечего: кнопки нет, а свайп сразу ведёт к удалению.
       entry.stop = el('button', 'session-close');
       entry.stop.type = 'button';
@@ -691,7 +691,9 @@ function rowEntry(agent, session, inProject, tree) {
         togglePin(entry.agentName, entry.key);
       });
 
-      entry.node.append(entry.action, entry.toggle, entry.btn, entry.del, entry.stop, entry.pin);
+      // На компьютере кнопки строки стоят во второй строке слева направо:
+      // закрепить, закрыть, удалить — порядок и есть порядок в разметке.
+      entry.node.append(entry.action, entry.toggle, entry.btn, entry.pin, entry.stop, entry.del);
       attachSwipe(entry.node, entry.btn, entry.action, {
         get closable() {
           return !!entry.session && entry.session.live;
