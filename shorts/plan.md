@@ -49,7 +49,7 @@ captions.
 | 3 | 2 | B | Voice input: dictate a task from your phone, GigaAM runs on your machine | published |
 | 4 | 2 | B | Diffs in the feed: see what the agent changed without scrolling a terminal | published |
 | 5 | 3 | A | "Went to lunch, the agent hit a question" — the card waits in the browser | published |
-| 5a | 3 | B | "Not phone-only": the same session full-width on a monitor — sessions, feed and files at once | planned 7 Dec |
+| 5a | 3 | B | "Not phone-only": the same session full-width on a monitor — sessions, feed and files at once | published |
 | 6 | 3 | B | Subagents as cards: tokens, time, their own feed over the session | |
 | 7 | 4 | B | Admin terminal without UAC: one confirmation, done | |
 | 8 | 4 | C | "One panel for three agents at once: Claude Code, opencode, Codex" | |
@@ -63,7 +63,8 @@ captions.
 layout. Someone who does not know the product can read that as "a phone-only panel" and skip it.
 5a is the counterpoint: open on a desktop monitor (≥1200 px, where the files panel pins next to the
 feed), show the session list, the feed and a diff at once, then cut to the same session on the
-phone — one session, two screens. Script: `scripts/007-desktop.md`.
+phone — one session, two screens. Script: `scripts/007-desktop.md`. Published 8 December 2026:
+https://www.youtube.com/shorts/y8VWAgnC0DM
 
 ## 5. Packaging every Short
 

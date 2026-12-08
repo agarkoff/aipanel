@@ -1,0 +1,37 @@
+{
+  "provider": "eleven",
+  "voice": "George",
+  "total": 17.94,
+  "lines": [
+    {
+      "id": "01-hook",
+      "text": "Панель — не только для телефона.",
+      "file": "01-hook.wav",
+      "duration": 2.43
+    },
+    {
+      "id": "02-desktop",
+      "text": "На мониторе — та же сессия во всю ширину экрана.",
+      "file": "02-desktop.wav",
+      "duration": 3.97
+    },
+    {
+      "id": "03-diff",
+      "text": "Тот же дифф: видно, что добавил и что убрал.",
+      "file": "03-diff.wav",
+      "duration": 3.71
+    },
+    {
+      "id": "04-phone",
+      "text": "А с телефона — когда уходишь из-за стола.",
+      "file": "04-phone.wav",
+      "duration": 3
+    },
+    {
+      "id": "05-cta",
+      "text": "AiPanel. Панель к Claude Code, opencode и Codex.",
+      "file": "05-cta.wav",
+      "duration": 4.83
+    }
+  ]
+}

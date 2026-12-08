@@ -1,0 +1,14 @@
+{
+  "cards": { "hook": "hook-desktop.png", "cta": "cta-desktop.png" },
+  "layout": {
+    "desktopTitleY": 1370,
+    "desktopNoteY": 1475,
+    "phoneTitleY": 1590,
+    "phoneNoteY": 1686
+  },
+  "captions": {
+    "desktop": { "title": "На мониторе — всё сразу", "note": "сессии, лента и дифф" },
+    "diff": { "title": "Тот же дифф, только шире", "note": "что добавил, что убрал" },
+    "phone": { "title": "С телефона — когда уходишь", "note": "та же сессия" }
+  }
+}
