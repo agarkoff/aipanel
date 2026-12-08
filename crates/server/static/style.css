@@ -498,7 +498,9 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   }
   /* Слева направо: закрепить, закрыть, удалить. Закрытие консоли — рабочее
      действие, оно выделено синим; удаление — крайнее справа и красное. */
-  .session-pin { right: 62px; }
+  /* Скрепка — и метка состояния, и кнопка: она видна всегда и тихо. Наведение
+     на строку её не трогает, отзывается только своё место — курсор на ней. */
+  .session-pin { right: 62px; opacity: .35; pointer-events: auto; }
   .session-close { right: 32px; background-color: var(--accent); color: #fff; }
   .session-delete { right: 2px; background-color: var(--wait); color: #fff; }
   /* Значок в кружке того же размера, что и у закрепа: без фона он не должен
@@ -512,8 +514,6 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   .session-row:hover .session-delete,
   .session-close:focus-visible,
   .session-delete:focus-visible { opacity: 1; pointer-events: auto; }
-  .session-row:hover .session-pin,
-  .session-pin:focus-visible { opacity: .6; pointer-events: auto; }
   .session-close:hover,
   .session-delete:hover { filter: brightness(1.12); }
 }
@@ -1005,6 +1005,96 @@ body.list-resizing { cursor: col-resize; user-select: none; }
 .pin-title { flex: none; color: var(--accent); font-size: 12px; font-weight: 600; }
 .pin-preview { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .pin-count { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
+
+/* Список сообщений: одна строка в левом верхнем углу ленты, под закрепом. По
+   наведению под ней раскрывается выпадающий список своих сообщений и ответов
+   агента. Свёрнутая полоса стоит в потоке — своей строкой над лентой, поэтому
+   сообщений не перекрывает; список висит над лентой и её ширину не отнимает. */
+.feed-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.feed-body > .feed { min-width: 0; }
+.msg-nav {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  align-self: flex-start;
+  /* Значок полосы встаёт на одну вертикаль со значками закрепа и шапки. */
+  margin: 6px 0 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .06);
+}
+.msg-nav[hidden] { display: none; }
+.msg-nav-head { display: flex; align-items: center; gap: 2px; padding: 2px 3px 2px 4px; }
+.msg-nav-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+.msg-nav-toggle:hover { color: var(--text); background: var(--bg); }
+.msg-nav-icon { flex: none; width: 14px; height: 14px; }
+.msg-nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.msg-nav-count { margin-left: 2px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.msg-nav-pin {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+}
+.msg-nav-pin:hover { color: var(--text); background: var(--bg); }
+/* Закреплённый список живёт открытым: кнопка выглядит нажатой. */
+.msg-nav-pin[aria-pressed="true"] { color: var(--accent); }
+.msg-nav-pin svg { width: 14px; height: 14px; }
+/* Раскрытый список — выпадающая панель под полосой: своя рамка и тень, высота
+   не больше трети ленты (её ставит размер из скрипта). */
+.msg-nav-list { display: none; }
+.msg-nav.open .msg-nav-list {
+  display: block;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 4px 5px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .18);
+}
+.msg-nav-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+}
+.msg-nav-row:hover { background: var(--bg); }
+.msg-nav-row.active { background: var(--select); }
+.msg-nav-mark { flex: none; width: 36px; color: var(--muted); font-size: 10.5px; }
+.msg-nav-row.user .msg-nav-mark { color: var(--accent); }
+.msg-nav-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-nav-empty { padding: 6px; color: var(--muted); font-size: 12px; }
 
 .feed-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* Лента и файл делят одну полосу вкладок, поэтому обёрнуты вместе. Обёртка —
@@ -1577,6 +1667,7 @@ body.files-resizing { cursor: col-resize; user-select: none; }
 /* Открытый файл занимает место ленты, а закреплённая панель остаётся
    колонкой справа: лента скрыта, вкладки и дерево делят ширину. */
 .feed-wrap.file-open #feed { display: none; }
+.feed-wrap.file-open .msg-nav { display: none; }
 .feed-wrap.file-open .to-end { display: none; }
 .app.file-open .pin { display: none; }
 /* Панель выехала поверх ленты: закреп сообщения ведёт в скрытую ленту. */

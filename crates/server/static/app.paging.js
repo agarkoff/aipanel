@@ -113,6 +113,7 @@ function applyOlder(msg) {
   pinIdx = pinned ? list.indexOf(pinned) : list.length - 1;
   updateOlder();
   syncPin();
+  syncMessageNav();
   updateToEnd();
   // Продолжение нажатия на самый старый закреп: догруженное могло принести
   // предыдущее своё сообщение.
@@ -274,6 +275,241 @@ $('pin').addEventListener('click', () => {
   }
   jumpToPin();
 });
+
+// ------------------------------------------------------------ список сообщений
+
+// Полоса в левом верхнем углу ленты: под закрепом и левее сообщений. Свёрнутая
+// занимает одну строку, по наведению раскрывается списком своих сообщений и
+// ответов агента, нажатие на строку везёт ленту к выбранному сообщению.
+// Список собирается из ленты, а не из данных агента: в нём ровно то, что уже
+// показано, и ни одного сообщения, к которому некуда перейти.
+const MSG_NAV_ROLE = { user: 'Вы', assistant: 'Агент' };
+const MSG_NAV_HOVER = window.matchMedia('(hover: hover)');
+
+let msgNavOpen = false;
+let msgNavPinned = false;
+let msgNavHover = false;
+let msgNavTimer = null;
+let msgNavHoverTimer = null;
+let msgNavActive = '';
+
+// Только свои сообщения и ответы агента: вызовы инструментов и размышления —
+// не то, к чему возвращаются списком.
+function navMessages() {
+  return [...$('feed').querySelectorAll('.item.text.user, .item.text.assistant')];
+}
+
+// Какое сообщение стоит у верхней кромки ленты — та же логика, что у закрепа:
+// у самого низа это последнее, выше — ближайшее к кромке.
+function currentMsgId() {
+  const list = navMessages();
+  if (!list.length) return '';
+  if (nearEnd()) return list[list.length - 1].dataset.id || '';
+  const edge = $('feed').getBoundingClientRect().top + 1;
+  let id = list[0].dataset.id || '';
+  for (const node of list) {
+    if (node.getBoundingClientRect().top <= edge) id = node.dataset.id || '';
+    else break;
+  }
+  return id;
+}
+
+function markMsgNav() {
+  for (const row of $('msg-nav-list').children) {
+    row.classList.toggle('active', msgNavOpen && row.dataset.id === msgNavActive);
+  }
+}
+
+// Подсказка строки: начало сообщения, но не всё сообщение — иначе подсказка
+// закрывала бы собой ленту.
+function navTitle(text) {
+  return text.length > 300 ? `${text.slice(0, 300).trimEnd()}…` : text;
+}
+
+function navRow(node) {
+  const role = node.classList.contains('user') ? 'user' : 'assistant';
+  const text = messageText(node);
+  const row = el('button', `msg-nav-row ${role}`);
+  row.type = 'button';
+  row.dataset.id = node.dataset.id || '';
+  row.title = navTitle(text);
+  row.append(el('span', 'msg-nav-mark', MSG_NAV_ROLE[role]), el('span', 'msg-nav-text', text || '…'));
+  row.addEventListener('click', () => {
+    // Узел ищем по id: пока список открыт, лента могла заменить элемент.
+    const target = nodes.get(row.dataset.id);
+    if (!target) {
+      buildMsgNav();
+      return;
+    }
+    jumpToNode(target);
+    msgNavActive = row.dataset.id;
+    markMsgNav();
+    // Список не должен закрывать сообщение, к которому только что перешли.
+    if (!msgNavPinned) setMsgNavOpen(false);
+  });
+  return row;
+}
+
+function buildMsgNav() {
+  clearTimeout(msgNavTimer);
+  msgNavTimer = null;
+  const list = $('msg-nav-list');
+  const items = navMessages();
+  if (!items.length) {
+    list.replaceChildren(el('div', 'msg-nav-empty', 'Сообщений пока нет.'));
+    return;
+  }
+  const rows = [...list.children];
+  const same =
+    rows.length === items.length &&
+    rows.every((row, i) => row.classList.contains('msg-nav-row') && row.dataset.id === (items[i].dataset.id || ''));
+  if (same) {
+    // Лента дописывает текст в уже показанные сообщения: меняем подписи на
+    // месте, иначе прокрутка списка под мышью сбивалась бы на каждом куске.
+    items.forEach((node, i) => {
+      const text = messageText(node);
+      const span = rows[i].querySelector('.msg-nav-text');
+      if (span && span.textContent !== (text || '…')) span.textContent = text || '…';
+      const hint = navTitle(text);
+      if (rows[i].title !== hint) rows[i].title = hint;
+    });
+  } else {
+    const at = list.scrollTop;
+    list.replaceChildren(...items.map(navRow));
+    list.scrollTop = at;
+  }
+  markMsgNav();
+}
+
+// Открытый список показывает, где человек сейчас: его сообщение — в поле
+// зрения списка, а не за прокруткой. При обновлении ленты не повторяем: список
+// уехал бы под мышью.
+function revealMsgNav() {
+  const row = [...$('msg-nav-list').children].find((r) => r.dataset.id === msgNavActive);
+  if (row) row.scrollIntoView({ block: 'center' });
+}
+
+// Размер списка считаем от самой ленты: справа может стоять панель файлов, и
+// окно тут не мера. Высота — не больше трети ленты, ширина — по колонке.
+function sizeMsgNav() {
+  const feed = $('feed');
+  const list = $('msg-nav-list');
+  list.style.width = `${Math.max(160, Math.min(320, feed.clientWidth - 20))}px`;
+  list.style.maxHeight = `${Math.max(120, Math.round(feed.clientHeight / 3))}px`;
+}
+
+function setMsgNavOpen(open) {
+  const nav = $('msg-nav');
+  open = open && !nav.hidden;
+  if (open === msgNavOpen) return;
+  msgNavOpen = open;
+  nav.classList.toggle('open', open);
+  $('msg-nav-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) {
+    msgNavActive = currentMsgId();
+    sizeMsgNav();
+    buildMsgNav();
+    revealMsgNav();
+  } else {
+    clearTimeout(msgNavTimer);
+    msgNavTimer = null;
+  }
+}
+
+// Лента стала другой ширины или высоты (панель файлов, поворот телефона) —
+// список под полосой должен уместиться так же.
+window.addEventListener('resize', sizeMsgNav);
+
+function syncMsgNavOpen() {
+  setMsgNavOpen(msgNavHover || msgNavPinned);
+}
+
+// Лента изменилась: счётчик обновляем сразу, а открытый список — с задержкой,
+// чтобы поток текста не пересобирал его на каждый кусок ответа.
+function syncMessageNav() {
+  const count = navMessages().length;
+  $('msg-nav').hidden = count === 0;
+  $('msg-nav-count').textContent = count ? String(count) : '';
+  if (!count) {
+    msgNavActive = '';
+    if (msgNavOpen) setMsgNavOpen(false);
+    return;
+  }
+  if (!msgNavOpen) return;
+  clearTimeout(msgNavTimer);
+  msgNavTimer = setTimeout(buildMsgNav, 250);
+}
+
+// Пока список открыт, подсветка и прокрутка списка идут за лентой.
+function followMsgNav() {
+  if (!msgNavOpen) return;
+  const id = currentMsgId();
+  if (id === msgNavActive) return;
+  msgNavActive = id;
+  markMsgNav();
+  const row = [...$('msg-nav-list').children].find((r) => r.dataset.id === id);
+  if (row) row.scrollIntoView({ block: 'nearest' });
+}
+
+const msgNav = $('msg-nav');
+msgNav.addEventListener('pointerenter', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  // Небольшая задержка: мышь, проезжающая через угол ленты, не должна
+  // раскрывать список поверх сообщений.
+  clearTimeout(msgNavHoverTimer);
+  msgNavHoverTimer = setTimeout(() => {
+    msgNavHover = true;
+    syncMsgNavOpen();
+  }, 120);
+});
+msgNav.addEventListener('pointerleave', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  clearTimeout(msgNavHoverTimer);
+  msgNavHover = false;
+  if (!msgNavPinned) syncMsgNavOpen();
+});
+// Где нет мыши (телефон, клавиатура), список открывает нажатие на подпись.
+$('msg-nav-toggle').addEventListener('click', () => {
+  if (MSG_NAV_HOVER.matches && msgNavHover) return;
+  setMsgNavOpen(!msgNavOpen);
+});
+msgNav.addEventListener('focusin', () => setMsgNavOpen(true));
+msgNav.addEventListener('focusout', () => {
+  requestAnimationFrame(() => {
+    if (msgNav.contains(document.activeElement)) return;
+    msgNavHover = false;
+    syncMsgNavOpen();
+  });
+});
+$('msg-nav-pin').addEventListener('click', () => {
+  msgNavPinned = !msgNavPinned;
+  const pin = $('msg-nav-pin');
+  pin.setAttribute('aria-pressed', msgNavPinned ? 'true' : 'false');
+  pin.setAttribute('aria-label', msgNavPinned ? 'Открепить список' : 'Закрепить список');
+  pin.title = msgNavPinned ? 'Открепить список' : 'Закрепить список';
+  syncMsgNavOpen();
+});
+msgNav.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  msgNavPinned = false;
+  $('msg-nav-pin').setAttribute('aria-pressed', 'false');
+  $('msg-nav-pin').setAttribute('aria-label', 'Закрепить список');
+  $('msg-nav-pin').title = 'Закрепить список';
+  msgNavHover = false;
+  setMsgNavOpen(false);
+  $('msg-nav-toggle').focus();
+});
+// Нажатие мимо открытого списка закрывает его: на телефоне наведения нет, и
+// без этого список остался бы поверх ленты.
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (!msgNavOpen || msgNavPinned || msgNav.contains(e.target)) return;
+    msgNavHover = false;
+    setMsgNavOpen(false);
+  },
+  true,
+);
 
 function nearEnd() {
   const feed = $('feed');
@@ -471,6 +707,7 @@ $('feed').addEventListener(
     // вверх, чтобы перечитать, — и новый текст больше её не тянет.
     followEnd = placeAtEnd();
     followPin();
+    followMsgNav();
     askOlderAtTop();
     noteFeedPlace();
   },
