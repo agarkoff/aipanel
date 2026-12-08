@@ -429,6 +429,9 @@ function checkPendingLaunch() {
       pendingLaunch = null;
       setHint('');
       select(agent.name, hit.key);
+      // Сессию создали, чтобы сразу в ней писать: курсор — в поле ввода, как при
+      // открытии строки из списка.
+      focusComposer();
       return;
     }
   }
