@@ -1,0 +1,9 @@
+{
+  "cards": { "hook": "hook-subagents.png", "cta": "cta.png" },
+  "layout": { "titleY": 1400, "noteY": 1496, "resultY": 1400 },
+  "captions": {
+    "prompt": { "title": "Три подагента — три карточки", "note": "кто идёт, кто готов" },
+    "tap": { "title": "Своя лента поверх сессии", "note": "сессия остаётся на месте" },
+    "result": { "title": "Время и токены — на карточке" }
+  }
+}

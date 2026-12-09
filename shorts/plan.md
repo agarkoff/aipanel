@@ -50,7 +50,7 @@ captions.
 | 4 | 2 | B | Diffs in the feed: see what the agent changed without scrolling a terminal | published |
 | 5 | 3 | A | "Went to lunch, the agent hit a question" — the card waits in the browser | published |
 | 5a | 3 | B | "Not phone-only": the same session full-width on a monitor — sessions, feed and files at once | published |
-| 6 | 3 | B | Subagents as cards: tokens, time, their own feed over the session | |
+| 6 | 3 | B | Subagents as cards: tokens, time, their own feed over the session | published |
 | 7 | 4 | B | Admin terminal without UAC: one confirmation, done | |
 | 8 | 4 | C | "One panel for three agents at once: Claude Code, opencode, Codex" | |
 | 9 | 5 | B | Git of all branches in the browser: graph, commits, patches | |
@@ -65,6 +65,12 @@ layout. Someone who does not know the product can read that as "a phone-only pan
 feed), show the session list, the feed and a diff at once, then cut to the same session on the
 phone — one session, two screens. Script: `scripts/007-desktop.md`. Published 8 December 2026:
 https://www.youtube.com/shorts/y8VWAgnC0DM
+
+**Why 6 (subagents).** Terminal output merges all subagents into one stream: you cannot tell which
+one is still running, how long it has been going or where its tokens went. The Short shows the feed
+with three cards (`running` / `done`, elapsed time, `↑`/`↓` tokens) and opens one subagent's own feed
+over the session, so the session itself stays in place. Script: `scripts/008-subagents.md`.
+Published 9 December 2026: https://www.youtube.com/shorts/CNjAZYDaOgY
 
 ## 5. Packaging every Short
 

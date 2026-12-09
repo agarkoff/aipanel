@@ -1,0 +1,17 @@
+{
+  "provider": "auto",
+  "voice": {
+    "eleven": "George",
+    "yandex": "filipp",
+    "sber": "Bys_24000",
+    "sapi": "Microsoft Pavel"
+  },
+  "speed": 1.1,
+  "lines": [
+    { "id": "01-hook", "text": "Один агент запустил трёх подагентов." },
+    { "id": "02-prompt", "text": "Каждый — карточка: статус, время и токены." },
+    { "id": "03-tap", "text": "Нажал — своя лента поверх сессии." },
+    { "id": "04-result", "text": "Сессия на месте — идём дальше." },
+    { "id": "05-cta", "text": "AiPanel. Панель для Claude Code, opencode и Codex." }
+  ]
+}

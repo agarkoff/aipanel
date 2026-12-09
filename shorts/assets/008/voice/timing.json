@@ -1,0 +1,37 @@
+{
+  "provider": "eleven",
+  "voice": "George",
+  "total": 17.32,
+  "lines": [
+    {
+      "id": "01-hook",
+      "text": "Один агент запустил трёх подагентов.",
+      "file": "01-hook.wav",
+      "duration": 3
+    },
+    {
+      "id": "02-prompt",
+      "text": "Каждый — карточка: статус, время и токены.",
+      "file": "02-prompt.wav",
+      "duration": 4.13
+    },
+    {
+      "id": "03-tap",
+      "text": "Нажал — своя лента поверх сессии.",
+      "file": "03-tap.wav",
+      "duration": 3.08
+    },
+    {
+      "id": "04-result",
+      "text": "Сессия на месте — идём дальше.",
+      "file": "04-result.wav",
+      "duration": 2.51
+    },
+    {
+      "id": "05-cta",
+      "text": "AiPanel. Панель для Claude Code, opencode и Codex.",
+      "file": "05-cta.wav",
+      "duration": 4.6
+    }
+  ]
+}
