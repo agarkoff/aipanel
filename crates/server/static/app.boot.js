@@ -196,11 +196,14 @@ function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const sock = new WebSocket(`${proto}://${location.host}/ws`);
   ws = sock;
+  // Сокет ещё подключается: до открытия отправлять некуда — кнопка серая.
+  updateSendButton();
   sock.onopen = () => {
     // Соединение успели заменить (не прошла проверка связи): это старое.
     if (sock !== ws) return;
     $('conn').classList.add('on');
     markConnOnline();
+    updateSendButton();
     // После переподключения агент мог перезапуститься: списки команд берём заново.
     sessionCommands.clear();
     commandsAsked.clear();
@@ -246,6 +249,7 @@ function connect() {
     // В фоне не тревожим и не переподключаемся: вернёмся — подключимся сразу.
     if (awaySince) return;
     markConnOffline();
+    updateSendButton();
     const res = await fetch('/api/me').catch(() => null);
     if (res && res.status === 401) {
       location.reload();
@@ -263,8 +267,14 @@ function connect() {
   };
 }
 
+// Связь с панелью жива. Без неё не уходит ни сообщение, ни запись на
+// распознавание, поэтому кнопка у поля ввода гаснет (см. `updateSendButton`).
+function connUp() {
+  return Boolean(ws && ws.readyState === WebSocket.OPEN);
+}
+
 function send(msg) {
-  if (ws && ws.readyState === WebSocket.OPEN) {
+  if (connUp()) {
     ws.send(JSON.stringify(msg));
     return true;
   }

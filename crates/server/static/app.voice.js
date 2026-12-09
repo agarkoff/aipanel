@@ -74,6 +74,10 @@ function pickVoiceMime() {
 
 async function startVoice() {
   if (voiceRec) return;
+  if (!connUp()) {
+    setHint('Голосовой ввод: нет связи с панелью.', true);
+    return;
+  }
   if (!selected) {
     setHint('Голосовой ввод: сначала откройте сессию.', true);
     return;
@@ -375,20 +379,40 @@ function updateSendButton() {
   const empty = !$('text').value.trim() && !pendingImages.length;
   btn.classList.toggle('recording', recording);
   btn.classList.toggle('voice', !recording && empty);
+  // Без связи с панелью не уходит ни сообщение, ни запись на распознавание:
+  // кнопка серая. Исключение — идёт запись: «Закончить» гасит микрофон на месте,
+  // и откладывать его до появления связи незачем.
+  const offline = !connUp();
+  btn.disabled = !recording && (sendBusy || sendLocked || offline);
   const [label, title] = recording
     ? ['Закончить', 'Закончить запись и распознать']
-    : empty
-      ? ['Голосом', 'Голосовой ввод']
-      : ['Отправить', 'Отправить (Enter)'];
+    : offline
+      ? [empty ? 'Голосом' : 'Отправить', 'Нет связи с панелью — отправка недоступна']
+      : empty
+        ? ['Голосом', 'Голосовой ввод']
+        : ['Отправить', 'Отправить (Enter)'];
   btn.setAttribute('aria-label', title);
   btn.title = title;
   const span = btn.querySelector('.label');
   if (span) span.textContent = label;
 }
 
+// Причины, по которым кнопка не работает, собираются здесь, а не в её обработчике:
+// она одна на отправку и на микрофон, и погасить её может и распознавание, и
+// занятость сессии, и обрыв связи.
+// Идёт распознавание: повторное нажатие отправило бы вторую запись.
+let sendBusy = false;
+// Сессия не принимает сообщения (агент не в сети или доставки нет). Ставит лента,
+// см. `renderFeed` в app.feed.js.
+let sendLocked = false;
+
+function setSendLocked(locked) {
+  sendLocked = Boolean(locked);
+  updateSendButton();
+}
+
 function renderVoice(busy) {
-  const btn = $('send');
-  btn.disabled = Boolean(busy);
+  sendBusy = Boolean(busy);
   updateSendButton();
 }
 

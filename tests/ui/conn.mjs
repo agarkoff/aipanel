@@ -267,7 +267,14 @@ async function evaluate(expression) {
 async function waitFor(expression, ms = 5000) {
   const until = Date.now() + ms;
   while (Date.now() < until) {
-    if (await evaluate(expression)) return true;
+    // Пока страница грузится, выражения вроде `window.__socks.length` падают:
+    // это не провал проверки, а повод попробовать ещё раз — документ вот-вот
+    // доедет до подставного скрипта.
+    let value = false;
+    try {
+      value = await evaluate(expression);
+    } catch {}
+    if (value) return true;
     await sleep(50);
   }
   return false;
@@ -346,8 +353,12 @@ try {
 
   // Обычный обрыв на виду: панель по-прежнему переподключается через две секунды.
   await evaluate('window.__socks[window.__socks.length - 1].die()');
+  // Кнопка у поля одна на отправку и на микрофон: без связи она серая, иначе
+  // человек нажимает и ничего не происходит.
+  check('без связи кнопка отправки серая', await evaluate(`document.getElementById('send').disabled`));
   check('на виду панель подключается заново', await waitFor('window.__socks.length === 4', 4000), await sockets());
   check('значок связи вернулся', await waitFor('document.getElementById("conn").classList.contains("on")', 2000));
+  check('со связью кнопка отправки снова работает', !(await evaluate(`document.getElementById('send').disabled`)));
 
   // --- лента не моргает, когда агент присылает её заново ---------------------
 

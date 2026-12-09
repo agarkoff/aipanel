@@ -104,7 +104,7 @@ function slashEmptyText() {
   }
   const list = sessionCommands.get(key);
   if (list) return list.length ? 'Ничего не найдено' : 'Команд нет';
-  if (!ws || ws.readyState !== WebSocket.OPEN) return 'Нет соединения с сервером.';
+  if (!connUp()) return 'Нет соединения с сервером.';
   const asked = commandsAsked.get(key);
   // Старый агент не знает запроса команд и просто молчит.
   if (asked && Date.now() - asked > 6000) return 'Список не пришёл: возможно, агент старой версии.';
