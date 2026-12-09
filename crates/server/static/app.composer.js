@@ -927,7 +927,41 @@ function autoGrow() {
   text.style.height = 'auto';
   text.style.height = `${Math.min(text.scrollHeight + 2, window.innerHeight * 0.4)}px`;
 }
-$('text').addEventListener('input', () => {
+// ------------------------------------------------------------ длинное тире
+
+// Два дефиса подряд становятся длинным тире — привычка из Telegram. Смотрим
+// только на ввод с клавиатуры: `--` во вставленном из буфера тексте и `--`,
+// вернувшиеся по Ctrl+Z, остаются как были.
+const EM_DASH = '—';
+
+function replaceDashPair(e) {
+  if (e.inputType !== 'insertText') return;
+  const area = e.target;
+  const end = area.selectionEnd;
+  // Выделение после ввода — значит дефис заменил выделенное, а не встал за
+  // дефисом: пары, которую надо заменить, нет.
+  if (area.selectionStart !== end || end < 2) return;
+  if (area.value.slice(end - 2, end) !== '--') return;
+  // Оба дефиса выделяем и вставляем тире поверх: для браузера это одна правка,
+  // и Ctrl+Z отменяет её целиком. Где так нельзя — меняем текст напрямую.
+  area.setSelectionRange(end - 2, end);
+  let replaced = false;
+  try {
+    replaced = document.execCommand('insertText', false, EM_DASH);
+  } catch {
+    replaced = false;
+  }
+  if (replaced) return;
+  area.setRangeText(EM_DASH, end - 2, end, 'end');
+  // setRangeText события ввода не поднимает — делаем это сами, чтобы поле так же
+  // выросло по тексту и черновик ушёл агенту.
+  area.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: EM_DASH }));
+}
+
+$('text').addEventListener('input', (e) => {
+  // Замена пары дефисов поднимает своё событие ввода, и оно проходит здесь же:
+  // второму проходу заменять уже нечего.
+  replaceDashPair(e);
   // Правка текста завершает просмотр истории: восстановленный запрос становится
   // черновиком, и следующая стрелка вверх начинает с последнего запроса.
   resetHistoryNav();

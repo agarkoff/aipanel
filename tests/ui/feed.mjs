@@ -3368,6 +3368,52 @@ try {
   check('переподключение: следующий чужой черновик снова подставляется',
     afterReconnectRemote === 'черновик после переподключения', afterReconnectRemote);
 
+  // ------------------------------------------------------------ длинное тире
+  // Два дефиса подряд превращаются в длинное тире, как в Telegram. Замена
+  // касается только набранного с клавиатуры: `--` во вставленной строке
+  // (пример команды, разметка) остаётся как был.
+  await evaluate(`window.__draftDelay = 0; window.__draftSnapshot = undefined;`);
+  const typeMinus = async () => {
+    const key = { key: '-', code: 'Minus', text: '-', unmodifiedText: '-', windowsVirtualKeyCode: 189 };
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...key });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+  };
+  await evaluate(`(() => {
+    const t = document.getElementById('text');
+    t.value = 'слово ';
+    t.setSelectionRange(t.value.length, t.value.length);
+    t.focus();
+  })()`);
+  await typeMinus();
+  await typeMinus();
+  const dashed = await evaluate(`(() => {
+    const t = document.getElementById('text');
+    return { value: t.value, caret: t.selectionStart };
+  })()`);
+  check('два дефиса подряд дают длинное тире', dashed.value === 'слово —' && dashed.caret === 7, dashed);
+
+  // Замена — одна правка в истории отмены: Ctrl+Z возвращает оба дефиса сразу,
+  // а не по одному.
+  const undoKey = { key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: 2 };
+  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...undoKey });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', ...undoKey });
+  const undone = await evaluate(`document.getElementById('text').value`);
+  check('отмена возвращает оба дефиса разом', undone === 'слово --', undone);
+
+  const pasteDashes = await evaluate(`(() => {
+    const t = document.getElementById('text');
+    t.value = 'npm run build -- --watch';
+    t.setSelectionRange(t.value.length, t.value.length);
+    t.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+    return t.value;
+  })()`);
+  check('дефисы во вставленном тексте остаются', pasteDashes === 'npm run build -- --watch', pasteDashes);
+  await evaluate(`(() => {
+    const t = document.getElementById('text');
+    t.value = '';
+    t.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+
   // ------------------------------------------------------------ ветка (копия)
   // «Обсудить» делает копию сессии; агент помнит время копирования, и лента
   // отделяет скопированную историю чертой и еле заметным фоном, а в списке
