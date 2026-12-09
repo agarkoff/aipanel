@@ -79,6 +79,25 @@ const gitPanel = {
   fileSelected: '', // выделенный файл в дереве подробностей (путь)
   jump: '', // хеш, к строке которого нужно перейти (короткий или полный)
   reveal: '', // строку с этим хешем прокрутить и выделить после отрисовки
+  // Фильтры истории, как в окне Git в IDEA: поиск по хешу или тексту, ветка,
+  // автор и период. Всё это уходит агенту, а не отсеивает уже загруженное:
+  // поиск должен видеть всю историю, а не первую порцию.
+  query: '', // текст поля поиска
+  regex: false, // `.*` — искать регулярное выражение
+  caseSensitive: false, // `Cc` — учитывать регистр
+  branchFilter: '', // выбранная ветка; пусто — все ветки
+  userFilter: '', // выбранный автор; пусто — все
+  since: 0, // начало периода, мс; 0 — без ограничения
+  until: 0, // конец периода, мс; 0 — без ограничения
+  datePreset: 'all', // 'all' | '24h' | '7d' | 'custom' — что выбрано в Date
+  searchTimer: null, // задержка поиска на ввод
+  branches: [], // ветки репозитория для фильтра
+  branchReq: '', // id запроса веток
+  authors: [], // авторы, встреченные в загруженной истории
+  recent: [], // недавние запросы поиска, новые в начале
+  cherryReq: '', // id запроса cherry-pick
+  cherryTimer: null, // ожидание ответа агента на cherry-pick
+  menuAnchor: '', // id открытого меню фильтра (для перерисовки)
 };
 
 // ------------------------------------------------------------ хеши в ленте
@@ -437,6 +456,10 @@ function applyGitAgents() {
   if (!selected) return;
   const state = gitStateOf(selected.agent);
   if (!state) return;
+  // Недавние запросы поиска — часть состояния у агента, одна на машину.
+  if (Array.isArray(state.queries)) {
+    gitPanel.recent = state.queries.map((q) => String(q)).filter(Boolean).slice(0, 20);
+  }
   // Размер панели помнит агент, причём у каждой сессии свой. Пока тянут край,
   // чужим значением её не перебиваем.
   const size = gitSizeOf(state, selected.session);
@@ -469,6 +492,7 @@ function saveGitState() {
     width: gitPanel.detailWidth,
     height: gitPanel.panelHeight,
     session: selected.session,
+    queries: gitPanel.recent,
   });
 }
 
@@ -651,6 +675,29 @@ function syncGitSession() {
   gitPanel.hasMore = true;
   gitPanel.more = false;
   gitPanel.moreError = '';
+  // Другая сессия — другой репозиторий: фильтры прошлой к ней не относятся.
+  clearTimeout(gitPanel.searchTimer);
+  gitPanel.searchTimer = null;
+  gitPanel.query = '';
+  gitPanel.regex = false;
+  gitPanel.caseSensitive = false;
+  gitPanel.branchFilter = '';
+  gitPanel.userFilter = '';
+  gitPanel.since = 0;
+  gitPanel.until = 0;
+  gitPanel.datePreset = 'all';
+  gitPanel.branches = [];
+  gitPanel.branchReq = '';
+  gitPanel.authors = [];
+  clearTimeout(gitPanel.cherryTimer);
+  gitPanel.cherryTimer = null;
+  gitPanel.cherryReq = '';
+  closeGitMenu();
+  $('git-search').value = '';
+  $('git-regex').classList.remove('on');
+  $('git-regex').setAttribute('aria-pressed', 'false');
+  $('git-case').classList.remove('on');
+  $('git-case').setAttribute('aria-pressed', 'false');
   clearTimeout(gitPanel.prefetchTimer);
   gitPanel.prefetchTimer = null;
   gitPanel.detailCache.clear();
@@ -676,8 +723,9 @@ function showGitPanel(sync) {
   syncGitResize();
   syncGitButton();
   // Открытие панели — повод прочитать историю заново: пока её не показывали,
-  // в репозитории могли появиться коммиты.
+  // в репозитории могли появиться коммиты. Ветки нужны выпадающему фильтру.
   loadCommits();
+  loadGitBranches();
   if (sync) saveGitState();
 }
 
@@ -697,6 +745,446 @@ function hideGitPanel(sync) {
 function toggleGitPanel() {
   if (gitPanel.shown) hideGitPanel(true);
   else showGitPanel(true);
+}
+
+// Фильтры панели в виде полей команды агенту. Пустые поля не отправляем:
+// команда остаётся короткой, а старый агент их просто не увидит.
+function gitFilter() {
+  const filter = {};
+  if (gitPanel.query) filter.query = gitPanel.query;
+  if (gitPanel.regex) filter.regex = true;
+  if (gitPanel.caseSensitive) filter.case_sensitive = true;
+  if (gitPanel.branchFilter) filter.branch = gitPanel.branchFilter;
+  if (gitPanel.userFilter) filter.user = gitPanel.userFilter;
+  if (gitPanel.since) filter.since = gitPanel.since;
+  if (gitPanel.until) filter.until = gitPanel.until;
+  return filter;
+}
+
+// ------------------------------------------------------------ поиск и фильтры
+
+const GIT_RECENT_MAX = 20;
+
+// Авторы, встреченные в истории, — пункты фильтра User. Список копится, пока
+// открыта сессия: сужение фильтра не должно выкидывать из него остальных.
+function rememberGitAuthors(commits) {
+  let added = false;
+  for (const commit of commits) {
+    const author = String(commit.author || '').trim();
+    if (!author || gitPanel.authors.includes(author)) continue;
+    gitPanel.authors.push(author);
+    added = true;
+  }
+  if (added) gitPanel.authors.sort((a, b) => a.localeCompare(b, 'ru', { sensitivity: 'base' }));
+}
+
+function rememberGitQuery(text) {
+  const query = String(text || '').trim();
+  if (!query) return;
+  gitPanel.recent = [query, ...gitPanel.recent.filter((q) => q !== query)].slice(0, GIT_RECENT_MAX);
+  saveGitState();
+}
+
+// Фильтр поменяли: история перечитывается с начала. Искать в уже загруженной
+// порции — значит не найти то, что ещё не доехало.
+function applyGitFilters() {
+  closeGitMenu();
+  clearTimeout(gitPanel.searchTimer);
+  gitPanel.searchTimer = null;
+  renderGitTitle();
+  loadCommits();
+}
+
+function onGitSearchInput() {
+  const text = $('git-search').value;
+  clearTimeout(gitPanel.searchTimer);
+  gitPanel.searchTimer = null;
+  // Пустое поле — сразу весь список: ждать нечего.
+  if (!text.trim()) {
+    if (gitPanel.query) {
+      gitPanel.query = '';
+      applyGitFilters();
+    } else {
+      renderGitTitle();
+    }
+    return;
+  }
+  // Набор с задержкой: каждый символ не должен запускать git.
+  gitPanel.searchTimer = setTimeout(() => {
+    gitPanel.searchTimer = null;
+    const value = $('git-search').value.trim();
+    if (value === gitPanel.query) return;
+    gitPanel.query = value;
+    applyGitFilters();
+  }, 350);
+}
+
+function onGitSearchKey(e) {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    clearTimeout(gitPanel.searchTimer);
+    gitPanel.searchTimer = null;
+    gitPanel.query = $('git-search').value.trim();
+    rememberGitQuery(gitPanel.query);
+    applyGitFilters();
+  } else if (e.key === 'Escape' && $('git-search').value) {
+    // Esc в непустом поле очищает поиск, а не закрывает панель.
+    e.preventDefault();
+    e.stopPropagation();
+    $('git-search').value = '';
+    gitPanel.query = '';
+    applyGitFilters();
+  }
+}
+
+function toggleGitSearchFlag(name) {
+  // В поле мог быть текст, который ещё ждёт задержки: берём его как есть.
+  gitPanel.query = $('git-search').value.trim();
+  gitPanel[name] = !gitPanel[name];
+  const on = gitPanel[name];
+  const button = name === 'regex' ? $('git-regex') : $('git-case');
+  button.classList.toggle('on', on);
+  button.setAttribute('aria-pressed', String(on));
+  if (gitPanel.query) applyGitFilters();
+  else renderGitTitle();
+}
+
+function loadGitBranches() {
+  if (!gitPanel.agent || !gitPanel.session) return;
+  const id = String(++cmdSeq);
+  gitPanel.branchReq = id;
+  if (!send({ t: 'branches', id, agent: gitPanel.agent, session: gitPanel.session })) {
+    gitPanel.branchReq = '';
+  }
+}
+
+// Ветки приходят тем же ответом `branches`, что и в панели файлов: у каждого
+// запроса свой id, поэтому панели друг другу не мешают.
+function onGitBranches(msg) {
+  if (!gitPanel.branchReq || msg.id !== gitPanel.branchReq) return false;
+  gitPanel.branchReq = '';
+  if (!msg.error) {
+    gitPanel.branches = Array.isArray(msg.branches) ? msg.branches : [];
+    if (gitPanel.menuAnchor === 'git-branch-filter') showGitBranchMenu(true);
+  }
+  return true;
+}
+
+function onGitBranchesError(id) {
+  if (!gitPanel.branchReq || id !== gitPanel.branchReq) return false;
+  gitPanel.branchReq = '';
+  return true;
+}
+
+// ------------------------------------------------------------ выпадающие меню
+
+const gitMenu = { box: null, anchor: null };
+
+function gitMenuBox() {
+  if (gitMenu.box) return gitMenu.box;
+  const box = el('div', 'git-menu');
+  box.hidden = true;
+  box.setAttribute('role', 'menu');
+  document.body.append(box);
+  gitMenu.box = box;
+  return box;
+}
+
+function closeGitMenu() {
+  gitPanel.menuAnchor = '';
+  gitMenu.anchor = null;
+  if (gitMenu.box) gitMenu.box.hidden = true;
+  for (const id of ['git-branch-filter', 'git-user-filter', 'git-date-filter', 'git-search-recent']) {
+    const button = $(id);
+    if (button) button.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function placeGitMenu(anchor) {
+  const box = gitMenu.box;
+  if (!box) return;
+  const rect = anchor.getBoundingClientRect();
+  const w = box.offsetWidth;
+  const h = box.offsetHeight;
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - w - 8));
+  let top = rect.bottom + 4;
+  if (top + h > window.innerHeight - 8) top = Math.max(8, rect.top - h - 4);
+  box.style.left = `${Math.round(left)}px`;
+  box.style.top = `${Math.round(top)}px`;
+}
+
+// Общее меню фильтров: пункт с галочкой, разделителем или подсказкой справа.
+// `keep` перерисовывает уже открытое меню (пришли ветки), а не закрывает его.
+function showGitMenu(anchorId, items, keep) {
+  const anchor = $(anchorId);
+  if (!anchor) return;
+  const box = gitMenuBox();
+  if (!keep && gitPanel.menuAnchor === anchorId && !box.hidden) {
+    closeGitMenu();
+    return;
+  }
+  closeGitMenu();
+  gitPanel.menuAnchor = anchorId;
+  gitMenu.anchor = anchor;
+  box.replaceChildren();
+  for (const item of items) {
+    if (item.sep) {
+      box.append(el('div', 'git-menu-sep'));
+      continue;
+    }
+    const button = el('button', 'git-menu-item');
+    button.type = 'button';
+    button.setAttribute('role', 'menuitem');
+    if (item.checked) button.classList.add('checked');
+    button.append(el('span', 'git-menu-check', item.checked ? '✓' : ''));
+    button.append(el('span', 'git-menu-text', item.label));
+    if (item.hint) button.append(el('span', 'git-menu-hint', item.hint));
+    if (item.action) button.addEventListener('click', () => {
+      closeGitMenu();
+      item.action();
+    });
+    else button.disabled = true;
+    box.append(button);
+  }
+  anchor.setAttribute('aria-expanded', 'true');
+  box.hidden = false;
+  placeGitMenu(anchor);
+}
+
+function showGitSearchRecent() {
+  const items = gitPanel.recent.map((query) => ({
+    label: query,
+    action: () => {
+      $('git-search').value = query;
+      gitPanel.query = query;
+      rememberGitQuery(query);
+      applyGitFilters();
+    },
+  }));
+  if (gitPanel.recent.length) {
+    items.push({ sep: true });
+    items.push({
+      label: 'Очистить недавние',
+      action: () => {
+        gitPanel.recent = [];
+        saveGitState();
+      },
+    });
+  } else {
+    items.push({ label: 'Недавних запросов нет' });
+  }
+  showGitMenu('git-search-recent', items);
+}
+
+function showGitBranchMenu(keep) {
+  const items = [{
+    label: 'Все ветки',
+    checked: !gitPanel.branchFilter,
+    action: () => {
+      gitPanel.branchFilter = '';
+      applyGitFilters();
+    },
+  }];
+  const add = (branch) => items.push({
+    label: branch.name,
+    hint: branch.current ? 'текущая' : '',
+    checked: gitPanel.branchFilter === branch.name,
+    action: () => {
+      gitPanel.branchFilter = branch.name;
+      applyGitFilters();
+    },
+  });
+  for (const branch of gitPanel.branches.filter((b) => !b.remote)) add(branch);
+  const remotes = gitPanel.branches.filter((b) => b.remote);
+  if (remotes.length) {
+    items.push({ sep: true });
+    for (const branch of remotes) add(branch);
+  }
+  showGitMenu('git-branch-filter', items, keep);
+  if (!keep) loadGitBranches();
+}
+
+function showGitUserMenu() {
+  const items = [{
+    label: 'Все пользователи',
+    checked: !gitPanel.userFilter,
+    action: () => {
+      gitPanel.userFilter = '';
+      applyGitFilters();
+    },
+  }];
+  for (const author of gitPanel.authors) {
+    items.push({
+      label: author,
+      checked: gitPanel.userFilter === author,
+      action: () => {
+        gitPanel.userFilter = author;
+        applyGitFilters();
+      },
+    });
+  }
+  if (!gitPanel.authors.length) items.push({ label: 'Авторов пока нет' });
+  showGitMenu('git-user-filter', items);
+}
+
+function gitDateLabel() {
+  if (gitPanel.datePreset === '24h') return '24 часа';
+  if (gitPanel.datePreset === '7d') return '7 дней';
+  if (gitPanel.datePreset === 'custom') {
+    const day = (ts) => {
+      const d = new Date(ts);
+      return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()}`;
+    };
+    return `${day(gitPanel.since)} – ${day(gitPanel.until)}`;
+  }
+  return 'Все время';
+}
+
+function showGitDateMenu() {
+  const now = Date.now();
+  const set = (preset, since, until) => {
+    gitPanel.datePreset = preset;
+    gitPanel.since = since;
+    gitPanel.until = until;
+    applyGitFilters();
+  };
+  showGitMenu('git-date-filter', [
+    {
+      label: 'Все время',
+      checked: gitPanel.datePreset === 'all',
+      action: () => set('all', 0, 0),
+    },
+    {
+      label: 'Последние 24 часа',
+      checked: gitPanel.datePreset === '24h',
+      action: () => set('24h', now - 86_400_000, 0),
+    },
+    {
+      label: 'Последние 7 дней',
+      checked: gitPanel.datePreset === '7d',
+      action: () => set('7d', now - 7 * 86_400_000, 0),
+    },
+    { sep: true },
+    {
+      label: 'Свой период…',
+      checked: gitPanel.datePreset === 'custom',
+      action: () => openGitDateDialog(),
+    },
+  ]);
+}
+
+// Значение для `datetime-local` — местное время без секунд.
+function gitDateInput(ts) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function openGitDateDialog() {
+  closeGitMenu();
+  const now = Date.now();
+  $('git-date-from').value = gitDateInput(gitPanel.since || now - 7 * 86_400_000);
+  $('git-date-to').value = gitDateInput(gitPanel.until || now);
+  $('git-date-hint').textContent = '';
+  $('git-date-dialog').showModal();
+}
+
+function onGitDateSubmit(e) {
+  e.preventDefault();
+  const from = new Date($('git-date-from').value).getTime();
+  const to = new Date($('git-date-to').value).getTime();
+  if (!Number.isFinite(from) || !Number.isFinite(to)) {
+    $('git-date-hint').textContent = 'Укажите начало и конец периода.';
+    return;
+  }
+  if (from > to) {
+    $('git-date-hint').textContent = 'Начало периода позже конца.';
+    return;
+  }
+  $('git-date-dialog').close();
+  gitPanel.datePreset = 'custom';
+  gitPanel.since = from;
+  gitPanel.until = to;
+  applyGitFilters();
+}
+
+// ------------------------------------------------------------ cherry-pick
+
+function gitFocusCommit() {
+  return gitPanel.commits.find((commit) => commit.hash === gitPanel.focus) || null;
+}
+
+function syncGitCherry() {
+  const button = $('git-cherry-pick');
+  const commit = gitFocusCommit();
+  button.disabled = !commit || Boolean(gitPanel.cherryReq);
+  button.title = commit
+    ? `Cherry-pick ${commit.short || ''} в текущую ветку`
+    : 'Cherry-pick: выберите коммит';
+}
+
+function openGitCherry() {
+  const commit = gitFocusCommit();
+  if (!commit || gitPanel.cherryReq) return;
+  $('git-cherry-text').textContent = `${commit.short || commit.hash} · ${commit.subject || '(без темы)'}`;
+  $('git-cherry').showModal();
+}
+
+function onGitCherrySubmit(e) {
+  e.preventDefault();
+  const commit = gitFocusCommit();
+  $('git-cherry').close();
+  if (!commit) return;
+  const id = String(++cmdSeq);
+  gitPanel.cherryReq = id;
+  clearTimeout(gitPanel.cherryTimer);
+  gitPanel.cherryTimer = setTimeout(() => {
+    if (gitPanel.cherryReq !== id) return;
+    gitPanel.cherryReq = '';
+    gitPanel.cherryTimer = null;
+    syncGitCherry();
+    setHint('Cherry-pick: агент не ответил.', true);
+  }, GIT_TIMEOUT);
+  syncGitCherry();
+  setHint('Переношу коммит в текущую ветку…');
+  if (!send({
+    t: 'cherry_pick',
+    id,
+    agent: gitPanel.agent,
+    session: gitPanel.session,
+    hash: commit.hash,
+  })) {
+    clearTimeout(gitPanel.cherryTimer);
+    gitPanel.cherryTimer = null;
+    gitPanel.cherryReq = '';
+    syncGitCherry();
+    setHint('Нет соединения с панелью.', true);
+  }
+}
+
+function onCherryPick(msg) {
+  if (!gitPanel.cherryReq || msg.id !== gitPanel.cherryReq) return false;
+  clearTimeout(gitPanel.cherryTimer);
+  gitPanel.cherryTimer = null;
+  gitPanel.cherryReq = '';
+  syncGitCherry();
+  if (msg.error) {
+    setHint(`Cherry-pick: ${msg.error}`, true);
+  } else {
+    setHint('Коммит перенесён в текущую ветку.');
+    loadCommits();
+    loadGitBranches();
+  }
+  return true;
+}
+
+function onCherryPickError(id, error) {
+  if (!gitPanel.cherryReq || id !== gitPanel.cherryReq) return false;
+  clearTimeout(gitPanel.cherryTimer);
+  gitPanel.cherryTimer = null;
+  gitPanel.cherryReq = '';
+  syncGitCherry();
+  setHint(`Cherry-pick: ${error || 'агент не ответил'}`, true);
+  return true;
 }
 
 function loadCommits() {
@@ -727,6 +1215,7 @@ function loadCommits() {
       session: gitPanel.session,
       limit: gitPanel.page,
       skip: 0,
+      ...gitFilter(),
     })
   ) {
     clearTimeout(gitPanel.timer);
@@ -767,6 +1256,7 @@ function loadMoreCommits() {
       session: gitPanel.session,
       limit: gitPanel.page,
       skip: gitPanel.commits.length,
+      ...gitFilter(),
     })
   ) {
     clearTimeout(gitPanel.timer);
@@ -790,6 +1280,8 @@ function onCommits(msg) {
   gitPanel.loading = false;
   gitPanel.more = false;
   const list = Array.isArray(msg.commits) ? msg.commits : [];
+  // Авторы истории — пункты фильтра User: список копится по мере чтения.
+  rememberGitAuthors(list);
   // Догрузка: старое не трогаем, новое дописываем без повторов (за время
   // чтения в репозитории могли появиться коммиты, и страницы сдвинулись).
   if (mode === 'more') {
@@ -1054,19 +1546,29 @@ function commitWord(n) {
   return 'коммитов';
 }
 
+function gitFiltered() {
+  return Boolean(gitPanel.query || gitPanel.branchFilter || gitPanel.userFilter || gitPanel.since || gitPanel.until);
+}
+
 function renderGitTitle() {
-  const cur = current();
-  const repo = cur ? cur.session.repo : null;
-  const branch = gitPanel.branch || (repo && repo.branch) || '';
-  $('git-branch').textContent = branch;
-  $('git-branch').title = branch;
+  const branch = gitPanel.branchFilter;
+  $('git-branch').textContent = branch || 'Все ветки';
+  $('git-branch').title = branch || 'Все ветки';
+  $('git-user').textContent = gitPanel.userFilter || 'Все';
+  $('git-user').title = gitPanel.userFilter || 'Все пользователи';
+  $('git-date').textContent = gitDateLabel();
+  $('git-date').title = gitDateLabel();
+  $('git-regex').classList.toggle('on', gitPanel.regex);
+  $('git-regex').setAttribute('aria-pressed', String(gitPanel.regex));
+  $('git-case').classList.toggle('on', gitPanel.caseSensitive);
+  $('git-case').setAttribute('aria-pressed', String(gitPanel.caseSensitive));
   const parts = [];
   if (!gitPanel.loading && !gitPanel.error && gitPanel.commits.length) {
     parts.push(`${gitPanel.commits.length} ${commitWord(gitPanel.commits.length)}`);
-    // Список — всегда все ветки: так видно и то, что ещё не влито в текущую.
-    parts.push('все ветки');
+    parts.push(gitFiltered() ? 'по фильтру' : 'все ветки');
   }
   $('git-meta').textContent = parts.join(' · ');
+  syncGitCherry();
 }
 
 function gitRows() {
@@ -1247,6 +1749,7 @@ function renderGitList() {
   }
   // Следующие коммиты готовим заранее.
   scheduleGitPrefetch();
+  syncGitCherry();
 }
 
 // Пометки веток для строки истории — как в IDEA. Локальная ветка и её копия
@@ -1873,6 +2376,7 @@ function markGitFocus() {
     if (on) row.setAttribute('aria-current', 'true');
     else row.removeAttribute('aria-current');
   }
+  syncGitCherry();
 }
 
 function moveGitFocus(from, delta) {
@@ -1907,6 +2411,58 @@ function onGitKey(e) {
 $('git-btn').addEventListener('click', toggleGitPanel);
 $('git-refresh').addEventListener('click', loadCommits);
 $('git-close').addEventListener('click', () => hideGitPanel(true));
+// Поиск и фильтры истории: поле с лупой, `.*`, `Cc`, недавние запросы и
+// выпадающие Branch / User / Date — как в окне Git в IDEA.
+$('git-search').addEventListener('input', onGitSearchInput);
+$('git-search').addEventListener('keydown', onGitSearchKey);
+$('git-regex').addEventListener('click', () => toggleGitSearchFlag('regex'));
+$('git-case').addEventListener('click', () => toggleGitSearchFlag('caseSensitive'));
+$('git-search-recent').addEventListener('click', showGitSearchRecent);
+$('git-branch-filter').addEventListener('click', () => showGitBranchMenu());
+$('git-user-filter').addEventListener('click', showGitUserMenu);
+$('git-date-filter').addEventListener('click', showGitDateMenu);
+// Клик мимо меню, прокрутка и смена размера закрывают его: оно висит поверх
+// панели, а не привязано к кнопке в потоке страницы.
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (!gitMenu.box || gitMenu.box.hidden) return;
+    if (gitMenu.box.contains(e.target)) return;
+    if (gitMenu.anchor && gitMenu.anchor.contains(e.target)) return;
+    closeGitMenu();
+  },
+  true,
+);
+document.addEventListener(
+  'scroll',
+  () => {
+    if (gitMenu.box && !gitMenu.box.hidden) closeGitMenu();
+  },
+  true,
+);
+window.addEventListener('resize', closeGitMenu);
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (e.key !== 'Escape' || !gitMenu.box || gitMenu.box.hidden) return;
+    closeGitMenu();
+    e.stopImmediatePropagation();
+  },
+  true,
+);
+// Свой период для Date и подтверждение cherry-pick — модальные окна панели.
+$('git-date-form').addEventListener('submit', onGitDateSubmit);
+$('git-date-cancel').addEventListener('click', () => $('git-date-dialog').close());
+$('git-date-reset').addEventListener('click', () => {
+  $('git-date-dialog').close();
+  gitPanel.datePreset = 'all';
+  gitPanel.since = 0;
+  gitPanel.until = 0;
+  applyGitFilters();
+});
+$('git-cherry-pick').addEventListener('click', openGitCherry);
+$('git-cherry-form').addEventListener('submit', onGitCherrySubmit);
+$('git-cherry-cancel').addEventListener('click', () => $('git-cherry').close());
 // Догрузка истории: у нижнего края просим следующую порцию заранее, чтобы к
 // моменту прокрутки коммиты уже были на месте.
 $('git-body').addEventListener('scroll', () => {
@@ -2004,14 +2560,33 @@ function resetGitView() {
   gitPanel.hasMore = true;
   gitPanel.more = false;
   gitPanel.moreError = '';
+  clearTimeout(gitPanel.searchTimer);
+  gitPanel.searchTimer = null;
+  gitPanel.branchReq = '';
+  gitPanel.query = '';
+  gitPanel.regex = false;
+  gitPanel.caseSensitive = false;
+  gitPanel.branchFilter = '';
+  gitPanel.userFilter = '';
+  gitPanel.since = 0;
+  gitPanel.until = 0;
+  gitPanel.datePreset = 'all';
+  gitPanel.branches = [];
+  gitPanel.authors = [];
+  gitPanel.cherryReq = '';
+  clearTimeout(gitPanel.cherryTimer);
+  gitPanel.cherryTimer = null;
+  closeGitMenu();
+  $('git-search').value = '';
   clearTimeout(gitPanel.prefetchTimer);
   gitPanel.prefetchTimer = null;
   gitPanel.detailCache.clear();
   gitPanel.detailPending.clear();
   clearGitDetail();
   $('git-body').replaceChildren();
-  $('git-branch').textContent = '';
+  $('git-branch').textContent = 'Все ветки';
   $('git-meta').textContent = '';
+  renderGitTitle();
   gitPanel.shown = false;
   $('git-view').hidden = true;
   syncGitButton();

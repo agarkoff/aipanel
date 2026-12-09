@@ -940,6 +940,26 @@ pub(crate) fn on_agent_msg(
                 }
             }
         }
+        AgentMsg::CherryPick { id, error } => {
+            // Результат переноса — только тому браузеру, который нажал кнопку.
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if allowed {
+                if let Some(p) = inner.pending.remove(&id) {
+                    if let Some(b) = inner.browsers.get(&p.browser) {
+                        let _ = b.tx.try_send(
+                            json!({
+                                "t": "cherry_pick", "id": p.id,
+                                "error": error.map(|e| truncate(e, 2000)),
+                            })
+                            .to_string(),
+                        );
+                    }
+                }
+            }
+        }
         AgentMsg::CommitDiff {
             id,
             text,

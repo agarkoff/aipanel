@@ -372,23 +372,73 @@
            меняют стрелками; двойной щелчок возвращает высоту по умолчанию. -->
       <div id="git-resize" class="git-resize" role="separator" aria-orientation="horizontal" aria-label="Изменить высоту панели Git" tabindex="0" hidden></div>
       <header class="git-head">
-        <div class="git-titles">
-          <span class="git-title">Git</span>
-          <span id="git-branch" class="git-branch"></span>
-          <span id="git-meta" class="git-meta"></span>
+        <!-- Поле поиска как в IDEA: лупа, текст или хеш, `.*` — регулярное
+             выражение, `Cc` — регистр, стрелка — недавние запросы. -->
+        <div class="git-search" id="git-search-box">
+          <svg class="git-search-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <circle cx="7" cy="7" r="4.2"></circle>
+            <path d="M10.2 10.2 13.6 13.6"></path>
+          </svg>
+          <input id="git-search" class="git-search-input" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="Поиск по хешу или тексту" aria-label="Поиск по истории: хеш или текст">
+          <button id="git-regex" class="git-search-mode" type="button" aria-pressed="false"
+                  title="Искать регулярное выражение" aria-label="Регулярное выражение">.*</button>
+          <button id="git-case" class="git-search-mode" type="button" aria-pressed="false"
+                  title="Учитывать регистр" aria-label="Учитывать регистр">Cc</button>
+          <button id="git-search-recent" class="git-search-recent" type="button"
+                  aria-label="Недавние запросы" title="Недавние запросы">
+            <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 6l4 4 4-4"></path>
+            </svg>
+          </button>
         </div>
-        <button id="git-refresh" class="git-refresh" type="button" aria-label="Обновить историю" title="Обновить историю">
-          <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"></path>
-            <path d="M13.4 2.2v3.1h-3.1"></path>
+        <button id="git-branch-filter" class="git-filter" type="button" aria-haspopup="menu" aria-expanded="false"
+                title="Фильтр по ветке">
+          <span class="git-filter-label">Branch:</span>
+          <span id="git-branch" class="git-filter-value">Все ветки</span>
+          <svg class="git-filter-arrow" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 6l4 4 4-4"></path>
           </svg>
         </button>
-        <button id="git-close" class="git-close" type="button" aria-label="Закрыть панель" title="Закрыть">
-          <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-            <path d="M5 5l6 6"></path>
-            <path d="M11 5l-6 6"></path>
+        <button id="git-user-filter" class="git-filter" type="button" aria-haspopup="menu" aria-expanded="false"
+                title="Фильтр по автору">
+          <span class="git-filter-label">User:</span>
+          <span id="git-user" class="git-filter-value">Все</span>
+          <svg class="git-filter-arrow" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 6l4 4 4-4"></path>
           </svg>
         </button>
+        <button id="git-date-filter" class="git-filter" type="button" aria-haspopup="menu" aria-expanded="false"
+                title="Фильтр по дате">
+          <span class="git-filter-label">Date:</span>
+          <span id="git-date" class="git-filter-value">Все время</span>
+          <svg class="git-filter-arrow" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 6l4 4 4-4"></path>
+          </svg>
+        </button>
+        <span id="git-meta" class="git-meta"></span>
+        <div class="git-actions">
+          <button id="git-refresh" class="git-refresh" type="button" aria-label="Обновить историю" title="Обновить историю">
+            <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"></path>
+              <path d="M13.4 2.2v3.1h-3.1"></path>
+            </svg>
+          </button>
+          <button id="git-cherry-pick" class="git-cherry" type="button" aria-label="Cherry-pick выбранного коммита"
+                  title="Cherry-pick выбранного коммита в текущую ветку" disabled>
+            <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="4.3" cy="11.7" r="2.1"></circle>
+              <circle cx="11.7" cy="4.3" r="2.1"></circle>
+              <path d="M5.9 10.1 10.1 5.9"></path>
+            </svg>
+          </button>
+          <button id="git-close" class="git-close" type="button" aria-label="Закрыть панель" title="Закрыть">
+            <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <path d="M5 5l6 6"></path>
+              <path d="M11 5l-6 6"></path>
+            </svg>
+          </button>
+        </div>
       </header>
       <div class="git-main">
         <div class="git-list">
@@ -498,6 +548,36 @@
     <div class="actions">
       <button id="delete-cancel" class="link" type="button">Отмена</button>
       <button id="delete-ok" class="danger" type="submit">Удалить</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="git-date-dialog" class="launch confirm" aria-labelledby="git-date-title">
+  <form id="git-date-form">
+    <h2 id="git-date-title">Период коммитов</h2>
+    <label>С
+      <input id="git-date-from" type="datetime-local" required>
+    </label>
+    <label>По
+      <input id="git-date-to" type="datetime-local" required>
+    </label>
+    <p id="git-date-hint" class="hint"></p>
+    <div class="actions">
+      <button id="git-date-reset" class="link" type="button">Все время</button>
+      <button id="git-date-cancel" class="link" type="button">Отмена</button>
+      <button type="submit">Применить</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="git-cherry" class="launch confirm" aria-labelledby="git-cherry-title">
+  <form id="git-cherry-form">
+    <h2 id="git-cherry-title">Cherry-pick коммита?</h2>
+    <p id="git-cherry-text" class="confirm-text"></p>
+    <p class="hint">Коммит будет перенесён в текущую ветку. При конфликте изменения откатятся, рабочая копия останется прежней.</p>
+    <div class="actions">
+      <button id="git-cherry-cancel" class="link" type="button">Отмена</button>
+      <button type="submit">Cherry-pick</button>
     </div>
   </form>
 </dialog>

@@ -1838,38 +1838,114 @@ body.files-resizing { cursor: col-resize; user-select: none; }
 .git-head {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  padding: 3px 6px 3px 16px;
+  gap: 4px 6px;
+  min-width: 0;
+  padding: 4px 6px 4px 8px;
   border-bottom: 1px solid var(--line);
 }
-.git-titles {
+/* Поле поиска как в IDEA: лупа, текст или хеш, `.*` и `Cc` внутри поля,
+   стрелка — недавние запросы. */
+.git-search {
+  flex: 0 1 360px;
+  min-width: 150px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  height: 28px;
+  padding: 0 2px 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.git-search:focus-within { border-color: var(--accent); }
+.git-search-icon { flex: none; width: 14px; height: 14px; color: var(--muted); }
+.git-search-input {
   flex: 1;
   min-width: 0;
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  overflow: hidden;
+  height: 100%;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
 }
-.git-title { flex: none; font-size: 12px; font-weight: 600; }
-.git-branch {
+.git-search-mode {
   flex: none;
-  max-width: 45%;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.git-search-mode:hover { background: var(--select); color: var(--text); }
+.git-search-mode.on { background: var(--select); color: var(--accent); }
+.git-search-recent {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.git-search-recent svg { width: 12px; height: 12px; }
+.git-search-recent:hover { background: var(--select); color: var(--text); }
+/* Выпадающие фильтры: Branch, User, Date — как в окне Git в IDEA. */
+.git-filter {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.git-filter:hover { background: var(--bg); }
+.git-filter-label { color: var(--muted); }
+.git-filter-value {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.git-filter-arrow { flex: none; width: 12px; height: 12px; color: var(--muted); }
+.git-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.git-meta {
-  flex: none;
-  margin-left: auto;
-  color: var(--muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
-.git-refresh, .git-close {
+.git-actions { flex: none; display: flex; align-items: center; gap: 1px; }
+.git-refresh, .git-close, .git-cherry {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -1883,8 +1959,49 @@ body.files-resizing { cursor: col-resize; user-select: none; }
   color: var(--muted);
   cursor: pointer;
 }
-.git-refresh svg, .git-close svg { width: 15px; height: 15px; }
-.git-refresh:hover, .git-close:hover { background: var(--bg); color: var(--text); }
+.git-refresh svg, .git-close svg, .git-cherry svg { width: 15px; height: 15px; }
+.git-refresh:hover,
+.git-close:hover,
+.git-cherry:hover:not(:disabled) { background: var(--bg); color: var(--text); }
+.git-cherry:disabled { opacity: .4; cursor: default; }
+/* Общее меню фильтров панели: висит поверх страницы у своей кнопки. */
+.git-menu {
+  position: fixed;
+  z-index: 50;
+  min-width: 180px;
+  max-width: 360px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .22);
+}
+.git-menu[hidden] { display: none; }
+.git-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.git-menu-item:hover, .git-menu-item:focus-visible { background: var(--bg); outline: none; }
+.git-menu-item.checked { color: var(--accent); }
+.git-menu-item:disabled { color: var(--muted); cursor: default; }
+.git-menu-item:disabled:hover { background: none; }
+.git-menu-check { flex: none; width: 12px; color: var(--accent); }
+.git-menu-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-menu-hint { flex: none; color: var(--muted); font-size: 11px; }
+.git-menu-sep { height: 1px; margin: 4px 2px; background: var(--line); }
 .git-body { flex: 1; min-height: 0; overflow-y: auto; padding: 1px 0; }
 /* Список и подробности стоят рядом, как в окне Git в IDEA: слева история,
    справа — выбранный коммит. */
@@ -2475,8 +2592,15 @@ body.term-height-resizing { cursor: row-resize; user-select: none; }
      экрана, чтобы лента осталась видна. */
   .git-btn { width: 40px; height: 40px; }
   .git-view { height: 38dvh; }
-  .git-head { padding: 2px 4px 2px 12px; }
-  .git-refresh, .git-close { width: 40px; height: 40px; }
+  .git-head { flex-wrap: wrap; padding: 4px 4px 4px 8px; }
+  /* Поле поиска — своей строкой: в одну строку с фильтрами оно уже не влезает. */
+  .git-search { flex: 1 1 100%; max-width: none; height: 34px; }
+  .git-search-input { font-size: 16px; }
+  .git-filter { height: 32px; }
+  .git-filter-value { max-width: 92px; }
+  .git-meta { display: none; }
+  .git-refresh, .git-close, .git-cherry { width: 40px; height: 40px; }
+  .git-menu { max-width: calc(100vw - 16px); }
   /* Подробности коммита на телефоне накрывают список целиком: возврат — в их
      шапке, как у панели файлов. */
   .git-main { position: relative; }

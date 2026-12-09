@@ -24,40 +24,119 @@ pub struct Log {
     pub commits: Vec<CommitInfo>,
 }
 
+/// Фильтры истории из поля поиска и выпадающих фильтров панели Git.
+#[derive(Debug, Default, Clone)]
+pub struct LogFilter {
+    /// Текст или хеш: `git log --grep` ищет по сообщению, а разрешимый хеш
+    /// показывает сам коммит.
+    pub query: String,
+    /// `query` — расширенное регулярное выражение.
+    pub regex: bool,
+    /// Учитывать регистр в `query`.
+    pub case_sensitive: bool,
+    /// Ветка; пусто — все ветки.
+    pub branch: String,
+    /// Автор коммита; пусто — все.
+    pub user: String,
+    /// Начало периода в миллисекундах с Unix; 0 — без ограничения.
+    pub since: i64,
+    /// Конец периода в миллисекундах с Unix; 0 — без ограничения.
+    pub until: i64,
+}
+
 /// История коммитов каталога `cwd` — не больше `limit` (и `MAX_COMMITS`),
-/// пропустив `skip` новых: панель докручивает историю порциями.
-pub fn log(cwd: &str, limit: u32, skip: u32) -> Result<Log, String> {
+/// пропустив `skip` новых: панель докручивает историю порциями. `filter`
+/// сужает историю поиском, веткой, автором и периодом.
+pub fn log(cwd: &str, limit: u32, skip: u32, filter: &LogFilter) -> Result<Log, String> {
     if cwd.trim().is_empty() {
         return Err("у сессии нет каталога".into());
     }
     let limit = usize::try_from(limit).unwrap_or(MAX_COMMITS).clamp(1, MAX_COMMITS);
     let pretty = format!("%H{FIELD}%h{FIELD}%an{FIELD}%ct{FIELD}%D{FIELD}%P{FIELD}%s{RECORD}");
-    let max = format!("--max-count={limit}");
-    let from = format!("--skip={skip}");
-    let format = format!("--pretty=format:{pretty}");
-    // `--all` — история всех веток (и тегов), как «All branches» в IDEA: в
-    // списке видно и то, что ещё не влито в текущую ветку. `origin/HEAD` —
-    // символическая ссылка на ветку по умолчанию, а не ветка: в пометках она
-    // была бы вторым именем уже стоящей рядом ветки.
-    let out = git(
-        cwd,
-        &[
-            "log",
-            "--no-color",
-            "--all",
-            "--date=unix",
-            "--decorate-refs-exclude=refs/remotes/*/HEAD",
-            &max,
-            &from,
-            &format,
-        ],
-    );
     let branch = git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"])
         .map(|s| s.trim().to_owned())
         .unwrap_or_default();
+    let branch = if branch == "HEAD" { String::new() } else { branch };
+    // Хеш (даже сокращённый) — это поиск коммита, а не текста: `git log --grep`
+    // хеши не ищет. Если строка не разрешается в коммит, она остаётся текстом.
+    if let Some(hash) = hash_query(cwd, &filter.query) {
+        let text = git(
+            cwd,
+            &[
+                "show",
+                "-s",
+                "--no-color",
+                "--date=unix",
+                "--decorate-refs-exclude=refs/remotes/*/HEAD",
+                &format!("--pretty=format:{pretty}"),
+                &hash,
+            ],
+        )
+        .map_err(|e| friendly(&e, cwd))?;
+        let mut commits = parse(&text);
+        commits.retain(|commit| hash_matches(cwd, commit, filter));
+        // Одна строка и есть вся страница: следующая порция уже пуста.
+        if skip > 0 {
+            commits.clear();
+        }
+        return Ok(Log { branch, commits });
+    }
+    let mut args: Vec<String> = vec![
+        "log".into(),
+        "--no-color".into(),
+        "--date=unix".into(),
+        "--decorate-refs-exclude=refs/remotes/*/HEAD".into(),
+    ];
+    if filter.branch.trim().is_empty() {
+        // `--all` — история всех веток (и тегов), как «All branches» в IDEA: в
+        // списке видно и то, что ещё не влито в текущую ветку.
+        args.push("--all".into());
+    } else {
+        let branch = filter.branch.trim();
+        if !valid_ref(branch) {
+            return Err("некорректное имя ветки".into());
+        }
+        args.push(branch.to_owned());
+    }
+    let query = filter.query.trim();
+    if !query.is_empty() {
+        if filter.regex {
+            args.push("--extended-regexp".into());
+        } else {
+            args.push("--fixed-strings".into());
+        }
+        if !filter.case_sensitive {
+            args.push("-i".into());
+        }
+        args.push(format!("--grep={query}"));
+    }
+    let user = filter.user.trim();
+    if !user.is_empty() {
+        // `--author` сравнивает шаблон со строкой «Имя <почта>». `<` после имени
+        // не даёт «Ивану» находить «Иванова», а экранирование спасает имена с
+        // символами регулярного выражения.
+        let pattern = if filter.regex {
+            format!("^{} <", escape_regex(user))
+        } else {
+            format!("{user} <")
+        };
+        args.push(format!("--author={pattern}"));
+    }
+    // Период приходит в миллисекундах, git ждёт секунды от Unix.
+    if filter.since > 0 {
+        args.push(format!("--since=@{}", filter.since / 1000));
+    }
+    if filter.until > 0 {
+        args.push(format!("--until=@{}", filter.until / 1000));
+    }
+    args.push(format!("--max-count={limit}"));
+    args.push(format!("--skip={skip}"));
+    args.push(format!("--pretty=format:{pretty}"));
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = git(cwd, &refs);
     match out {
         Ok(text) => Ok(Log {
-            branch: if branch == "HEAD" { String::new() } else { branch },
+            branch,
             commits: parse(&text),
         }),
         // В репозитории без коммитов `git log` падает — это пустая история, а
@@ -70,7 +149,116 @@ pub fn log(cwd: &str, limit: u32, skip: u32) -> Result<Log, String> {
     }
 }
 
-/// Подробности коммита `hash` каталога `cwd` — как окно коммита в IDEA:
+/// Хеш из поля поиска, если строка — существующий коммит (полный или
+/// сокращённый). Всё остальное — текст.
+fn hash_query(cwd: &str, query: &str) -> Option<String> {
+    let query = query.trim();
+    if !(4..=40).contains(&query.len()) || !query.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let spec = format!("{query}^{{commit}}");
+    git(cwd, &["rev-parse", "--verify", "--quiet", &spec])
+        .ok()
+        .map(|text| text.trim().to_owned())
+        .filter(|hash| !hash.is_empty())
+}
+
+/// Коммит из поиска по хешу должен пройти остальные фильтры: автора, период и
+/// ветку. Иначе непонятно, почему поиск показывает коммит вне выбранного среза.
+fn hash_matches(cwd: &str, commit: &CommitInfo, filter: &LogFilter) -> bool {
+    let user = filter.user.trim();
+    if !user.is_empty() && commit.author != user {
+        return false;
+    }
+    if filter.since > 0 && commit.ts > 0 && commit.ts < filter.since {
+        return false;
+    }
+    if filter.until > 0 && commit.ts > 0 && commit.ts > filter.until {
+        return false;
+    }
+    let branch = filter.branch.trim();
+    if !branch.is_empty() {
+        if !valid_ref(branch) {
+            return false;
+        }
+        if git(cwd, &["merge-base", "--is-ancestor", &commit.hash, branch]).is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Имя ссылки из браузера уходит в командную строку git: не разрешаем то, что
+/// git считает диапазоном ревизий или ключом команды.
+fn valid_ref(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name.len() <= 300
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '/' | '@' | '+' | '-'))
+}
+
+/// Экранирование имени автора для расширенного регулярного выражения git.
+fn escape_regex(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(
+            c,
+            '.' | '^' | '$' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '\\'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Перенести коммит `hash` в текущую ветку (cherry-pick). При конфликте
+/// изменения отменяются, рабочая копия остаётся как была, а панель получает
+/// ошибку: полуслияние в репозитории хуже, чем отказ.
+pub fn cherry_pick(cwd: &str, hash: &str) -> Result<(), String> {
+    if cwd.trim().is_empty() {
+        return Err("у сессии нет каталога".into());
+    }
+    // Хеш пришёл из браузера и идёт в командную строку git: только цифры a–f.
+    if !valid_commit_hash(hash) {
+        return Err("некорректный хеш коммита".into());
+    }
+    let hash = hash.to_ascii_lowercase();
+    match git(cwd, &["cherry-pick", "--no-edit", &hash]) {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            // Конфликт или чужие незакоммиченные правки оставляют репозиторий в
+            // состоянии переноса: откатываем, чтобы рабочая копия была прежней.
+            let _ = git(cwd, &["cherry-pick", "--abort"]);
+            Err(cherry_pick_error(&e))
+        }
+    }
+}
+
+fn cherry_pick_error(stderr: &str) -> String {
+    let text = stderr.trim();
+    if text.contains("could not apply") || text.contains("CONFLICT") || text.contains("conflict") {
+        return "конфликт при переносе коммита: изменения отменены".into();
+    }
+    if text.contains("your local changes") || text.contains("Your local changes") {
+        return "в рабочей копии есть незакоммиченные изменения".into();
+    }
+    if text.contains("is a merge but no -m option") {
+        return "merge-коммит нельзя перенести без выбора родителя".into();
+    }
+    if text.is_empty() {
+        return "не удалось перенести коммит".into();
+    }
+    text.lines()
+        .next()
+        .unwrap_or(text)
+        .trim_start_matches("fatal: ")
+        .to_owned()
+}
+
 /// сообщение целиком, автор, дата, пометки и изменённые файлы со статистикой.
 /// Читается тремя запусками git по нажатию на строку истории, не при опросе.
 pub fn show(cwd: &str, hash: &str) -> Result<CommitDetail, String> {
@@ -780,6 +968,9 @@ pub mod state {
         /// и `height`.
         #[serde(default)]
         sizes: Vec<GitSessionSize>,
+        /// Недавние запросы поиска по истории, новые в начале.
+        #[serde(default)]
+        queries: Vec<String>,
     }
 
     pub struct Store {
@@ -813,22 +1004,25 @@ pub mod state {
                 height: file.height,
                 sizes: file.sizes,
                 sessions: file.sessions,
+                queries: file.queries,
             }
         }
 
-        /// Открыть или закрыть панель у сессии `session` и запомнить размер
-        /// панели именно у неё: ширину подробностей и высоту. Неизменённое
-        /// состояние не пишется: панель шлёт его на каждое нажатие, а диск
-        /// должен отдыхать.
+        /// Открыть или закрыть панель у сессии `session`, запомнить размер
+        /// панели именно у неё: ширину подробностей и высоту, и недавние
+        /// запросы поиска. Неизменённое состояние не пишется: панель шлёт его
+        /// на каждое нажатие, а диск должен отдыхать.
         pub fn set(
             &mut self,
             session: &str,
             open: bool,
             width: u32,
             height: u32,
+            queries: &[String],
         ) -> Result<bool, String> {
             let width = width.min(aipanel_proto::MAX_GIT_WIDTH);
             let height = height.min(aipanel_proto::MAX_GIT_HEIGHT);
+            let queries = aipanel_proto::clean_git_queries(queries);
             let mut file = self.read();
             let mut sessions = file.sessions.clone();
             sessions.retain(|s| s != session);
@@ -868,6 +1062,7 @@ pub mod state {
                 && sizes == file.sizes
                 && width == file.width
                 && height == file.height
+                && queries == file.queries
             {
                 return Ok(false);
             }
@@ -875,6 +1070,7 @@ pub mod state {
             file.sizes = sizes;
             file.width = width;
             file.height = height;
+            file.queries = queries;
             self.save(&file)?;
             Ok(true)
         }
@@ -1030,7 +1226,7 @@ mod tests {
             "Первый коммит",
         ]);
 
-        let mut history = log(cwd, 10, 0).unwrap();
+        let mut history = log(cwd, 10, 0, &LogFilter::default()).unwrap();
         assert_eq!(history.branch, "master");
         assert_eq!(history.commits.len(), 1);
         assert_eq!(history.commits[0].subject, "Первый коммит");
@@ -1065,7 +1261,7 @@ mod tests {
             "-m",
             "Боковой",
         ]);
-        history = log(cwd, 10, 0).unwrap();
+        history = log(cwd, 10, 0, &LogFilter::default()).unwrap();
         assert_eq!(history.branch, "side");
         assert_eq!(history.commits.len(), 2);
         let side = history.commits.iter().find(|c| c.subject == "Боковой").unwrap();
@@ -1074,13 +1270,138 @@ mod tests {
         // секундах не гарантирован, поэтому ищем по хешу).
         assert!(history.commits.iter().any(|c| c.hash == side.parents[0]));
         // Порция со сдвигом: вторая страница истории — один старый коммит.
-        let older = log(cwd, 10, 1).unwrap();
+        let older = log(cwd, 10, 1, &LogFilter::default()).unwrap();
         assert_eq!(older.commits.len(), 1);
         assert_ne!(older.commits[0].hash, history.commits[0].hash);
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Дифф рисунка: версия до правки — родитель коммита (`<хеш>^`), а не
+    /// Поиск и фильтры истории: текст, регулярка, регистр, автор, ветка, хеш и
+    /// период. Cherry-pick переносит коммит в текущую ветку.
+    #[test]
+    fn log_filters_and_cherry_pick() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // без git проверять нечего
+        }
+        let base = project("filters");
+        let cwd = base.to_str().unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(cwd)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", cwd)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        let commit = |name: &str, subject: &str| {
+            run(&[
+                "-c",
+                &format!("user.name={name}"),
+                "-c",
+                "user.email=t@example.ru",
+                "commit",
+                "-q",
+                "-m",
+                subject,
+            ]);
+        };
+        run(&["init", "-q", "-b", "master"]);
+        std::fs::write(base.join("a.txt"), "1").unwrap();
+        run(&["add", "-A"]);
+        commit("Стас", "Первый коммит");
+        // Секунды у коммитов должны различаться: иначе период не проверить.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::write(base.join("a.txt"), "2").unwrap();
+        run(&["add", "-A"]);
+        commit("Анна", "Панель Git: поиск");
+        let all = log(cwd, 10, 0, &LogFilter::default()).unwrap();
+        assert_eq!(all.commits.len(), 2);
+        assert_eq!(all.commits[0].subject, "Панель Git: поиск");
+
+        let text = LogFilter {
+            query: "поиск".into(),
+            ..LogFilter::default()
+        };
+        assert_eq!(log(cwd, 10, 0, &text).unwrap().commits.len(), 1);
+        // Без учёта регистра «ПОИСК» тоже находится, с учётом — нет.
+        let loose = LogFilter {
+            query: "ПОИСК".into(),
+            ..LogFilter::default()
+        };
+        assert_eq!(log(cwd, 10, 0, &loose).unwrap().commits.len(), 1);
+        let exact = LogFilter {
+            query: "ПОИСК".into(),
+            case_sensitive: true,
+            ..LogFilter::default()
+        };
+        assert!(log(cwd, 10, 0, &exact).unwrap().commits.is_empty());
+        let regex = LogFilter {
+            query: "^Панель.*поиск$".into(),
+            regex: true,
+            ..LogFilter::default()
+        };
+        assert_eq!(log(cwd, 10, 0, &regex).unwrap().commits.len(), 1);
+
+        // Автор и период: вторая страница отсекается началом периода.
+        let author = LogFilter {
+            user: "Анна".into(),
+            ..LogFilter::default()
+        };
+        assert_eq!(log(cwd, 10, 0, &author).unwrap().commits.len(), 1);
+        let since = LogFilter {
+            since: all.commits[0].ts,
+            ..LogFilter::default()
+        };
+        assert_eq!(log(cwd, 10, 0, &since).unwrap().commits.len(), 1);
+        let until = LogFilter {
+            until: all.commits[0].ts.saturating_sub(1),
+            ..LogFilter::default()
+        };
+        assert_eq!(log(cwd, 10, 0, &until).unwrap().commits.len(), 1);
+        let branch = LogFilter {
+            branch: "master".into(),
+            ..LogFilter::default()
+        };
+        assert_eq!(log(cwd, 10, 0, &branch).unwrap().commits.len(), 2);
+        // Поиск по сокращённому хешу показывает сам коммит.
+        let head = all.commits[0].short.clone();
+        let by_hash = LogFilter {
+            query: head,
+            ..LogFilter::default()
+        };
+        let found = log(cwd, 10, 0, &by_hash).unwrap();
+        assert_eq!(found.commits.len(), 1);
+        assert_eq!(found.commits[0].hash, all.commits[0].hash);
+
+        // Cherry-pick: боковой коммит переносится в master.
+        run(&["checkout", "-q", "-b", "side", "HEAD~1"]);
+        std::fs::write(base.join("b.txt"), "side").unwrap();
+        run(&["add", "-A"]);
+        commit("Стас", "Боковой");
+        let side = log(cwd, 10, 0, &LogFilter::default()).unwrap();
+        let pick = side
+            .commits
+            .iter()
+            .find(|c| c.subject == "Боковой")
+            .unwrap()
+            .hash
+            .clone();
+        run(&["checkout", "-q", "master"]);
+        cherry_pick(cwd, &pick).unwrap();
+        let after = log(cwd, 10, 0, &LogFilter::default()).unwrap();
+        assert_eq!(after.branch, "master");
+        assert!(after.commits.iter().any(|c| c.subject == "Боковой"));
+        assert!(cherry_pick(cwd, "не-хеш").is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// рабочая копия и не сам коммит.
     #[test]
     fn blob_reads_the_version_before_the_change() {
@@ -1132,7 +1453,7 @@ mod tests {
             "Стало",
         ]);
 
-        let history = log(cwd, 5, 0).unwrap();
+        let history = log(cwd, 5, 0, &LogFilter::default()).unwrap();
         let head = history.commits[0].hash.clone();
         let root = history.commits[1].hash.clone();
         assert_eq!(blob(cwd, &head, "shot.png").unwrap(), new);
@@ -1147,9 +1468,9 @@ mod tests {
         let path = project("state").join("git.json");
         let mut store = state::Store::at(path.clone());
         assert_eq!(store.state(), GitState::default());
-        assert!(store.set("claude:a", true, 320, 260).unwrap());
+        assert!(store.set("claude:a", true, 320, 260, &[]).unwrap());
         // Повтор того же — диск не трогаем.
-        assert!(!store.set("claude:a", true, 320, 260).unwrap());
+        assert!(!store.set("claude:a", true, 320, 260, &[]).unwrap());
         assert_eq!(
             state::Store::at(path.clone()).state(),
             GitState {
@@ -1161,10 +1482,11 @@ mod tests {
                     height: 260,
                 }],
                 sessions: vec!["claude:a".into()],
+                queries: Vec::new(),
             }
         );
         // Размер у каждой сессии свой: размер второй не трогает первую.
-        assert!(store.set("claude:b", true, 420, 300).unwrap());
+        assert!(store.set("claude:b", true, 420, 300, &[]).unwrap());
         let sizes = store.state().sizes;
         assert_eq!(sizes.len(), 2, "{sizes:?}");
         assert!(sizes
@@ -1175,21 +1497,21 @@ mod tests {
             .any(|s| s.session == "claude:b" && s.width == 420 && s.height == 300));
         assert_eq!(store.state().sessions, ["claude:a", "claude:b"]);
         // Закрыли у первой — у второй панель остаётся открытой.
-        assert!(store.set("claude:a", false, 320, 260).unwrap());
+        assert!(store.set("claude:a", false, 320, 260, &[]).unwrap());
         assert_eq!(store.state().sessions, ["claude:b"]);
         // Удалённая сессия уходит из состояния вместе со своим размером.
         assert!(store.remove_session("claude:b").unwrap());
         assert!(store.state().sessions.is_empty());
         assert_eq!(store.state().sizes.len(), 1);
         // Мусор из чужого браузера не раздувает файл состояния.
-        assert!(store.set("claude:a", true, u32::MAX, u32::MAX).unwrap());
+        assert!(store.set("claude:a", true, u32::MAX, u32::MAX, &[]).unwrap());
         let state = store.state();
         assert_eq!(state.width, aipanel_proto::MAX_GIT_WIDTH);
         assert_eq!(state.height, aipanel_proto::MAX_GIT_HEIGHT);
         assert_eq!(state.sizes[0].width, aipanel_proto::MAX_GIT_WIDTH);
         assert_eq!(state.sizes[0].height, aipanel_proto::MAX_GIT_HEIGHT);
         // Размер по умолчанию (0) запись в файле не оставляет.
-        assert!(store.set("claude:a", false, 0, 0).unwrap());
+        assert!(store.set("claude:a", false, 0, 0, &[]).unwrap());
         assert_eq!(state::Store::at(path.clone()).state(), GitState::default());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -1691,7 +2013,7 @@ mod tests {
             "refs/remotes/origin/master",
         ]);
 
-        let history = log(cwd, 10, 0).unwrap();
+        let history = log(cwd, 10, 0, &LogFilter::default()).unwrap();
         let refs = &history.commits[0].refs;
         assert!(refs.contains(&"master".to_owned()), "{refs:?}");
         assert!(refs.contains(&"origin/master".to_owned()), "{refs:?}");

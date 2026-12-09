@@ -229,9 +229,14 @@ const DETAILS = Object.fromEntries(
 const stub = `
 (() => {
   const sent = [];
-  const state = { width: 0, height: 0, sizes: [], sessions: [] };
+  const state = { width: 0, height: 0, sizes: [], sessions: [], queries: [] };
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
+  const branches = [
+    { name: 'master', hash: commits[0].hash, current: true, remote: false },
+    { name: 'feature/x', hash: commits[4].hash, current: false, remote: false },
+    { name: 'origin/master', hash: commits[0].hash, current: false, remote: true },
+  ];
   const details = ${JSON.stringify(DETAILS)};
   // 1×1 PNG: тесту важно, что картинка доехала и встала на место, а не её вид.
   const png = ${JSON.stringify(PNG)};
@@ -267,7 +272,26 @@ const stub = `
       const msg = JSON.parse(text);
       sent.push(msg);
       if (msg.t === 'commits') {
-        const source = msg.session === 'claude:d' ? long : commits;
+        let source = msg.session === 'claude:d' ? long : commits;
+        // Фильтры истории — как у настоящего агента: поиск, автор, период,
+        // ветка. Тесту важно, что панель передала их и показала сузившийся список.
+        if (msg.user) source = source.filter((c) => c.author === msg.user);
+        if (msg.since) source = source.filter((c) => c.ts >= msg.since);
+        if (msg.until) source = source.filter((c) => c.ts <= msg.until);
+        if (msg.branch) source = source.filter((c) => (c.refs || []).includes(msg.branch));
+        if (msg.query) {
+          let re = null;
+          if (msg.regex) {
+            try { re = new RegExp(msg.query, msg.case_sensitive ? '' : 'i'); } catch { re = null; }
+          }
+          const needle = msg.case_sensitive ? msg.query : msg.query.toLowerCase();
+          source = source.filter((c) => {
+            const subject = msg.case_sensitive ? c.subject : c.subject.toLowerCase();
+            const hash = msg.case_sensitive ? c.hash : c.hash.toLowerCase();
+            if (re) return re.test(c.subject) || re.test(c.hash);
+            return subject.includes(needle) || hash.startsWith(needle);
+          });
+        }
         const limit = msg.limit || source.length;
         const skip = msg.skip || 0;
         this.emit({
@@ -277,6 +301,10 @@ const stub = `
           commits: source.slice(skip, skip + limit),
           error: null,
         });
+      } else if (msg.t === 'branches') {
+        this.emit({ t: 'branches', id: msg.id, remote: 'git@host:o/api.git', branches, error: null });
+      } else if (msg.t === 'cherry_pick') {
+        this.emit({ t: 'cherry_pick', id: msg.id, error: window.__cherryError || null });
       } else if (msg.t === 'commit') {
         const commit = details[msg.hash] || {
           hash: msg.hash,
@@ -333,6 +361,7 @@ const stub = `
         if (msg.open) state.sessions.push(msg.session);
         if (typeof msg.width === 'number') state.width = msg.width;
         if (typeof msg.height === 'number') state.height = msg.height;
+        if (Array.isArray(msg.queries)) state.queries = msg.queries;
         // Размер запоминается за сессией, как у настоящего агента.
         if (msg.session) {
           state.sizes = state.sizes.filter((size) => size.session !== msg.session);
@@ -351,7 +380,7 @@ const stub = `
         agents: [{
           name: 'pc', online: true, os: 'windows', version: '19.28.0',
           limits: [], pins: [], closed: [],
-          git: { width: state.width, height: state.height, sizes: state.sizes, sessions: state.sessions },
+          git: { width: state.width, height: state.height, sizes: state.sizes, sessions: state.sessions, queries: state.queries },
           sessions,
         }],
       });
@@ -561,6 +590,26 @@ const commitView = `[...document.querySelectorAll('#git-body .git-commit')].map(
   tags: [...row.querySelectorAll('.git-ref')].map((r) => r.textContent),
 }))`;
 
+// Ввод в поле поиска и Enter: дебаунс не ждём, проверяем сам запрос.
+const gitSearch = (text) =>
+  evaluate(`(() => {
+    const input = document.getElementById('git-search');
+    input.value = ${JSON.stringify(text)};
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    return true;
+  })()`);
+
+const clickMenuItem = (label) =>
+  evaluate(`(() => {
+    const item = [...document.querySelectorAll('.git-menu .git-menu-item')]
+      .find((b) => b.textContent.includes(${JSON.stringify(label)}));
+    if (!item) return false;
+    item.click();
+    return true;
+  })()`);
+
+const lastCommits = `window.__sent.filter((m) => m.t === 'commits').slice(-1)[0] || {}`;
+
 try {
   await send('Page.enable');
   await send('Runtime.enable');
@@ -768,8 +817,199 @@ try {
     meta: document.getElementById('git-meta').textContent,
     expanded: document.getElementById('git-btn').getAttribute('aria-expanded'),
   }))()`);
-  check('в шапке панели ветка и число коммитов', head.branch === 'master' && head.meta === '5 коммитов · все ветки', head);
+  check('в шапке панели фильтр веток и число коммитов', head.branch === 'Все ветки' && head.meta === '5 коммитов · все ветки', head);
   check('кнопка в шапке отмечена нажатой', head.expanded === 'true', head);
+
+  // Шапка — панель поиска и фильтров, как в окне Git IDEA.
+  check(
+    'в шапке поле поиска, `.*`, `Cc`, Branch, User, Date и действия',
+    await evaluate(`['git-search','git-regex','git-case','git-branch-filter','git-user-filter','git-date-filter','git-refresh','git-cherry-pick']
+      .every((id) => document.getElementById(id))`),
+  );
+  const toolbar = await evaluate(`(() => {
+    const head = document.querySelector('.git-head');
+    const box = (id) => document.getElementById(id).getBoundingClientRect();
+    return {
+      overflow: head.scrollWidth - head.clientWidth,
+      search: box('git-search-box').width,
+      height: head.getBoundingClientRect().height,
+      cherry: box('git-cherry-pick').width,
+      actionsRight: Math.round(box('git-close').right),
+      headRight: Math.round(head.getBoundingClientRect().right),
+      filters: ['git-branch-filter','git-user-filter','git-date-filter'].map((id) => Math.round(box(id).left)),
+    };
+  })()`);
+  check(
+    'панель поиска и фильтров помещается в одну строку',
+    toolbar.overflow <= 1 &&
+      toolbar.search >= 200 &&
+      toolbar.height <= 40 &&
+      toolbar.filters[0] < toolbar.filters[1] &&
+      toolbar.filters[1] < toolbar.filters[2] &&
+      Math.abs(toolbar.actionsRight - toolbar.headRight) <= 10,
+    toolbar,
+  );
+
+  // Поиск по тексту: Enter отправляет фильтр агенту и сужает историю.
+  await gitSearch('Агент');
+  await sleep(200);
+  let filterAsk = await evaluate(lastCommits);
+  let filterRows = await evaluate(commitView);
+  check(
+    'поиск ушёл агенту и сузил историю',
+    filterAsk.query === 'Агент' && filterRows.length === 1 && filterRows[0].subject === 'Агент: история коммитов',
+    { asked: filterAsk, filtered: filterRows },
+  );
+
+  // `.*` включает регулярное выражение, `Cc` — регистрозависимость.
+  await evaluate(`document.getElementById('git-regex').click()`);
+  await sleep(200);
+  check('`.*` включает регулярное выражение', (await evaluate(lastCommits)).regex === true);
+  await gitSearch('Агент|Ветка');
+  await sleep(200);
+  filterRows = await evaluate(commitView);
+  check('регулярка ищет по двум совпадениям', filterRows.length === 2, filterRows);
+  await evaluate(`document.getElementById('git-regex').click()`);
+  await evaluate(`document.getElementById('git-case').click()`);
+  await gitSearch('агент');
+  await sleep(200);
+  filterAsk = await evaluate(lastCommits);
+  filterRows = await evaluate(commitView);
+  check(
+    '`Cc` ищет с учётом регистра',
+    filterAsk.case_sensitive === true && filterRows.length === 0,
+    { asked: filterAsk, filtered: filterRows },
+  );
+  await evaluate(`document.getElementById('git-case').click()`);
+
+  // Недавние запросы живут в памяти агента и открываются стрелкой.
+  await sleep(100);
+  check(
+    'недавний запрос сохранён у агента',
+    await evaluate(`window.__state.queries.includes('Агент')`),
+    await evaluate(`window.__state.queries`),
+  );
+  await evaluate(`document.getElementById('git-search-recent').click()`);
+  check(
+    'стрелка открывает недавние запросы',
+    await evaluate(`[...document.querySelectorAll('.git-menu .git-menu-item')].some((b) => b.textContent.includes('Агент'))`),
+  );
+  await evaluate(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+  await gitSearch('');
+  await sleep(200);
+  check('сброс поиска вернул всю историю', (await evaluate(commitView)).length === 5);
+
+  // Branch — выпадающий фильтр по веткам из агента.
+  await evaluate(`document.getElementById('git-branch-filter').click()`);
+  await sleep(200);
+  check(
+    'фильтр веток показывает ветки из агента',
+    await evaluate(`[...document.querySelectorAll('.git-menu .git-menu-item')].some((b) => b.textContent.includes('feature/x'))`),
+  );
+  await clickMenuItem('feature/x');
+  await sleep(200);
+  filterAsk = await evaluate(lastCommits);
+  filterRows = await evaluate(commitView);
+  check(
+    'фильтр по ветке ушёл агенту',
+    filterAsk.branch === 'feature/x' && filterRows.length === 1 && filterRows[0].subject === 'Корень истории',
+    { asked: filterAsk, filtered: filterRows },
+  );
+  check(
+    'в шапке видно выбранную ветку',
+    (await evaluate(`document.getElementById('git-branch').textContent`)) === 'feature/x',
+  );
+  await evaluate(`document.getElementById('git-branch-filter').click()`);
+  await clickMenuItem('Все ветки');
+  await sleep(200);
+
+  // User — фильтр по автору из загруженной истории.
+  await evaluate(`document.getElementById('git-user-filter').click()`);
+  await sleep(100);
+  await clickMenuItem('Ann');
+  await sleep(200);
+  filterAsk = await evaluate(lastCommits);
+  filterRows = await evaluate(commitView);
+  check(
+    'фильтр по автору ушёл агенту',
+    filterAsk.user === 'Ann' && filterRows.length === 2 && filterRows.every((r) => r.author === 'Ann'),
+    { asked: filterAsk, filtered: filterRows },
+  );
+  await evaluate(`document.getElementById('git-user-filter').click()`);
+  await clickMenuItem('Все пользователи');
+  await sleep(200);
+
+  // Date — 24 часа, 7 дней и свой период в модалке.
+  await evaluate(`document.getElementById('git-date-filter').click()`);
+  await clickMenuItem('Последние 24 часа');
+  await sleep(200);
+  filterAsk = await evaluate(lastCommits);
+  check('пресет 24 часа уходит агенту', filterAsk.since > 0 && !filterAsk.until, filterAsk);
+  await evaluate(`document.getElementById('git-date-filter').click()`);
+  await clickMenuItem('Последние 7 дней');
+  await sleep(200);
+  filterRows = await evaluate(commitView);
+  check('пресет 7 дней оставляет сегодня и вчера', filterRows.length === 2, filterRows);
+  await evaluate(`document.getElementById('git-date-filter').click()`);
+  await clickMenuItem('Свой период…');
+  await sleep(100);
+  const dateDialog = await evaluate(`document.getElementById('git-date-dialog').open`);
+  await evaluate(`(() => {
+    const pad = (n) => String(n).padStart(2, '0');
+    const fmt = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+      'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    document.getElementById('git-date-from').value = fmt(new Date(Date.now() - 3 * 86400000));
+    document.getElementById('git-date-to').value = fmt(new Date());
+    document.getElementById('git-date-form').requestSubmit();
+    return true;
+  })()`);
+  await sleep(200);
+  filterAsk = await evaluate(lastCommits);
+  check('свой период вводится в модалке', dateDialog && filterAsk.since > 0 && filterAsk.until > 0, { dateDialog, asked: filterAsk });
+  await evaluate(`document.getElementById('git-date-filter').click()`);
+  await clickMenuItem('Все время');
+  await sleep(200);
+  check('сброс даты вернул всю историю', (await evaluate(commitView)).length === 5);
+
+  // Кнопка обновления перечитывает историю с теми же фильтрами.
+  const askedBefore = await evaluate(`window.__sent.filter((m) => m.t === 'commits').length`);
+  await evaluate(`document.getElementById('git-refresh').click()`);
+  await sleep(150);
+  const askedAfter = await evaluate(`window.__sent.filter((m) => m.t === 'commits').length`);
+  check('кнопка обновления перечитывает историю', askedAfter === askedBefore + 1, { askedBefore, askedAfter });
+
+  // Cherry-pick: подтверждение, запрос агенту и сообщение о результате.
+  const cherryHash = await evaluate(`(() => {
+    const row = document.querySelectorAll('#git-body .git-commit')[1];
+    row.click();
+    return row.dataset.hash;
+  })()`);
+  await sleep(200);
+  await evaluate(`document.getElementById('git-cherry-pick').click()`);
+  await sleep(100);
+  check('черри-пик спрашивает подтверждение', await evaluate(`document.getElementById('git-cherry').open`));
+  await evaluate(`document.getElementById('git-cherry-form').requestSubmit()`);
+  await sleep(200);
+  const cherry = await evaluate(`window.__sent.filter((m) => m.t === 'cherry_pick').slice(-1)[0] || {}`);
+  check('черри-пик ушёл агенту с выбранным хешем', cherry.hash === cherryHash, { cherry, cherryHash });
+  check(
+    'успешный черри-пик сообщает результат',
+    await evaluate(`document.getElementById('hint').textContent.includes('перенесён')`),
+  );
+  await evaluate(`window.__cherryError = 'конфликт при переносе коммита: изменения отменены'`);
+  await evaluate(`document.querySelectorAll('#git-body .git-commit')[1].click()`);
+  await sleep(150);
+  await evaluate(`document.getElementById('git-cherry-pick').click()`);
+  await evaluate(`document.getElementById('git-cherry-form').requestSubmit()`);
+  await sleep(200);
+  check(
+    'конфликт черри-пика показывается ошибкой',
+    await evaluate(`document.getElementById('hint').textContent.includes('конфликт')`),
+  );
+  await evaluate(`window.__cherryError = ''`);
+  // Возвращаем выбор на HEAD: дальнейшие проверки смотрят его подробности.
+  await evaluate(`document.querySelector('#git-body .git-commit').click()`);
+  await sleep(200);
 
   // Подробности выбранного коммита — справа от истории, как в IDEA. При
   // открытии панели выбран HEAD, поэтому его данные уже пришли.
@@ -1566,12 +1806,14 @@ try {
   );
 
   // Обновление истории: тот же список спрашивается заново.
+  const refreshBefore = await evaluate(`window.__sent.filter((m) => m.t === 'commits').length`);
   await evaluate(`document.getElementById('git-refresh').click()`);
   await sleep(150);
-  check(
-    'обновление повторяет запрос истории',
-    (await evaluate(`window.__sent.filter((m) => m.t === 'commits').length`)) === 2,
-  );
+  const refreshAfter = await evaluate(`window.__sent.filter((m) => m.t === 'commits').length`);
+  check('обновление повторяет запрос истории', refreshAfter === refreshBefore + 1, {
+    refreshBefore,
+    refreshAfter,
+  });
 
   // Стрелки ходят по списку, не сбивая первый элемент с табуляции.
   await evaluate(`document.querySelector('#git-body .git-commit').focus()`);
@@ -1659,9 +1901,25 @@ try {
       viewport: window.innerHeight,
       row: Math.round(document.querySelector('#git-body .git-commit').getBoundingClientRect().height),
       btn: Math.round(document.getElementById('git-btn').getBoundingClientRect().width),
+      search: (() => {
+        const search = document.getElementById('git-search-box').getBoundingClientRect();
+        const filter = document.getElementById('git-branch-filter').getBoundingClientRect();
+        const head = document.querySelector('.git-head').getBoundingClientRect();
+        return {
+          width: Math.round(search.width),
+          head: Math.round(head.width),
+          ownRow: search.bottom <= filter.top + 1,
+          overflow: document.querySelector('.git-head').scrollWidth - document.querySelector('.git-head').clientWidth,
+        };
+      })(),
     };
   })()`);
   check('на телефоне панель во всю ширину', phone.width === phone.main, phone);
+  check(
+    'на телефоне поиск своей строкой во всю ширину',
+    phone.search.ownRow && phone.search.width > phone.search.head * 0.7 && phone.search.overflow <= 1,
+    phone.search,
+  );
   check('на телефоне панель занимает меньше половины экрана', phone.height < phone.viewport * 0.5, phone);
   check('строка коммита на телефоне попадает под палец', phone.row >= 40, phone);
   check('кнопка Git на телефоне размером с палец', phone.btn >= 40, phone);

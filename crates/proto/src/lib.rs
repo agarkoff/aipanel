@@ -480,6 +480,11 @@ pub struct GitState {
     /// сессию не открывает её панель: у каждой сессии своё состояние.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sessions: Vec<String>,
+    /// Недавние запросы поиска по истории — общие для машины, новые в начале.
+    /// Поле приходит и пустым: иначе очистка списка в одном браузере не дошла
+    /// бы до остальных.
+    #[serde(default)]
+    pub queries: Vec<String>,
 }
 
 /// Размер нижней панели терминала, запомненный для одной сессии.
@@ -917,6 +922,14 @@ pub enum AgentMsg {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         commit: Option<Box<CommitDetail>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Cherry-pick коммита `hash` прошёл: `error` пуста. При конфликте изменения
+    /// отменены, а в `error` — причина, чтобы рабочая копия не осталась в
+    /// состоянии слияния.
+    CherryPick {
+        id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
@@ -1452,6 +1465,35 @@ pub const MAX_GIT_HEIGHT: u32 = 2000;
 /// Сколько сессий с открытой панелью Git помнит агент. Больше — это уже не
 /// состояние интерфейса, а журнал.
 pub const MAX_GIT_SESSIONS: usize = 100;
+
+/// Сколько недавних запросов поиска по истории помнит агент. Список — подсказка,
+/// а не архив: новые сверху, старые уходят.
+pub const MAX_GIT_QUERIES: usize = 20;
+
+/// Наибольшая длина одного запроса поиска по истории. Длиннее — уже не поиск,
+/// а вставленный текст, и канал браузера он занимать не должен.
+pub const MAX_GIT_QUERY: usize = 200;
+
+/// Поиск по истории приходит из браузера: пустые и слишком длинные строки
+/// отбрасываем, повторы убираем, свежие оставляем первыми.
+pub fn clean_git_queries(queries: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for query in queries {
+        let text = query.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let text: String = text.chars().take(MAX_GIT_QUERY).collect();
+        if out.iter().any(|known| known == &text) {
+            continue;
+        }
+        out.push(text);
+        if out.len() >= MAX_GIT_QUERIES {
+            break;
+        }
+    }
+    out
+}
 
 /// Наибольшая длина команды терминала в символах. Одной строки хватает для
 /// любой разумной команды, а мусор из чужого браузера не должен раздувать
@@ -2316,6 +2358,8 @@ pub enum ServerMsg {
     },
     /// Прислать историю коммитов репозитория сессии `session` — `limit`
     /// последних, считая от HEAD, пропустив `skip` новых. Ответ — `AgentMsg::Commits`.
+    /// `query` ищет по теме и телу коммита или по хешу, `branch` и `user`
+    /// сужают историю до ветки и автора, `since`/`until` — до периода.
     Commits {
         id: String,
         session: String,
@@ -2323,11 +2367,32 @@ pub enum ServerMsg {
         limit: u32,
         #[serde(default)]
         skip: u32,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        query: String,
+        /// `query` — регулярное выражение.
+        #[serde(default, skip_serializing_if = "is_false")]
+        regex: bool,
+        /// Учитывать регистр в `query`.
+        #[serde(default, skip_serializing_if = "is_false")]
+        case_sensitive: bool,
+        /// Показывать только эту ветку; пусто — все ветки.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        branch: String,
+        /// Показывать только коммиты этого автора; пусто — всех.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        user: String,
+        /// Начало периода в миллисекундах с Unix; 0 — без ограничения.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        since: i64,
+        /// Конец периода в миллисекундах с Unix; 0 — без ограничения.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        until: i64,
     },
     /// Открыть (`open`) или закрыть панель Git у сессии `session`, задать
     /// ширину подробностей (`width`, 0 — по умолчанию) и высоту панели
-    /// (`height`, 0 — по умолчанию). Ответа нет: состояние приходит при
-    /// подключении и после каждого изменения.
+    /// (`height`, 0 — по умолчанию). `queries` — недавние запросы поиска по
+    /// истории, новые в начале. Ответа нет: состояние приходит при подключении
+    /// и после каждого изменения.
     GitStateSet {
         session: String,
         open: bool,
@@ -2335,6 +2400,15 @@ pub enum ServerMsg {
         width: u32,
         #[serde(default)]
         height: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        queries: Vec<String>,
+    },
+    /// Перенести коммит `hash` в текущую ветку репозитория сессии `session`
+    /// (cherry-pick). Ответ — `AgentMsg::CherryPick`.
+    CherryPick {
+        id: String,
+        session: String,
+        hash: String,
     },
     /// Прислать подробности коммита `hash` репозитория сессии `session` — для
     /// панели справа от истории. Ответ — `AgentMsg::Commit`.

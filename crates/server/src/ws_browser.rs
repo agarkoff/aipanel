@@ -402,7 +402,8 @@ pub(crate) enum BrowserMsg {
     },
     /// История коммитов репозитория сессии `session` для нижней панели Git.
     /// `limit` — сколько за раз, `skip` — сколько новых пропустить: так панель
-    /// докручивает историю порциями. Ответ — `commits`.
+    /// докручивает историю порциями. `query`, `branch`, `user` и `since`/`until`
+    /// — фильтры поиска. Ответ — `commits`.
     Commits {
         id: String,
         agent: String,
@@ -411,6 +412,27 @@ pub(crate) enum BrowserMsg {
         limit: u32,
         #[serde(default)]
         skip: u32,
+        #[serde(default)]
+        query: String,
+        #[serde(default)]
+        regex: bool,
+        #[serde(default)]
+        case_sensitive: bool,
+        #[serde(default)]
+        branch: String,
+        #[serde(default)]
+        user: String,
+        #[serde(default)]
+        since: i64,
+        #[serde(default)]
+        until: i64,
+    },
+    /// Перенести коммит `hash` в текущую ветку (cherry-pick). Ответ — `result`.
+    CherryPick {
+        id: String,
+        agent: String,
+        session: String,
+        hash: String,
     },
     /// Подробности коммита `hash` для панели справа от истории. Ответ — `commit`.
     Commit {
@@ -469,6 +491,8 @@ pub(crate) enum BrowserMsg {
         width: u32,
         #[serde(default)]
         height: u32,
+        #[serde(default)]
+        queries: Vec<String>,
     },
     /// Открыть (`open`) или закрыть нижнюю панель терминала у сессии `session`,
     /// задать её высоту (`height`, 0 — по умолчанию) и флажок «под
@@ -1156,6 +1180,13 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             session,
             limit,
             skip,
+            query,
+            regex,
+            case_sensitive,
+            branch,
+            user,
+            since,
+            until,
         } => {
             if !valid_session(&session) {
                 reply(&inner, browser, &id, "некорректная сессия");
@@ -1164,6 +1195,10 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             // Панель просит порцию; больше MAX_COMMITS за раз всё равно не надо.
             let max = u32::try_from(aipanel_proto::MAX_COMMITS).unwrap_or(u32::MAX);
             let limit = if limit == 0 { max } else { limit.min(max) };
+            // Поля фильтра пришли из браузера: длину ограничиваем, чтобы канал
+            // и файл состояния не раздувались от случайной строки.
+            let take =
+                |text: String, len: usize| -> String { text.trim().chars().take(len).collect() };
             let cmd = format!("{browser}:{}", inner.id());
             command(
                 &mut inner,
@@ -1176,6 +1211,42 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     session,
                     limit,
                     skip,
+                    query: take(query, aipanel_proto::MAX_GIT_QUERY),
+                    regex,
+                    case_sensitive,
+                    branch: take(branch, 300),
+                    user: take(user, aipanel_proto::MAX_GIT_QUERY),
+                    since: since.max(0),
+                    until: until.max(0),
+                },
+            );
+        }
+        BrowserMsg::CherryPick {
+            id,
+            agent,
+            session,
+            hash,
+        } => {
+            if !valid_session(&session) {
+                reply(&inner, browser, &id, "некорректная сессия");
+                return;
+            }
+            // Хеш пойдёт в командную строку git на машине агента.
+            if !aipanel_proto::valid_commit_hash(&hash) {
+                reply(&inner, browser, &id, "некорректный хеш коммита");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::CherryPick {
+                    id: cmd,
+                    session,
+                    hash,
                 },
             );
         }
@@ -1716,6 +1787,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             open,
             width,
             height,
+            queries,
         } => {
             let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
                 return;
@@ -1727,6 +1799,9 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             // не рос от случайного числа.
             let width = width.min(aipanel_proto::MAX_GIT_WIDTH);
             let height = height.min(aipanel_proto::MAX_GIT_HEIGHT);
+            // Недавние запросы — подсказка поиска: обрезаем, убираем повторы и
+            // держим только свежие.
+            let queries = aipanel_proto::clean_git_queries(&queries);
             // Как и состояние панели файлов, меняем сразу: иначе следующее
             // обновление списка агентов откатило бы нажатие до ответа агента.
             // Открытость — своя у каждой сессии.
@@ -1742,6 +1817,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     }
                     entry.git.width = width;
                     entry.git.height = height;
+                    entry.git.queries.clone_from(&queries);
                     // Размер запоминается за сессией: у каждой он свой. Размер
                     // по умолчанию (нули) записи не заводит.
                     if width == 0 && height == 0 {
@@ -1775,6 +1851,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     open,
                     width,
                     height,
+                    queries,
                 },
             );
         }

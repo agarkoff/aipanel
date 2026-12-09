@@ -377,6 +377,7 @@ function onMessage(msg) {
     onFilesResult(msg);
   } else if (msg.t === 'branches') {
     onBranches(msg);
+    onGitBranches(msg);
   } else if (msg.t === 'file_text') {
     onFileText(msg);
   } else if (msg.t === 'file_icons') {
@@ -385,6 +386,8 @@ function onMessage(msg) {
     onCommits(msg);
   } else if (msg.t === 'commit') {
     onCommit(msg);
+  } else if (msg.t === 'cherry_pick') {
+    onCherryPick(msg);
   } else if (msg.t === 'commit_diff') {
     onCommitDiff(msg);
   } else if (msg.t === 'terminal') {
@@ -425,13 +428,15 @@ function onMessage(msg) {
     // показываем — раньше здесь стояло «Доставлено агенту.», и на телефоне
     // оно всплывало внизу списка сессий при старте.
     else if (!onFileTextError(msg.id, msg.error) && !onFilesError(msg.id, msg.error)) {
-      if (!onBranchesError(msg.id)) {
+      if (!onBranchesError(msg.id) && !onGitBranchesError(msg.id)) {
         if (!onFileIconsError(msg.id)) {
           if (!onCommitsError(msg.id, msg.error)) {
             if (!onCommitError(msg.id, msg.error)) {
               if (!onCommitDiffError(msg.id, msg.error)) {
                 if (!onCommitFileError(msg.id, msg.error)) {
-                  if (!onDefinitionError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+                  if (!onDefinitionError(msg.id, msg.error)) {
+                    if (!onCherryPickError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+                  }
                 }
               }
             }

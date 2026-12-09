@@ -791,10 +791,11 @@ impl Agent {
                 open,
                 width,
                 height,
+                queries,
             } => {
                 let saved = {
                     let mut store = self.git.lock().unwrap();
-                    store.set(&session, open, width, height)
+                    store.set(&session, open, width, height, &queries)
                 };
                 match saved {
                     Ok(true) => {
@@ -926,13 +927,29 @@ impl Agent {
                 session,
                 limit,
                 skip,
+                query,
+                regex,
+                case_sensitive,
+                branch,
+                user,
+                since,
+                until,
             } => {
                 // Каталог сессии знает только агент: панель его не присылает.
                 let cwd = self.cwds.lock().unwrap().get(&session).cloned();
                 let out = self.out.clone();
+                let filter = git::LogFilter {
+                    query,
+                    regex,
+                    case_sensitive,
+                    branch,
+                    user,
+                    since,
+                    until,
+                };
                 tokio::task::spawn_blocking(move || {
                     let msg = match cwd.as_deref() {
-                        Some(cwd) => match git::log(cwd, limit, skip) {
+                        Some(cwd) => match git::log(cwd, limit, skip, &filter) {
                             Ok(log) => AgentMsg::Commits {
                                 id,
                                 branch: log.branch,
@@ -954,6 +971,17 @@ impl Agent {
                         },
                     };
                     let _ = out.send(msg);
+                });
+            }
+            ServerMsg::CherryPick { id, session, hash } => {
+                let cwd = self.cwds.lock().unwrap().get(&session).cloned();
+                let out = self.out.clone();
+                tokio::task::spawn_blocking(move || {
+                    let error = match cwd.as_deref() {
+                        Some(cwd) => git::cherry_pick(cwd, &hash).err(),
+                        None => Some("каталог сессии неизвестен".into()),
+                    };
+                    let _ = out.send(AgentMsg::CherryPick { id, error });
                 });
             }
             ServerMsg::Commit { id, session, hash } => {

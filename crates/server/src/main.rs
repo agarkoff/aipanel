@@ -1143,6 +1143,7 @@ mod tests {
                 open: true,
                 width: 320,
                 height: 260,
+                queries: vec!["панель".into(), "панель".into(), "  ".into()],
             },
         );
         // Панель видит своё состояние сразу: следующее обновление списка
@@ -1152,6 +1153,10 @@ mod tests {
         assert_eq!(json["agents"][0]["git"]["width"], 320);
         assert_eq!(json["agents"][0]["git"]["height"], 260);
         assert_eq!(json["agents"][0]["git"]["sessions"][0], "claude:s1");
+        assert_eq!(
+            json["agents"][0]["git"]["queries"],
+            serde_json::json!(["панель"])
+        );
         assert_eq!(
             json["agents"][0]["git"]["sizes"][0],
             serde_json::json!({ "session": "claude:s1", "width": 320, "height": 260 })
@@ -1163,11 +1168,13 @@ mod tests {
                 open,
                 width,
                 height,
+                queries,
             } => {
                 assert_eq!(session, "claude:s1");
                 assert!(open);
                 assert_eq!(width, 320);
                 assert_eq!(height, 260);
+                assert_eq!(queries, ["панель"]);
             }
             other => panic!("{other:?}"),
         }
@@ -1182,6 +1189,7 @@ mod tests {
                 open: true,
                 width: 420,
                 height: 300,
+                queries: Vec::new(),
             },
         );
         let sent = brx.try_recv().unwrap();
@@ -1202,6 +1210,7 @@ mod tests {
                 open: false,
                 width: 320,
                 height: 260,
+                queries: Vec::new(),
             },
         );
         let sent = brx.try_recv().unwrap();
@@ -1369,6 +1378,13 @@ mod tests {
                 session: "claude:s1".into(),
                 limit: 200,
                 skip: 0,
+                query: "панель".into(),
+                regex: false,
+                case_sensitive: true,
+                branch: "master".into(),
+                user: "Стас".into(),
+                since: 1_700_000_000_000,
+                until: 1_800_000_000_000,
             },
         );
         let cmd = match arx.try_recv().unwrap() {
@@ -1377,10 +1393,21 @@ mod tests {
                 session,
                 limit,
                 skip,
+                query,
+                branch,
+                user,
+                since,
+                case_sensitive,
+                ..
             } => {
                 assert_eq!(session, "claude:s1");
                 assert_eq!(limit, 200);
                 assert_eq!(skip, 0);
+                assert_eq!(query, "панель");
+                assert_eq!(branch, "master");
+                assert_eq!(user, "Стас");
+                assert_eq!(since, 1_700_000_000_000);
+                assert!(case_sensitive);
                 id
             }
             other => panic!("{other:?}"),
