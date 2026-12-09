@@ -918,6 +918,7 @@ pub(crate) fn on_agent_msg(
                     .map(|b| aipanel_proto::CommitBranch {
                         name: truncate(b.name, 200),
                         current: b.current,
+                        remote: b.remote,
                     })
                     .collect(),
             });

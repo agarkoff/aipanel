@@ -199,8 +199,8 @@ const DETAILS = Object.fromEntries(
             ]
           : c.hash === COMMITS[1].hash
             ? [
-                { name: 'master', current: false },
                 { name: 'topic/x', current: true },
+                { name: 'master', current: false },
               ]
             // Коммит есть только в другой ветке: он не на текущей.
             : c.hash === COMMITS[3].hash
@@ -1491,7 +1491,11 @@ try {
         ]) &&
       other.files.find((f) => f.name === 'main.rs').color === other.deletedColor &&
       other.branches !== null &&
-      other.branches.chips.some((chip) => chip.name === 'topic/x' && chip.current) &&
+      JSON.stringify(other.branches.chips) ===
+        JSON.stringify([
+          { name: 'topic/x', current: true },
+          { name: 'master', current: false },
+        ]) &&
       other.tags !== null &&
       other.tags.label === 'Тег' &&
       JSON.stringify(other.tags.chips) === JSON.stringify(['v19.28']),
@@ -1784,6 +1788,115 @@ try {
     'после конца истории новых запросов нет',
     (await evaluate(`window.__sent.filter((m) => m.t === 'commits').length`)) === before,
   );
+
+  // Хеш в ответе агента — ссылка с подчёркиванием чёрточками: подсказка при
+  // наведении и переход к строке нижней панели по клику.
+  await clickSession('Git история');
+  await sleep(250);
+  const hashText = `Коммиты ${COMMITS[1].short} и ${COMMITS[0].hash}, ещё \`${COMMITS[2].short}\`.`;
+  const hashLinks = await evaluate(`(() => {
+    const box = document.createElement('div');
+    box.id = 'hash-test';
+    box.className = 'md';
+    box.append(renderMarkdown(${JSON.stringify(hashText)}, mdOptions()));
+    document.body.append(box);
+    const links = [...box.querySelectorAll('a.git-hash')];
+    const style = links.length ? getComputedStyle(links[0]) : null;
+    return {
+      count: links.length,
+      texts: links.map((a) => a.textContent),
+      underline: style
+        ? { line: style.textDecorationLine, style: style.textDecorationStyle }
+        : null,
+    };
+  })()`);
+  check(
+    'короткий и полный хеш в ленте — ссылки',
+    hashLinks.count === 3 &&
+      JSON.stringify(hashLinks.texts) ===
+        JSON.stringify([COMMITS[1].short, COMMITS[0].hash, COMMITS[2].short]),
+    hashLinks,
+  );
+  check(
+    'хеш подчёркнут чёрточками',
+    hashLinks.underline !== null &&
+      hashLinks.underline.line.includes('underline') &&
+      hashLinks.underline.style === 'dashed',
+    hashLinks.underline,
+  );
+  await evaluate(`document.querySelector('#hash-test a.git-hash').dispatchEvent(new MouseEvent('mouseenter'))`);
+  await sleep(200);
+  const hashPop = await evaluate(`(() => {
+    const box = document.querySelector('.git-pop');
+    if (!box) return { missing: true };
+    const sel = document.querySelector('.sel-bar');
+    const boxStyle = getComputedStyle(box);
+    const selStyle = getComputedStyle(sel);
+    return {
+      hidden: box.hidden,
+      when: box.querySelector('.git-pop-when')?.textContent || '',
+      subject: box.querySelector('.git-pop-subject')?.textContent || '',
+      author: box.querySelector('.git-pop-value')?.textContent || '',
+      branches: [...box.querySelectorAll('.git-pop-branch')].map((b) => ({
+        name: b.textContent,
+        current: b.classList.contains('current'),
+      })),
+      tags: [...box.querySelectorAll('.git-pop-tag')].map((t) => t.textContent),
+      font: parseFloat(boxStyle.fontSize),
+      radius: boxStyle.borderRadius,
+      background: boxStyle.backgroundColor,
+      selRadius: selStyle.borderRadius,
+      selBackground: selStyle.backgroundColor,
+      pointer: boxStyle.pointerEvents,
+    };
+  })()`);
+  check(
+    'подсказка хеша — своя плашка, крупнее системной',
+    !hashPop.hidden &&
+      hashPop.font >= 13.5 &&
+      hashPop.radius === hashPop.selRadius &&
+      hashPop.background === hashPop.selBackground &&
+      hashPop.pointer === 'none',
+    hashPop,
+  );
+  check(
+    'подсказка: дата, описание, автор и теги',
+    /^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}$/.test(hashPop.when) &&
+      hashPop.subject === 'Агент: история коммитов' &&
+      hashPop.author === 'Ann' &&
+      JSON.stringify(hashPop.tags) === JSON.stringify(['v19.28']),
+    hashPop,
+  );
+  check(
+    'ветки столбиком: текущая первой',
+    JSON.stringify(hashPop.branches) ===
+      JSON.stringify([
+        { name: 'topic/x', current: true },
+        { name: 'master', current: false },
+      ]),
+    hashPop.branches,
+  );
+  const hashJump = await evaluate(`(() => {
+    document.getElementById('git-close').click();
+    document.querySelector('#hash-test a.git-hash').click();
+    return {
+      hidden: document.getElementById('git-view').hidden,
+      current: document.querySelector('#git-body .git-commit.current')?.dataset.hash,
+      focused: document.activeElement?.dataset?.hash || '',
+      subject: document.querySelector('#git-detail .git-detail-subject')?.textContent,
+      popHidden: document.querySelector('.git-pop')?.hidden,
+    };
+  })()`);
+  check(
+    'клик по хешу открыл панель и выбрал строку коммита',
+    !hashJump.hidden &&
+      hashJump.popHidden &&
+      hashJump.current === COMMITS[1].hash &&
+      hashJump.focused === COMMITS[1].hash &&
+      hashJump.subject === 'Агент: история коммитов',
+    hashJump,
+  );
+  await evaluate(`document.getElementById('hash-test').remove()`);
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
 } catch (error) {

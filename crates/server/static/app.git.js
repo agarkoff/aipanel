@@ -77,7 +77,328 @@ const gitPanel = {
   heightDragging: false, // тянут верхний край панели
   collapsed: new Set(), // свёрнутые папки дерева файлов (полные пути)
   fileSelected: '', // выделенный файл в дереве подробностей (путь)
+  jump: '', // хеш, к строке которого нужно перейти (короткий или полный)
+  reveal: '', // строку с этим хешем прокрутить и выделить после отрисовки
 };
+
+// ------------------------------------------------------------ хеши в ленте
+
+// Ссылка на коммит прямо в ответе агента: подчёркивание чёрточками, подсказка
+// с подробностями при наведении и переход к строке нижней панели Git по клику.
+// Подробности берём тем же запросом `commit`, что и панель, и запоминаем: одно
+// наведение не должно превращаться в чтение git при каждом движении мыши.
+const GIT_HASH_CACHE = 80;
+const gitHashInfo = new Map(); // `агент\0сессия\0хеш` → CommitDetail
+const gitHashMissing = new Set(); // того же вида: коммита в репозитории нет
+const gitHashAsks = new Map(); // id запроса → { key, hash, agent, session, links }
+const gitHashTimers = new Map(); // id запроса → таймер
+
+function gitHashKey(agent, session, hash) {
+  return `${agent}\u0000${session}\u0000${String(hash || '').toLowerCase()}`;
+}
+
+function rememberGitHash(agent, session, hash, commit) {
+  if (!commit) return;
+  const keys = [gitHashKey(agent, session, hash)];
+  if (commit.hash) keys.push(gitHashKey(agent, session, commit.hash));
+  for (const key of keys) {
+    gitHashInfo.set(key, commit);
+    gitHashMissing.delete(key);
+  }
+  while (gitHashInfo.size > GIT_HASH_CACHE) {
+    gitHashInfo.delete(gitHashInfo.keys().next().value);
+  }
+}
+
+function forgetGitHash(key) {
+  gitHashMissing.add(key);
+  while (gitHashMissing.size > GIT_HASH_CACHE * 4) {
+    gitHashMissing.delete(gitHashMissing.values().next().value);
+  }
+}
+
+// Подсказка к хешу — своя плашка, в стиле «Обсудить / Копировать» у выделенного
+// текста: крупнее системной подсказки, с отдельными строками для описания,
+// автора, веток и тегов. Ветки идут столбиком в порядке актуальности — его
+// готовит агент вместе с подробностями коммита.
+const gitPop = { box: null, link: null, showTimer: 0, hideTimer: 0, watch: 0 };
+
+function gitPopRow(label, value) {
+  const row = el('div', 'git-pop-row');
+  row.append(el('span', 'git-pop-label', label), value);
+  return row;
+}
+
+function gitPopBox() {
+  if (gitPop.box) return gitPop.box;
+  const box = el('div', 'git-pop');
+  box.hidden = true;
+  box.setAttribute('role', 'tooltip');
+  document.body.append(box);
+  gitPop.box = box;
+  return box;
+}
+
+function fillGitHashPop(link, commit) {
+  const box = gitPopBox();
+  if (!commit) {
+    box.replaceChildren(el('div', 'git-pop-loading', `Коммит ${link.dataset.hash || ''}`));
+    return;
+  }
+  const parts = [];
+  if (commit.ts) parts.push(el('div', 'git-pop-when', gitStamp(commit.ts)));
+  parts.push(el('div', 'git-pop-subject', commit.subject || '(без темы)'));
+  const body = String(commit.body || '').trim();
+  if (body) parts.push(el('div', 'git-pop-body', body.length > 600 ? `${body.slice(0, 599)}…` : body));
+
+  const rows = el('div', 'git-pop-rows');
+  if (commit.author) rows.append(gitPopRow('Автор', el('span', 'git-pop-value', commit.author)));
+  const branches = Array.isArray(commit.branches) ? commit.branches : [];
+  if (branches.length) {
+    const list = el('span', 'git-pop-branches');
+    // Сотня веток в подсказке не нужна: показываем первые, остальное — числом.
+    for (const branch of branches.slice(0, 12)) {
+      list.append(
+        el('span', branch.current ? 'git-pop-branch current' : 'git-pop-branch', String(branch.name || '')),
+      );
+    }
+    if (branches.length > 12) list.append(el('span', 'git-pop-more', `ещё ${branches.length - 12}`));
+    rows.append(gitPopRow('Ветки', list));
+  }
+  const tags = Array.isArray(commit.tags) ? commit.tags : [];
+  if (tags.length) {
+    const list = el('span', 'git-pop-tags');
+    for (const tag of tags.slice(0, 8)) list.append(el('span', 'git-pop-tag', String(tag)));
+    if (tags.length > 8) list.append(el('span', 'git-pop-more', `ещё ${tags.length - 8}`));
+    rows.append(gitPopRow('Теги', list));
+  }
+  if (rows.childElementCount) parts.push(rows);
+  box.replaceChildren(...parts);
+}
+
+function placeGitHashPop(link) {
+  const box = gitPop.box;
+  if (!box || box.hidden) return;
+  const rect = link.getBoundingClientRect();
+  const w = box.offsetWidth;
+  const h = box.offsetHeight;
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - w - 8));
+  let top = rect.bottom + 6;
+  if (top + h > window.innerHeight - 8) top = rect.top - h - 6;
+  box.style.left = `${Math.round(left)}px`;
+  box.style.top = `${Math.round(Math.max(8, top))}px`;
+}
+
+function hideGitHashPop() {
+  clearTimeout(gitPop.showTimer);
+  clearTimeout(gitPop.hideTimer);
+  clearInterval(gitPop.watch);
+  gitPop.showTimer = 0;
+  gitPop.hideTimer = 0;
+  gitPop.watch = 0;
+  gitPop.link = null;
+  if (gitPop.box) gitPop.box.hidden = true;
+}
+
+function showGitHashPop(link) {
+  clearTimeout(gitPop.showTimer);
+  clearTimeout(gitPop.hideTimer);
+  if (gitPop.link === link && gitPop.box && !gitPop.box.hidden) {
+    fillGitHashPop(link, link.gitCommit || null);
+    placeGitHashPop(link);
+    return;
+  }
+  // Небольшая задержка: проезжающая мимо мышь не должна оставлять плашки.
+  gitPop.showTimer = setTimeout(() => {
+    if (!link.isConnected) return;
+    gitPop.link = link;
+    fillGitHashPop(link, link.gitCommit || null);
+    const box = gitPopBox();
+    box.hidden = false;
+    placeGitHashPop(link);
+    // Сообщение могло перерисоваться под мышью — тогда плашку убираем.
+    clearInterval(gitPop.watch);
+    gitPop.watch = setInterval(() => {
+      if (!gitPop.link || !gitPop.link.isConnected) hideGitHashPop();
+    }, 250);
+  }, 120);
+}
+
+function applyGitHashInfo(link, commit) {
+  if (!link) return;
+  link.gitCommit = commit;
+  if (commit.hash) link.dataset.full = commit.hash;
+  if (gitPop.link === link) {
+    fillGitHashPop(link, commit);
+    placeGitHashPop(link);
+  }
+}
+
+// Хеша в репозитории нет: возвращаем на его место обычный текст и больше не
+// спрашиваем о нём агента, пока сообщение не перерисуют.
+function dropGitHashLink(link) {
+  if (!link || !link.isConnected) return;
+  if (gitPop.link === link) hideGitHashPop();
+  link.replaceWith(document.createTextNode(link.textContent || ''));
+}
+
+// Подробности могли уже загрузиться для панели — тогда агента не спрашиваем.
+function cachedGitCommit(agent, session, hash) {
+  if (gitPanel.agent !== agent || gitPanel.session !== session) return null;
+  const want = String(hash || '').toLowerCase();
+  if (!want) return null;
+  for (const commit of gitPanel.detailCache.values()) {
+    const full = String(commit.hash || '').toLowerCase();
+    if (full === want || full.startsWith(want)) return commit;
+  }
+  return null;
+}
+
+function loadGitHashInfo(link, agent, session, hash) {
+  const want = String(hash || '').toLowerCase();
+  if (!want || !agent || !session) return;
+  const key = gitHashKey(agent, session, want);
+  const known = gitHashInfo.get(key);
+  if (known) {
+    applyGitHashInfo(link, known);
+    return;
+  }
+  if (gitHashMissing.has(key)) {
+    dropGitHashLink(link);
+    return;
+  }
+  const cached = cachedGitCommit(agent, session, want);
+  if (cached) {
+    rememberGitHash(agent, session, want, cached);
+    applyGitHashInfo(link, cached);
+    return;
+  }
+  // Такой запрос уже в пути: подсказку получит и эта ссылка.
+  for (const ask of gitHashAsks.values()) {
+    if (ask.key !== key) continue;
+    if (link) ask.links.add(link);
+    return;
+  }
+  const id = String(++cmdSeq);
+  const ask = { key, hash: want, agent, session, links: new Set(link ? [link] : []) };
+  gitHashAsks.set(id, ask);
+  gitHashTimers.set(
+    id,
+    setTimeout(() => {
+      if (!gitHashAsks.delete(id)) return;
+      gitHashTimers.delete(id);
+    }, GIT_TIMEOUT),
+  );
+  if (!send({ t: 'commit', id, agent, session, hash: want })) {
+    clearTimeout(gitHashTimers.get(id));
+    gitHashTimers.delete(id);
+    gitHashAsks.delete(id);
+    forgetGitHash(key);
+    dropGitHashLink(link);
+  }
+}
+
+// Ошибка значит, что такого коммита нет. Остальные ошибки (агент не в сети,
+// каталог недоступен) — временные: ссылку оставляем, наведение повторит запрос.
+function gitHashMissingError(error) {
+  if (!error) return true;
+  return /не найден|bad object|unknown revision|not a valid object name|некорректный хеш/i.test(error);
+}
+
+// Ответ на подсказку. true — запрос был наш, дальше его разбирать не нужно.
+function settleGitHashAsk(id, commit, error) {
+  const ask = gitHashAsks.get(id);
+  if (!ask) return false;
+  clearTimeout(gitHashTimers.get(id));
+  gitHashTimers.delete(id);
+  gitHashAsks.delete(id);
+  if (commit && !error) {
+    rememberGitHash(ask.agent, ask.session, ask.hash, commit);
+    for (const link of ask.links) applyGitHashInfo(link, commit);
+  } else if (gitHashMissingError(error)) {
+    forgetGitHash(ask.key);
+    for (const link of ask.links) dropGitHashLink(link);
+  }
+  return true;
+}
+
+function gitHashLink(hash) {
+  if (!selected) return null;
+  const agent = selected.agent;
+  const session = selected.session;
+  const want = String(hash || '').toLowerCase();
+  if (!want) return null;
+  const key = gitHashKey(agent, session, want);
+  if (gitHashMissing.has(key)) return null;
+  const link = el('a', 'git-hash', hash);
+  link.href = '#';
+  link.dataset.hash = want;
+  link.dataset.agent = agent;
+  link.dataset.session = session;
+  link.setAttribute('aria-label', `Коммит ${hash}: открыть в панели Git`);
+  const known = gitHashInfo.get(key);
+  if (known) {
+    link.gitCommit = known;
+    if (known.hash) link.dataset.full = known.hash;
+  }
+  const enter = () => {
+    showGitHashPop(link);
+    loadGitHashInfo(link, agent, session, want);
+  };
+  link.addEventListener('mouseenter', enter);
+  link.addEventListener('focus', enter);
+  link.addEventListener('mouseleave', () => {
+    clearTimeout(gitPop.showTimer);
+    gitPop.showTimer = 0;
+    if (gitPop.link !== link) return;
+    clearTimeout(gitPop.hideTimer);
+    gitPop.hideTimer = setTimeout(() => {
+      if (gitPop.link === link) hideGitHashPop();
+    }, 80);
+  });
+  link.addEventListener('blur', () => {
+    if (gitPop.link === link) hideGitHashPop();
+  });
+  link.addEventListener('click', (e) => {
+    e.preventDefault();
+    hideGitHashPop();
+    openGitCommit(agent, session, want);
+  });
+  return link;
+}
+
+// Клик по хешу: открыть панель и показать строку этого коммита. История грузится
+// порциями, поэтому короткий хеш ищем по началу полного, а если коммит ниже
+// загруженного — дочитываем порции, пока строка не появится.
+function openGitCommit(agent, session, hash) {
+  if (!selected || selected.agent !== agent || selected.session !== session) return;
+  const cur = current();
+  if (!cur || !cur.session.repo) return;
+  const want = String(hash || '').toLowerCase();
+  if (!want) return;
+  const known = gitHashInfo.get(gitHashKey(agent, session, want));
+  const jump = known && known.hash ? String(known.hash) : want;
+  if (!gitPanel.shown) {
+    showGitPanel(true);
+  } else if (gitPanel.agent !== agent || gitPanel.session !== session) {
+    syncGitSession();
+    loadCommits();
+  }
+  // Ставим цель после открытия: `showGitPanel` заново начинает историю.
+  gitPanel.jump = jump;
+  const row = gitRowByHash(jump);
+  if (row) {
+    gitPanel.jump = '';
+    revealGitRow(row.dataset.hash);
+    return;
+  }
+  // Ответа о коммите ещё нет — он даст полный хеш, по которому искать строку.
+  loadGitHashInfo(null, agent, session, want);
+  if (gitPanel.loading) return;
+  if (!gitPanel.loaded) loadCommits();
+  else if (gitPanel.hasMore) loadMoreCommits();
+  else loadCommits();
+}
 
 function gitStateOf(agentName) {
   const agent = agents.find((a) => a.name === agentName);
@@ -318,6 +639,8 @@ function syncGitSession() {
   gitPanel.loading = false;
   gitPanel.loaded = false;
   gitPanel.focus = '';
+  gitPanel.jump = '';
+  gitPanel.reveal = '';
   gitPanel.collapsed.clear();
   gitPanel.reqMode = '';
   gitPanel.skip = 0;
@@ -469,6 +792,7 @@ function onCommits(msg) {
     if (msg.error) {
       gitPanel.hasMore = false;
       gitPanel.moreError = msg.error;
+      gitPanel.jump = '';
     } else {
       const seen = new Set(gitPanel.commits.map((c) => String(c.hash || '')));
       for (const commit of list) {
@@ -479,6 +803,20 @@ function onCommits(msg) {
       }
       gitPanel.hasMore = list.length >= gitPanel.page;
       gitPanel.skip = gitPanel.commits.length;
+    }
+    // Переход из ленты: коммит мог оказаться в этой порции.
+    const target = gitJumpTarget();
+    if (target) {
+      gitPanel.jump = '';
+      gitPanel.focus = String(target.hash);
+      gitPanel.reveal = gitPanel.focus;
+      loadGitDetail(gitPanel.focus);
+    } else if (gitPanel.jump && gitPanel.hasMore) {
+      renderGitList();
+      loadMoreCommits();
+      return true;
+    } else {
+      gitPanel.jump = '';
     }
     renderGitList();
     return true;
@@ -492,14 +830,30 @@ function onCommits(msg) {
   if (gitPanel.error) {
     // Историю не прочитали: и подробностям прежнего коммита места нет.
     gitPanel.focus = '';
+    gitPanel.jump = '';
     clearGitDetail();
   } else {
-    // Выбор переживает обновление, если коммит на месте; иначе — HEAD, как в
-    // IDEA: справа сразу видно подробности верхнего коммита.
-    const known = gitPanel.focus && gitPanel.commits.some((c) => String(c.hash) === gitPanel.focus);
-    gitPanel.focus = known ? gitPanel.focus : String((gitPanel.commits[0] || {}).hash || '');
-    if (gitPanel.focus) loadGitDetail(gitPanel.focus);
-    else clearGitDetail();
+    // Переход из ленты: нужный коммит мог не попасть в первую порцию — тогда
+    // дочитываем историю до него, а не выбираем HEAD.
+    const target = gitJumpTarget();
+    if (target) {
+      gitPanel.jump = '';
+      gitPanel.focus = String(target.hash);
+      gitPanel.reveal = gitPanel.focus;
+      loadGitDetail(gitPanel.focus);
+    } else if (gitPanel.jump && gitPanel.hasMore) {
+      renderGitList();
+      loadMoreCommits();
+      return true;
+    } else {
+      gitPanel.jump = '';
+      // Выбор переживает обновление, если коммит на месте; иначе — HEAD, как в
+      // IDEA: справа сразу видно подробности верхнего коммита.
+      const known = gitPanel.focus && gitPanel.commits.some((c) => String(c.hash) === gitPanel.focus);
+      gitPanel.focus = known ? gitPanel.focus : String((gitPanel.commits[0] || {}).hash || '');
+      if (gitPanel.focus) loadGitDetail(gitPanel.focus);
+      else clearGitDetail();
+    }
   }
   renderGitList();
   return true;
@@ -518,11 +872,13 @@ function onCommitsError(id, error) {
   if (mode === 'more') {
     gitPanel.hasMore = false;
     gitPanel.moreError = error || 'Не удалось догрузить историю.';
+    gitPanel.jump = '';
     renderGitList();
     return true;
   }
   gitPanel.error = error || 'Не удалось прочитать историю.';
   gitPanel.focus = '';
+  gitPanel.jump = '';
   clearGitDetail();
   renderGitList();
   return true;
@@ -626,6 +982,8 @@ function loadGitDetail(hash) {
 }
 
 function onCommit(msg) {
+  // Ответ на подсказку хеша из ленты: в панель он не идёт.
+  if (settleGitHashAsk(msg.id, msg.commit, msg.error)) return true;
   // Ответ на предзагрузку: в панель не идёт, кладём в кеш до клика.
   const prefetchHash = gitPanel.detailPending.get(msg.id);
   if (prefetchHash) {
@@ -655,6 +1013,8 @@ function onCommit(msg) {
 }
 
 function onCommitError(id, error) {
+  // Подсказка хеша из ленты: ошибку не показываем, хеш остаётся текстом.
+  if (settleGitHashAsk(id, null, error)) return true;
   // Ошибку предзагрузки не показываем: это фон, клик повторит запрос сам.
   if (gitPanel.detailPending.delete(id)) return true;
   if (!gitPanel.detailReq || id !== gitPanel.detailReq) return false;
@@ -711,6 +1071,33 @@ function gitRows() {
 
 function gitRow(hash) {
   return gitRows().find((row) => row.dataset.hash === hash) || null;
+}
+
+// Строка по полному или короткому хешу: из ленты приходит и тот, и другой.
+function gitRowByHash(hash) {
+  const want = String(hash || '').toLowerCase();
+  if (!want) return null;
+  return gitRows().find((row) => row.dataset.hash === want || row.dataset.hash.startsWith(want)) || null;
+}
+
+// Коммит, до которого просят доскроллить историю, если он уже в загруженной
+// порции. Короткий хеш сравниваем по началу полного.
+function gitJumpTarget() {
+  const want = String(gitPanel.jump || '').toLowerCase();
+  if (!want) return null;
+  return gitPanel.commits.find((commit) => String(commit.hash || '').toLowerCase().startsWith(want)) || null;
+}
+
+// Показываем найденную строку: выделяем, прокручиваем и раскрываем подробности.
+function revealGitRow(hash) {
+  const row = gitRow(hash);
+  if (!row) return false;
+  gitPanel.focus = row.dataset.hash;
+  gitPanel.detailOpen = true;
+  renderGitDetail();
+  row.scrollIntoView({ block: 'center' });
+  row.focus();
+  return true;
 }
 
 // ------------------------------------------------------------ граф
@@ -847,6 +1234,13 @@ function renderGitList() {
   if (hadFocus) gitRow(focusHash)?.focus();
   markGitFocus();
   box.scrollTop = scrollTop;
+  // Переход из ленты: строку показываем уже по готовой раскладке, иначе
+  // прокрутка к ней уедет вместе со старым списком.
+  if (gitPanel.reveal) {
+    const reveal = gitPanel.reveal;
+    gitPanel.reveal = '';
+    revealGitRow(reveal);
+  }
   // Следующие коммиты готовим заранее.
   scheduleGitPrefetch();
 }
@@ -1225,6 +1619,7 @@ function renderCommitDetail(commit) {
 
   // Ветки, в которых есть коммит (`git branch --contains`): простые имена, без
   // овальных меток, чтобы их не путали с тегами; текущая выделена цветом.
+  // Порядок — по актуальности, его присылает агент вместе с подробностями.
   if (Array.isArray(commit.branches) && commit.branches.length) {
     const line = el('div', 'git-branches');
     line.append(el('span', 'git-branches-label', commit.branches.length === 1 ? 'Ветка' : 'Ветки'));
@@ -1546,6 +1941,19 @@ window.addEventListener('resize', () => {
   syncGitResize();
   renderGitDetail();
 });
+// Подсказка к хешу привязана к месту ссылки: при прокрутке и смене ширины её
+// место устаревает, проще спрятать — наведение повторится.
+document.addEventListener('scroll', hideGitHashPop, true);
+window.addEventListener('resize', hideGitHashPop);
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (e.key !== 'Escape' || !gitPop.box || gitPop.box.hidden) return;
+    hideGitHashPop();
+    e.stopImmediatePropagation();
+  },
+  true,
+);
 // Дорожки графа на телефоне уже: при переходе через границу перерисовываем
 // список, чтобы ширина колонки и координаты совпали.
 window.matchMedia('(max-width: 760px)').addEventListener('change', () => {
@@ -1584,6 +1992,8 @@ function resetGitView() {
   gitPanel.loading = false;
   gitPanel.loaded = false;
   gitPanel.focus = '';
+  gitPanel.jump = '';
+  gitPanel.reveal = '';
   gitPanel.collapsed.clear();
   gitPanel.reqMode = '';
   gitPanel.skip = 0;

@@ -391,6 +391,11 @@ pub struct CommitBranch {
     /// Ветка, на которой сейчас стоит HEAD агента.
     #[serde(default, skip_serializing_if = "is_false")]
     pub current: bool,
+    /// Удалённая ветка (`refs/remotes/...`), а не локальная (`refs/heads/...`).
+    /// Признак определяет агент по пространству имён ссылки, а не по имени:
+    /// локальная ветка тоже может содержать `/` (`task/1`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub remote: bool,
 }
 
 /// Подробности коммита для панели справа от истории — как окно коммита в IDEA:

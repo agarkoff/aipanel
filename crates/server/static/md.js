@@ -36,6 +36,15 @@ const renderMarkdown = (() => {
     'gi',
   );
 
+  // Хеш коммита в тексте: короткий (7) или полный (до 64). Только строчные
+  // шестнадцатеричные цифры, хотя бы одна буква и границы слова: иначе номер
+  // заказа или имя файла `abc1234.png` стали бы ссылкой на коммит. Хеш в `коде`
+  // обрабатывается отдельно — им агент тоже часто называет коммит.
+  const RE_GIT_HASH = /(?<![0-9A-Za-z_.\-/\\#])(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}(?![0-9A-Za-z_-]|\.[0-9A-Za-z])/g;
+  // Тот же хеш, но занимающий `код` целиком: агент часто пишет хеш в обратных
+  // кавычках, и он тоже должен вести в панель Git.
+  const RE_GIT_HASH_WORD = /^(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}$/;
+
   const RE_IMAGE_PATH = /\.(png|jpe?g|gif|webp|avif|bmp|svg|ico|heic|heif)$/i;
   // Путь целиком (в `коде` или в ссылке): тут допустимы и пробелы.
   const RE_LOCAL_PATH = /^(?:file:\/\/\/?)?[^<>"|*?\n]*[^\s<>"|*?\\/]\.(png|jpe?g|gif|webp|avif|bmp|svg|ico|heic|heif)$/i;
@@ -46,6 +55,9 @@ const renderMarkdown = (() => {
   // его строк в исходнике. Нужен панели файлов, чтобы подсветить изменённые
   // места в отрендеренном документе.
   let blockMark = null;
+  // Ссылка на коммит из текста (`opts.gitHash`): получает хеш и возвращает
+  // узел-ссылку или null, если коммита в репозитории нет.
+  let gitHash = null;
   // Агент на Windows: путь с одним ведущим `/` (`/icon.svg`) — это путь сайта,
   // а не файла на машине. Абсолютные пути там начинаются с буквы диска.
   let windowsAgent = false;
@@ -172,16 +184,46 @@ const renderMarkdown = (() => {
     return a;
   }
 
+  // Обычный текст куска: хеши коммитов становятся ссылками, остальное остаётся
+  // текстом. Внутри `кода`, адресов и путей этот разбор не идёт.
+  function appendText(parent, text) {
+    if (!gitHash || !text) {
+      parent.append(text);
+      return;
+    }
+    let last = 0;
+    for (const m of text.matchAll(RE_GIT_HASH)) {
+      if (m.index > last) parent.append(text.slice(last, m.index));
+      const link = gitHash(m[0]);
+      if (link) parent.append(link);
+      else parent.append(m[0]);
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) parent.append(text.slice(last));
+  }
+
   function inline(parent, text) {
     let last = 0;
     // matchAll работает с копией выражения: рекурсивные вызовы не сбивают позицию поиска.
     for (const m of text.matchAll(INLINE)) {
-      if (m.index > last) parent.append(text.slice(last, m.index));
+      if (m.index > last) appendText(parent, text.slice(last, m.index));
       last = m.index + m[0].length;
       if (m[1] !== undefined) parent.append(m[1]);
       else if (m[3] !== undefined) {
         const code = node('code', m[3].trim() || m[3]);
-        parent.append(isLocalPath(code.textContent) ? localLink(code, code.textContent) : code);
+        if (isLocalPath(code.textContent)) {
+          parent.append(localLink(code, code.textContent));
+        } else if (gitHash && RE_GIT_HASH_WORD.test(code.textContent)) {
+          const link = gitHash(code.textContent);
+          if (link) {
+            link.replaceChildren(code);
+            parent.append(link);
+          } else {
+            parent.append(code);
+          }
+        } else {
+          parent.append(code);
+        }
       }
       else if (m[4] !== undefined || m[5] !== undefined) inline(parent.appendChild(node('strong')), m[4] ?? m[5]);
       else if (m[6] !== undefined) inline(parent.appendChild(node('del')), m[6]);
@@ -191,7 +233,7 @@ const renderMarkdown = (() => {
       else if (m[13] !== undefined) parent.append(imageLink(m[12], m[13]));
       else if (m[14] !== undefined) parent.append(isLocalPath(m[14]) && isPathWithDir(m[14]) ? localLink(m[14], m[14]) : m[14]);
     }
-    if (last < text.length) parent.append(text.slice(last));
+    if (last < text.length) appendText(parent, text.slice(last));
   }
 
   // Делит строку таблицы на ячейки; `|` внутри кода и после `\` не считается разделителем.
@@ -386,17 +428,21 @@ const renderMarkdown = (() => {
   // без него пути к файлам остаются обычным текстом.
   // opts.onBlock(node, first, last) — обратный вызов на каждый блок верхнего
   // уровня: узел и номера его строк в исходнике.
+  // opts.gitHash(hash) — ссылка на коммит для хеша из текста; без него хеши
+  // остаются текстом.
   const render = (text, opts = {}) => {
     const root = document.createDocumentFragment();
     localImage = typeof opts.localImage === 'function' ? opts.localImage : null;
     windowsAgent = !!opts.windows;
     blockMark = typeof opts.onBlock === 'function' ? opts.onBlock : null;
+    gitHash = typeof opts.gitHash === 'function' ? opts.gitHash : null;
     try {
       blocks(text.replace(/\r\n?/g, '\n').split('\n'), root);
     } finally {
       localImage = null;
       windowsAgent = false;
       blockMark = null;
+      gitHash = null;
     }
     return root;
   };

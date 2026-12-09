@@ -524,11 +524,15 @@ function mdOptions() {
   const cur = selected;
   if (!cur) return {};
   const agent = agents.find((a) => a.name === cur.agent);
+  const session = agent && agent.sessions.find((s) => s.key === cur.session);
   return {
     localImage: (path) =>
       `/api/image?${new URLSearchParams({ agent: cur.agent, session: cur.session, path })}`,
     // На Windows путь с ведущим `/` (`/icon.svg`) — это путь сайта, а не файла.
     windows: !!agent && agent.os === 'windows',
+    // Хеш коммита в ответе — ссылка на строку нижней панели Git. В каталоге без
+    // репозитория коммитов нет, и хеш остаётся текстом.
+    gitHash: session && session.repo ? gitHashLink : null,
   };
 }
 

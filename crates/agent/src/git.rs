@@ -616,39 +616,60 @@ fn signature_of(raw: &str) -> Option<CommitSignature> {
 /// Ветки, в которых есть коммит: `git branch --all --contains`. Ошибку не
 /// показываем — без веток подробности коммита всё равно полезны.
 fn branches(cwd: &str, hash: &str) -> Vec<CommitBranch> {
-    match git(cwd, &["branch", "--all", "--contains", hash]) {
+    // `%(HEAD)` — `*` у текущей; `%(refname)` — полное имя ссылки, по нему
+    // однозначно видно, локальная ветка (`refs/heads/`) или удалённая
+    // (`refs/remotes/`); `%(refname:short)` — имя для показа.
+    let format = "--format=%(HEAD)%00%(refname)%00%(refname:short)";
+    match git(cwd, &["branch", "--all", "--contains", hash, format]) {
         Ok(text) => parse_branches(&text),
         Err(_) => Vec::new(),
     }
 }
 
-/// Разбор `git branch --all --contains`: `* master`, `+ worktree`, `remotes/…`.
-/// `*` — текущая ветка, `+` — выписана в другом worktree (тоже ветка),
-/// `(HEAD detached …)` — не ветка.
+/// Разбор `git branch --all --contains` с форматом выше. Строки разделены
+/// переводом строки, поля — NUL, поэтому имена веток с пробелами и слешами
+/// читаются однозначно.
+///
+/// Порядок — по актуальности: текущая, затем локальные, затем удалённые; внутри
+/// группы по имени. `remote` берётся из `refs/remotes/`, а не из наличия `/` в
+/// имени: локальные ветки тоже бывают с путём (`task/1`). Сортируем до обрезки:
+/// текущая ветка может оказаться далеко в выводе git.
 fn parse_branches(text: &str) -> Vec<CommitBranch> {
-    text.lines()
+    let mut branches: Vec<CommitBranch> = text
+        .lines()
         .filter_map(|line| {
-            let line = line.trim_end();
-            if line.trim().is_empty() {
+            let mut fields = line.split('\0');
+            let head = fields.next().unwrap_or_default();
+            let refname = fields.next().unwrap_or_default().trim();
+            let name = fields.next().unwrap_or_default().trim();
+            if name.is_empty() {
                 return None;
             }
-            let current = line.starts_with('*');
-            let name = line.trim_start_matches(['*', '+']).trim();
-            if name.is_empty() || name.starts_with('(') {
+            let local = refname.starts_with("refs/heads/");
+            let remote = refname.starts_with("refs/remotes/");
+            if !local && !remote {
                 return None;
             }
-            // `remotes/origin/HEAD -> origin/master` — символическая ссылка, не ветка.
-            if name.contains(" -> ") {
+            // `refs/remotes/origin/HEAD` — символическая ссылка на ветку по
+            // умолчанию, а не ветка: рядом уже стоит сама ветка.
+            if remote && refname.ends_with("/HEAD") {
                 return None;
             }
-            let name = name.strip_prefix("remotes/").unwrap_or(name);
             Some(CommitBranch {
                 name: name.to_owned(),
-                current,
+                current: head.starts_with('*'),
+                remote,
             })
         })
-        .take(MAX_COMMIT_BRANCHES)
-        .collect()
+        .collect();
+    branches.sort_by(|a, b| {
+        b.current
+            .cmp(&a.current)
+            .then_with(|| a.remote.cmp(&b.remote))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    branches.truncate(MAX_COMMIT_BRANCHES);
+    branches
 }
 
 /// Статистика изменений одного файла из `--numstat`.
@@ -1194,19 +1215,38 @@ mod tests {
         );
     }
 
-    /// Ветки коммита: текущая помечена, удалённые без `remotes/`, отсоединённый
-    /// HEAD в список не попадает.
+    /// Ветки коммита: текущая помечена и стоит первой, локальные выше
+    /// удалённых; признак удалённой — `refs/remotes/`, а не слеш в имени;
+    /// удалённый HEAD в список не попадает; внутри группы — по имени.
     #[test]
     fn parse_branches_marks_current_and_strips_remotes() {
         let got = parse_branches(
-            "* master\n  remotes/origin/master\n+ worktree-branch\n  remotes/origin/HEAD -> origin/master\n  (HEAD detached at abc)\n\n",
+            " \u{0}refs/remotes/origin/zebra\u{0}origin/zebra\n\
+             *\u{0}refs/heads/master\u{0}master\n\
+             \u{0}refs/heads/feature\u{0}feature\n\
+             \u{0}refs/heads/task/1\u{0}task/1\n\
+             +\u{0}refs/heads/worktree-branch\u{0}worktree-branch\n\
+             \u{0}refs/remotes/origin/alpha\u{0}origin/alpha\n\
+             \u{0}refs/remotes/origin/HEAD\u{0}origin/HEAD\n",
         );
-        assert_eq!(got.len(), 3);
-        assert_eq!(got[0].name, "master");
+        let names: Vec<&str> = got.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "master",
+                "feature",
+                "task/1",
+                "worktree-branch",
+                "origin/alpha",
+                "origin/zebra",
+            ]
+        );
         assert!(got[0].current);
-        assert_eq!(got[1].name, "origin/master");
         assert!(!got[1].current);
-        assert_eq!(got[2].name, "worktree-branch");
+        assert!(!got[2].remote, "локальная ветка со слешем не удалённая");
+        assert!(!got[3].remote);
+        assert!(got[4].remote);
+        assert!(got[5].remote);
         assert_eq!(parse_branches(""), Vec::new());
     }
 

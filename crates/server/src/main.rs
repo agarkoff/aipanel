@@ -1714,6 +1714,7 @@ mod tests {
                     branches: vec![aipanel_proto::CommitBranch {
                         name: "master".into(),
                         current: true,
+                        remote: false,
                     }],
                 })),
                 error: None,

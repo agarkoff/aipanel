@@ -824,6 +824,82 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   .sel-bar button { min-height: 40px; padding: 0 14px; font-size: 14px; }
   .fav-remove { width: 40px; height: 40px; }
 }
+/* Подсказка к хешу коммита в ленте: та же плашка, что у «Обсудить /
+   Копировать», но шире и с собственной раскладкой — системная подсказка
+   слишком мелкая для даты, описания, автора, веток и тегов. */
+.git-pop {
+  position: fixed;
+  z-index: 41;
+  width: max-content;
+  min-width: 270px;
+  max-width: min(460px, calc(100vw - 16px));
+  max-height: min(70vh, 420px);
+  overflow: hidden;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 4px 16px rgb(0 0 0 / .18);
+  font-size: 13.5px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+.git-pop[hidden] { display: none; }
+.git-pop-when { color: var(--muted); font-size: 12px; }
+.git-pop-subject {
+  margin-top: 2px;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.git-pop-body {
+  display: -webkit-box;
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+.git-pop-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+.git-pop-row { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.git-pop-label { color: var(--muted); font-size: 12px; }
+.git-pop-value { min-width: 0; overflow-wrap: anywhere; }
+/* Ветки — столбиком: сначала текущая, ниже остальные по актуальности. */
+.git-pop-branches { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.git-pop-branch {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-pop-branch.current { color: var(--accent); font-weight: 600; }
+.git-pop-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.git-pop-tag {
+  max-width: 180px;
+  overflow: hidden;
+  padding: 0 7px;
+  border-radius: 8px;
+  background: var(--tool);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.55;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-pop-more { color: var(--muted); font-size: 12px; }
+.git-pop-loading { color: var(--muted); }
 .session-menu:not([hidden]) {
   display: flex;
   flex-direction: column;
@@ -2702,6 +2778,15 @@ body.term-height-resizing { cursor: row-resize; user-select: none; }
 }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: .8em 0; }
 .md a { color: var(--accent); }
+/* Хеш коммита — ссылка на строку панели Git: чёрточки вместо сплошной черты,
+   как у ветки в шапке панели файлов. Цвет текста не меняем: это не ссылка
+   наружу, а переход внутри панели. */
+.md a.git-hash {
+  color: inherit;
+  text-decoration: underline dashed;
+  text-underline-offset: 3px;
+}
+.md a.git-hash:hover { color: var(--accent); }
 /* Ссылка на картинку: по клику под ней раскрывается сама картинка. */
 .md a.img-link::before { content: '▸ '; font-size: .85em; }
 .md a.img-link[aria-expanded="true"]::before { content: '▾ '; }
