@@ -394,6 +394,7 @@ impl Claude {
                     total: None,
                     repo: None,
                     parent: None,
+                    fork_at: None,
                 });
                 paths.push(transcript.clone());
                 known.insert(
@@ -465,6 +466,7 @@ impl Claude {
                 total: None,
                 repo: None,
                 parent: None,
+                fork_at: None,
             });
             known.insert(
                 sid,

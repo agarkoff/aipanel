@@ -879,6 +879,7 @@ impl OpenCode {
                     .as_str()
                     .filter(|p| !p.is_empty())
                     .map(|p| format!("opencode:{p}")),
+                fork_at: None,
             });
         }
         out

@@ -19,6 +19,8 @@
   --diff-del: #fbe9e7;
   /* Выделенная строка дерева файлов — светло-сиреневая, как в IDEA. */
   --select: #e9e4ff;
+  /* Скопированная история копии сессии: лента подчёркивает её еле заметным фоном. */
+  --fork-bg: rgba(47, 111, 222, .045);
   /* Подсветка синтаксиса (hl.js) */
   --hl-k: #a626a4;
   --hl-t: #b35900;
@@ -46,6 +48,7 @@
     --diff-del: #3b2321;
     /* В тёмной теме — сирень на просвет, чтобы текст остался читаемым. */
     --select: #332e4d;
+    --fork-bg: rgba(110, 160, 255, .05);
     --hl-k: #d197e8;
     --hl-t: #e5b567;
     --hl-s: #9ccc7a;
@@ -1193,6 +1196,24 @@ body.list-resizing { cursor: col-resize; user-select: none; }
 .msg-nav-row.user .msg-nav-mark { color: var(--accent); }
 .msg-nav-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg-nav-empty { padding: 6px; color: var(--muted); font-size: 12px; }
+/* Черта копии в списке: то же место, где в ленте кончилась скопированная
+   история. Тонкая линия с подписью, чтобы не читалась как ещё одна строка. */
+.msg-nav-sep {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 6px;
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+}
+.msg-nav-sep::before, .msg-nav-sep::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
 
 .feed-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* Лента и файл делят одну полосу вкладок, поэтому обёрнуты вместе. Обёртка —
@@ -1210,7 +1231,7 @@ body.list-resizing { cursor: col-resize; user-select: none; }
    срезается краем, а не тянет за собой полосу прокрутки. */
 /* Слева у ленты своё поле: в нём стоит шеврон хода, высоты ленты он не
    занимает. Справа поле шире — там отметка времени сообщения. */
-.feed { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 16px 16px 16px 30px; display: flex; flex-direction: column; gap: 8px; }
+.feed { position: relative; isolation: isolate; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 16px 16px 16px 30px; display: flex; flex-direction: column; gap: 8px; }
 /* Кнопка «в конец»: поверх ленты, когда та прокручена вверх. */
 .to-end {
   position: absolute;
@@ -2584,10 +2605,49 @@ body.term-height-resizing { cursor: row-resize; user-select: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Копия сессии: черта, где кончилась скопированная переписка, и еле заметный
+   фон этой части. Черта — такая же строка ленты, как сообщения, поэтому её
+   видно, когда до неё дошли прокруткой; фон тянется от верха ленты до черты и
+   отличает скопированное даже издалека. */
+.fork-line {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 900px;
+  margin: 6px auto;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.fork-line::before, .fork-line::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.fork-line-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* Раскрытый ход показывает только шеврон: надпись нужна, когда свёрнуто. */
 .turn-head:not(.folded) .turn-head-label { display: none; }
 .turn-head.folded .turn-chev svg { transform: rotate(-90deg); }
 .item.turn-hidden { display: none; }
+/* Фон лежит под сообщениями и прокручивается вместе с ними: это не полоса
+   экрана, а часть ленты. */
+.fork-zone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: -1;
+  background: var(--fork-bg);
+  pointer-events: none;
+}
 .item .body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .item.user .body {
   background: var(--user);

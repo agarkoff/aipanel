@@ -45,6 +45,7 @@ pub(super) fn session(thread: &Value) -> Option<SessionInfo> {
         total: None,
         repo: None,
         parent,
+        fork_at: None,
     })
 }
 

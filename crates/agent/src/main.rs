@@ -1728,8 +1728,12 @@ impl Agent {
             }
         };
         if let Some(key) = &key {
+            // Время копирования: переписка копии больше не меняется, а всё, что
+            // в ней появится позже, лента покажет под чертой, отдельно от
+            // скопированной истории.
+            let at = crate::util::now_ms();
             // Родство копии: панель вложит её в список под исходной сессией.
-            if let Err(e) = self.forks.lock().unwrap().set(key, session) {
+            if let Err(e) = self.forks.lock().unwrap().set_fork(key, session, at) {
                 util::log(&format!("spawn: родство копии не сохранено: {e}"));
             }
             // Копию называем по выделенному тексту: в списке видно, о чём она,
@@ -1923,13 +1927,16 @@ async fn scanner(agent: Arc<Agent>) {
             }
             // Родство сессий: у Claude Code его знает только агент, у opencode —
             // ещё и API форка. Пустое поле заполняем сохранённым.
-            let parents = {
+            let (parents, points) = {
                 let store = agent.forks.lock().unwrap();
-                store.all()
+                (store.all(), store.points())
             };
             for s in &mut list {
                 if s.parent.is_none() {
                     s.parent = parents.get(&s.key).cloned();
+                }
+                if s.fork_at.is_none() {
+                    s.fork_at = points.get(&s.key).copied();
                 }
             }
             // Репозитории читаются с диска (`.git` каждого каталога сессии):
@@ -2775,6 +2782,7 @@ mod tests {
             total: None,
             repo: None,
             parent: None,
+            fork_at: None,
         }
     }
 

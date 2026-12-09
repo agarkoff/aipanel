@@ -36,6 +36,11 @@ pub struct SessionInfo {
     /// Сессия, из которой сделана эта копия (`tool:id`); нет — обычная сессия.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// Когда сделана копия, мс с эпохи Unix: всё, что записано в её переписке
+    /// раньше, — скопированная история, новее — уже свой разговор. Панель по
+    /// этой отметке рисует границу в ленте. Нет у обычной сессии.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_at: Option<i64>,
 }
 
 /// Репозиторий каталога сессии. Панель показывает его вместо пути: worktree

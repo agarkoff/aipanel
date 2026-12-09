@@ -382,6 +382,7 @@ impl Codex {
                 total: None,
                 repo: None,
                 parent: known.from.as_ref().map(|from| format!("codex:{from}")),
+                fork_at: None,
             });
         }
         out

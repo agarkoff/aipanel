@@ -86,8 +86,13 @@ function applyOlder(msg) {
   const pinned = myMessages()[pinIdx] || null;
   // Держимся за первый элемент ленты: после вставки выше он же должен остаться
   // на том же месте экрана. Браузер сам подтягивает прокрутку (scroll anchoring),
-  // но не везде и не всегда — остаток доводим вручную.
-  const anchor = olderBtn.nextElementSibling;
+  // но не везде и не всегда — остаток доводим вручную. Черта копии и её фон —
+  // не сообщения: они могут переехать в догруженное, и якорем служит то, что
+  // стоит за ними.
+  let anchor = olderBtn.nextElementSibling;
+  while (anchor && (anchor.classList.contains('fork-line') || anchor.classList.contains('fork-zone'))) {
+    anchor = anchor.nextElementSibling;
+  }
   const anchorTop = anchor ? anchor.getBoundingClientRect().top : 0;
   const frag = document.createDocumentFragment();
   // Результаты вызовов сопоставляются между собой внутри старой части ленты:
@@ -116,6 +121,7 @@ function applyOlder(msg) {
   pinIdx = pinned ? list.indexOf(pinned) : list.length - 1;
   updateOlder();
   syncPin();
+  syncForkLine();
   syncMessageNav();
   updateToEnd();
   // Продолжение нажатия на самый старый закреп: догруженное могло принести
@@ -296,6 +302,9 @@ let msgNavTimer = null;
 let msgNavHoverTimer = null;
 let msgNavCloseTimer = null;
 let msgNavActive = '';
+// Что сейчас собрано в списке: его элементы и место черты копии. По этой подписи
+// видно, нужно ли пересобирать строки или достаточно обновить подписи.
+let msgNavKey = '';
 
 // Только свои сообщения и ответы агента: вызовы инструментов и размышления —
 // не то, к чему возвращаются списком.
@@ -354,6 +363,15 @@ function navRow(node) {
   return row;
 }
 
+// Черта в списке сообщений: ниже неё — сообщения, появившиеся уже в копии,
+// выше — скопированная история. В ленте на этом же месте стоит её сестра.
+function navSeparator() {
+  const sep = el('div', 'msg-nav-sep');
+  sep.append(el('span', 'msg-nav-sep-label', 'Ветка'));
+  sep.title = 'Ниже — сообщения, появившиеся уже в этой копии; выше — скопированная переписка';
+  return sep;
+}
+
 function buildMsgNav() {
   clearTimeout(msgNavTimer);
   msgNavTimer = null;
@@ -361,26 +379,39 @@ function buildMsgNav() {
   const items = navMessages();
   if (!items.length) {
     list.replaceChildren(el('div', 'msg-nav-empty', 'Сообщений пока нет.'));
+    msgNavKey = '';
     return;
   }
-  const rows = [...list.children];
-  const same =
-    rows.length === items.length &&
-    rows.every((row, i) => row.classList.contains('msg-nav-row') && row.dataset.id === (items[i].dataset.id || ''));
-  if (same) {
+  // Черта копии в списке: после последнего скопированного сообщения (-1 —
+  // перед первым, если скопированное ещё не догружено; -2 — черты нет).
+  const after = !forkEdgeOn ? -2 : forkNavStopId
+    ? items.findIndex((node) => (node.dataset.id || '') === forkNavStopId)
+    : -1;
+  const key = `${after}\n${items.map((node) => node.dataset.id || '').join('\n')}`;
+  if (key === msgNavKey) {
     // Лента дописывает текст в уже показанные сообщения: меняем подписи на
     // месте, иначе прокрутка списка под мышью сбивалась бы на каждом куске.
-    items.forEach((node, i) => {
-      const text = messageText(node);
-      const span = rows[i].querySelector('.msg-nav-text');
+    let i = 0;
+    for (const row of list.children) {
+      if (row.classList.contains('msg-nav-sep')) continue;
+      const text = messageText(items[i]);
+      const span = row.querySelector('.msg-nav-text');
       if (span && span.textContent !== (text || '…')) span.textContent = text || '…';
       const hint = navTitle(text);
-      if (rows[i].title !== hint) rows[i].title = hint;
-    });
+      if (row.title !== hint) row.title = hint;
+      i += 1;
+    }
   } else {
     const at = list.scrollTop;
-    list.replaceChildren(...items.map(navRow));
+    const rows = [];
+    items.forEach((node, i) => {
+      rows.push(navRow(node));
+      if (i === after) rows.push(navSeparator());
+    });
+    if (after === -1) rows.unshift(navSeparator());
+    list.replaceChildren(...rows);
     list.scrollTop = at;
+    msgNavKey = key;
   }
   markMsgNav();
 }

@@ -186,7 +186,8 @@ const stub = `
     send(text) {
       const msg = JSON.parse(text);
       if (msg.t === 'watch') {
-        setTimeout(() => this.emit({ t: 'history', agent: msg.agent, session: msg.session, reset: true, items, more: !!window.__more }), 0);
+        const history = window.__historyItems || items;
+        setTimeout(() => this.emit({ t: 'history', agent: msg.agent, session: msg.session, reset: true, items: history, more: !!window.__more }), 0);
         // Черновик сессии агент присылает при открытии. Тест может задержать
         // снимок: так проверяется, что снимок, прочитанный до правки, её не стирает.
         if (window.__draftSnapshot !== undefined) {
@@ -3366,6 +3367,74 @@ try {
   const afterReconnectRemote = await evaluate(`document.getElementById('text').value`);
   check('переподключение: следующий чужой черновик снова подставляется',
     afterReconnectRemote === 'черновик после переподключения', afterReconnectRemote);
+
+  // ------------------------------------------------------------ ветка (копия)
+  // «Обсудить» делает копию сессии; агент помнит время копирования, и лента
+  // отделяет скопированную историю чертой и еле заметным фоном, а в списке
+  // сообщений на этом же месте стоит своя черта.
+  const forkAt = now;
+  const lastOldId = items[items.length - 1].id;
+  await evaluate(`(() => {
+    const fork = {
+      ...window.__session,
+      key: 'opencode:ui-fork',
+      title: 'Копия обсуждения',
+      parent: window.__session.key,
+      fork_at: ${forkAt},
+    };
+    window.__historyItems = [
+      ...${JSON.stringify(items)},
+      { id: 'f1', ts: ${forkAt + 1000}, role: 'user', kind: 'text', text: 'Вопрос после форка' },
+      { id: 'f2', ts: ${forkAt + 2000}, role: 'assistant', kind: 'text', text: 'Ответ после форка' },
+    ];
+    window.__sock.emit({
+      t: 'agents',
+      agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test',
+        sessions: [window.__session, fork] }],
+    });
+  })()`);
+  const forkListed = await waitFor(`document.querySelectorAll('#sessions .session').length === 2`);
+  await evaluate(
+    `[...document.querySelectorAll('#sessions .session')]
+      .find((row) => row.textContent.includes('Копия обсуждения')).click()`,
+  );
+  const forkLoaded = await waitFor(
+    `document.querySelectorAll('#feed .item').length === ${items.length + 2} && !!document.querySelector('#feed .fork-line')`,
+  );
+  const forkView = await evaluate(`(() => {
+    const feed = document.getElementById('feed');
+    const line = feed.querySelector('.fork-line');
+    const zone = feed.querySelector('.fork-zone');
+    const lineBox = line ? line.getBoundingClientRect() : null;
+    const zoneBox = zone ? zone.getBoundingClientRect() : null;
+    return {
+      label: line ? line.querySelector('.fork-line-label').textContent : '',
+      before: line && line.previousElementSibling ? line.previousElementSibling.dataset.id || '' : '',
+      after: line && line.nextElementSibling ? line.nextElementSibling.dataset.id || '' : '',
+      zone: zoneBox ? zoneBox.height : 0,
+      zoneAbove: !!zoneBox && zoneBox.bottom <= lineBox.top + 1,
+      hint: line ? line.title : '',
+    };
+  })()`);
+  check('черта стоит между скопированными и новыми сообщениями',
+    forkListed && forkLoaded && forkView.before === lastOldId && forkView.after === 'f1', forkView);
+  check('черта называет исходную сессию', forkView.label.includes('Тест ленты'), forkView);
+  check('фон скопированной части кончается у черты',
+    forkView.zone > 0 && forkView.zoneAbove, forkView);
+
+  await evaluate(`setMsgNavOpen(true)`);
+  const navSplit = await waitFor(`document.querySelectorAll('#msg-nav-list .msg-nav-sep').length === 1`);
+  const forkNav = await evaluate(`(() => {
+    const rows = [...document.getElementById('msg-nav-list').children];
+    const at = rows.findIndex((row) => row.classList.contains('msg-nav-sep'));
+    return {
+      at,
+      before: at > 0 ? rows[at - 1].dataset.id || '' : '',
+      after: at >= 0 && rows[at + 1] ? rows[at + 1].dataset.id || '' : '',
+    };
+  })()`);
+  check('в списке сообщений черта между скопированными и новыми',
+    navSplit && forkNav.before === lastOldId && forkNav.after === 'f1', forkNav);
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
 } catch (error) {

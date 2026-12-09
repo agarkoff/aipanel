@@ -237,6 +237,105 @@ function renderSource(agent, session) {
   $('sm-source').title = `Открыть исходную сессию: ${source.title || source.key}`;
 }
 
+// ------------------------------------------------------------ черта копии
+
+// Агент помнит, когда сессию скопировали при «Обсудить» (`fork_at`): всё, что
+// записано в ленте раньше, — скопированная история, новее — уже свой разговор.
+// Между ними панель ставит черту, а скопированную часть подкрашивает фоном.
+let forkEdgeOn = false; // в ленте есть черта копии
+let forkNavStopId = ''; // последнее скопированное сообщение списка сообщений
+
+function forkTime() {
+  const cur = current();
+  const at = Number(cur && cur.session.fork_at) || 0;
+  return at > 0 ? at : 0;
+}
+
+// Последний скопированный элемент и первый новый. Лента идёт по времени:
+// элемент без отметки времени остаётся на стороне истории.
+function forkEdge() {
+  const at = forkTime();
+  if (!at) return null;
+  let stop = null;
+  let navStop = null;
+  let firstNew = null;
+  for (const node of $('feed').querySelectorAll(':scope > .item')) {
+    const ts = Number(node.dataset.ts) || 0;
+    if (ts > at) {
+      firstNew = node;
+      break;
+    }
+    stop = node;
+    if (node.matches('.item.text.user, .item.text.assistant')) navStop = node;
+  }
+  // Нового в загруженной части ещё нет: делить нечего.
+  if (!firstNew) return null;
+  return { stop, navStop };
+}
+
+function forkLabel(source) {
+  const title = source ? source.title || source.key : '';
+  return title ? `Ветка из «${title}»` : 'Ветка из исходной сессии';
+}
+
+// Черта стоит между скопированными сообщениями и новыми, а фон тянется от
+// верхней кромки ленты до неё. Лента дописывается и догружается, поэтому
+// положение пересчитывается после каждой её перестройки.
+function syncForkLine() {
+  const feed = $('feed');
+  const edge = forkEdge();
+  let line = feed.querySelector(':scope > .fork-line');
+  let zone = feed.querySelector(':scope > .fork-zone');
+  forkEdgeOn = !!edge;
+  forkNavStopId = edge && edge.navStop ? edge.navStop.dataset.id || '' : '';
+  if (!edge) {
+    if (line) line.remove();
+    if (zone) zone.remove();
+    return;
+  }
+  if (!line) {
+    line = el('div', 'fork-line');
+    line.append(el('span', 'fork-line-label'));
+  }
+  const cur = current();
+  const text = forkLabel(cur && sessionSource(cur.agent, cur.session));
+  const label = line.querySelector('.fork-line-label');
+  if (label.textContent !== text) label.textContent = text;
+  const hint =
+    'Выше — переписка, скопированная при обсуждении выделенного; ниже — новый разговор';
+  if (line.title !== hint) line.title = hint;
+  // Кнопка догрузки — всегда первая строка ленты: черта встаёт после неё, но
+  // выше сообщений, пока граница ещё не загружена.
+  const anchor = edge.stop || (olderBtn.parentNode === feed ? olderBtn : null);
+  const next = anchor
+    ? anchor.nextElementSibling
+    : zone && zone.parentNode === feed
+      ? zone.nextElementSibling
+      : feed.firstElementChild;
+  if (next !== line) {
+    if (anchor) anchor.after(line);
+    else if (zone && zone.parentNode === feed) zone.after(line);
+    else feed.prepend(line);
+  }
+  // Фон — от верхней кромки ленты до черты: скопированная часть отличается и
+  // тогда, когда до самой черты ещё не дошли прокруткой.
+  const top = Math.round(
+    line.getBoundingClientRect().top - feed.getBoundingClientRect().top + feed.scrollTop,
+  );
+  if (top > 8) {
+    if (!zone) {
+      zone = el('div', 'fork-zone');
+      feed.prepend(zone);
+    }
+    const h = `${top}px`;
+    if (zone.style.height !== h) zone.style.height = h;
+  } else if (zone) {
+    zone.remove();
+  }
+}
+
+window.addEventListener('resize', syncForkLine);
+
 // Продолжение сессии в другом инструменте: три провайдера списком, у каждого —
 // модель. Живёт в панели под стрелкой, рядом со счётчиком токенов: в шапке
 // кнопка перехода занимала место у модели и прерывания. Текущий инструмент
@@ -1078,6 +1177,9 @@ function onTurnClick(e, container, key) {
   const turn = head.dataset.turn;
   turns.set(turn, !(turns.get(turn) === true));
   applyTurnFolds(container, key);
+  // Свёрнутый ход меняет высоту скопированной части: фон копии кончается у её
+  // черты, поэтому после сворачивания пересчитываем и её.
+  if (container === $('feed')) syncForkLine();
   saveFolds(key);
 }
 
@@ -1091,6 +1193,7 @@ function applyFolds(states) {
   }
   foldsSent = foldsSig(turns);
   applyTurnFolds($('feed'), '');
+  syncForkLine();
 }
 
 // Свёрнутость хода сохраняется у агента. Пишется не на каждое нажатие, а следом
@@ -1314,6 +1417,7 @@ function applyHistory(msg) {
   // высоту, и прокрутка, сделанная раньше, оставила бы низ последнего сообщения
   // скрытым — без единого следующего обновления, которое это исправило бы.
   syncPin();
+  syncForkLine();
   syncMessageNav();
   if (msg.reset && continueSearchJump()) {
     // Лента уже на найденном сообщении; сохранённое место чтения здесь не нужно.

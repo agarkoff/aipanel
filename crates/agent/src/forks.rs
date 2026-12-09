@@ -23,6 +23,10 @@ struct File {
     /// Ключ копии (`tool:id`) -> ключ сессии, из которой её сделали.
     #[serde(default)]
     children: BTreeMap<String, String>,
+    /// Ключ копии -> время копирования, мс с эпохи Unix. По нему лента копии
+    /// отделяет скопированную историю от того, что появилось в ней потом.
+    #[serde(default)]
+    points: BTreeMap<String, i64>,
 }
 
 pub struct Store {
@@ -61,19 +65,40 @@ impl Store {
         self.load().children
     }
 
+    /// Когда сделаны копии: сканирование отдаёт это ленте сессии.
+    pub fn points(&self) -> BTreeMap<String, i64> {
+        self.load().points
+    }
+
     /// Запоминает, что `child` — копия `parent`.
     pub fn set(&mut self, child: &str, parent: &str) -> Result<(), String> {
+        self.put(child, parent, None)
+    }
+
+    /// То же для копии, сделанной панелью: вместе с родством запоминается время
+    /// копирования — по нему лента рисует границу между историей и новым.
+    pub fn set_fork(&mut self, child: &str, parent: &str, at: i64) -> Result<(), String> {
+        self.put(child, parent, Some(at))
+    }
+
+    fn put(&mut self, child: &str, parent: &str, at: Option<i64>) -> Result<(), String> {
         let mut file = self.load();
-        if file.children.get(child).is_some_and(|p| p == parent) {
+        let known = file.children.get(child).is_some_and(|p| p == parent)
+            && at.is_none_or(|at| file.points.get(child) == Some(&at));
+        if known {
             return Ok(());
         }
         file.children
             .insert(child.to_owned(), parent.to_owned());
+        if let Some(at) = at {
+            file.points.insert(child.to_owned(), at);
+        }
         while file.children.len() > MAX_FORKS {
             let Some(oldest) = file.children.keys().next().cloned() else {
                 break;
             };
             file.children.remove(&oldest);
+            file.points.remove(&oldest);
         }
         self.save(&file)
     }
@@ -83,9 +108,10 @@ impl Store {
     pub fn remove_session(&mut self, session: &str) {
         let mut file = self.load();
         let own = file.children.remove(session).is_some();
+        let point = file.points.remove(session).is_some();
         let before = file.children.len();
         file.children.retain(|_, parent| parent != session);
-        if !own && file.children.len() == before {
+        if !own && !point && file.children.len() == before {
             return;
         }
         let _ = self.save(&file);
@@ -143,6 +169,23 @@ mod tests {
         // Копия удалённой сессии осталась, но уже без родителя.
         assert_eq!(store.parent("claude:b"), None);
         assert_eq!(store.parent("claude:c"), None);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn remembers_when_a_copy_was_made_and_survives_restart() {
+        let path = tmp("point");
+        let mut store = Store::at(path.clone());
+        store.set_fork("claude:b", "claude:a", 1_000).unwrap();
+        // Повтор с тем же временем ничего не меняет, а новое время важнее.
+        store.set_fork("claude:b", "claude:a", 1_000).unwrap();
+        assert_eq!(store.points().get("claude:b"), Some(&1_000));
+        store.set_fork("claude:b", "claude:a", 2_000).unwrap();
+        let mut again = Store::at(path.clone());
+        assert_eq!(again.points().get("claude:b"), Some(&2_000));
+        // Удалённая копия уносит с собой и время: новой сессии оно не принадлежит.
+        again.remove_session("claude:b");
+        assert_eq!(Store::at(path.clone()).points().get("claude:b"), None);
         let _ = std::fs::remove_file(&path);
     }
 }
