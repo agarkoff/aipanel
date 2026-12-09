@@ -3490,6 +3490,31 @@ body.term-height-resizing { cursor: row-resize; user-select: none; }
 .composer textarea.has-history-nav { padding-right: 38px; }
 .hint { margin: 0; padding: 0 16px 8px; background: var(--panel); color: var(--muted); font-size: 12px; min-height: 0; }
 .hint.error { color: var(--wait); }
+/* Поле ввода и подсказка над ним: подсказка висит в этой системе координат. */
+.composer-dock { position: relative; }
+/* Подсказка — небольшая плашка справа над полем ввода, а не строка в потоке:
+   иначе «Доставлено агенту.» и другие новости меняли высоту ленты, поле ввода
+   подпрыгивало, а прокрутка сбивалась. Плашка ничего не сдвигает и не ловит
+   нажатия — они проходят к ленте под ней. */
+#hint {
+  position: absolute;
+  right: 16px;
+  bottom: calc(100% + 8px);
+  z-index: 3;
+  max-width: min(520px, calc(100% - 16px));
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .14);
+  pointer-events: none;
+}
+#hint.error { color: var(--wait); }
 /* Вторая копия подсказки — для экрана списка сессий на телефоне (см. медиазапрос ниже). */
 .hint-list { display: none; }
 
@@ -3876,10 +3901,11 @@ button .icon { display: none; }
   .md pre code { font-size: 12px; }
   .md ul, .md ol { padding-left: 1.25em; }
 
-  .hint { order: 1; padding: 6px 12px 0; }
+  /* Плашка подсказки висит над полем ввода — ближе к краю экрана, чем на
+     компьютере: поля формы на телефоне уже. */
+  #hint { right: 12px; bottom: calc(100% + 6px); max-width: min(520px, calc(100% - 24px)); }
+  .composer-dock { order: 2; }
   .composer {
-    order: 2;
-    border-top: 0;
     padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
     gap: 6px;
   }
@@ -3887,9 +3913,6 @@ button .icon { display: none; }
   .git-view { order: 3; }
   /* Панель терминала — ещё ниже панели Git, когда открыты обе. */
   .term-view { order: 4; }
-  /* Подсказка стоит над полем ввода; линия сверху рисуется у верхнего из двух блоков. */
-  .composer:not(:has(+ .hint:not(:empty))) { border-top: 1px solid var(--line); }
-  .hint:not(:empty) { border-top: 1px solid var(--line); }
   /* Поле и кнопка на телефоне одной высоты (44px — размер кнопки по пальцу):
      поле ниже кнопки на пару пикселей, и круг выступал над его верхним краем. */
   .composer textarea { resize: none; padding: 9px 12px 9px 42px; border-radius: 18px; min-height: 44px; }
