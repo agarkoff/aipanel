@@ -3264,8 +3264,16 @@ body.term-height-resizing { cursor: row-resize; user-select: none; }
 }
 /* Кнопка у поля одна на всё, как в Telegram: пустое поле показывает микрофон,
    набранный текст — отправку, идёт запись — остановку. Значок у всех состояний
-   одного размера, поэтому кнопка не прыгает при переключении. */
-.composer .send { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+   одного размера, поэтому кнопка не прыгает при переключении. Рост — как у
+   однострочного поля (40px — его min-height, см. ниже): кнопка ниже поля только
+   если сама короче, и тогда её середина не совпадает с серединой текста. */
+.composer .send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+}
 .composer .send .ico { display: none; flex: none; }
 .composer .send .ico-send { display: block; }
 .composer .send.voice .ico-send { display: none; }
@@ -3725,10 +3733,12 @@ button .icon { display: none; }
   /* Подсказка стоит над полем ввода; линия сверху рисуется у верхнего из двух блоков. */
   .composer:not(:has(+ .hint:not(:empty))) { border-top: 1px solid var(--line); }
   .hint:not(:empty) { border-top: 1px solid var(--line); }
-  .composer textarea { resize: none; padding: 9px 12px 9px 42px; border-radius: 18px; }
+  /* Поле и кнопка на телефоне одной высоты (44px — размер кнопки по пальцу):
+     поле ниже кнопки на пару пикселей, и круг выступал над его верхним краем. */
+  .composer textarea { resize: none; padding: 9px 12px 9px 42px; border-radius: 18px; min-height: 44px; }
   /* Скрепка у края поля: отступ формы на телефоне меньше, а над домашней
      полосой iPhone он ещё и растёт — поле поднимается вместе с ним. */
-  .composer .attach { left: 15px; bottom: calc(13px + env(safe-area-inset-bottom)); }
+  .composer .attach { left: 15px; bottom: calc(15px + env(safe-area-inset-bottom)); }
 
   /* Лента на телефоне скрыта, пока не выбрана сессия, и подсказка из неё не видна.
      Сообщения о запуске новой сессии и ошибки показываем внизу списка сессий. */
