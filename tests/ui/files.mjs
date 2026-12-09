@@ -64,8 +64,11 @@ const TREES = {
   '': [
     { name: 'shots', path: 'shots', dir: true, size: 0, icon: 'dir' },
     { name: 'src', path: 'src', dir: true, size: 0, icon: 'dir' },
+    { name: 'empty', path: 'empty', dir: true, size: 0, icon: 'dir' },
     { name: 'README.md', path: 'README.md', dir: false, size: 12, icon: 'ext:md' },
   ],
+  // Пустая папка: раскрывается, но треугольника у неё нет.
+  empty: [],
   src: [
     { name: 'lib.rs', path: 'src/lib.rs', dir: false, size: 30, icon: 'ext:rs' },
     { name: 'main.rs', path: 'src/main.rs', dir: false, size: 40, icon: 'ext:rs' },
@@ -441,10 +444,11 @@ try {
   check('корень сообщает о неполном списке', await evaluate(`document.getElementById('files-tree').textContent.includes('Список неполный.')`));
   check(
     'в дереве папки и файлы, папка раскрыта кликом',
-    JSON.stringify(roots.map((r) => r.path)) === JSON.stringify(['shots', 'src', 'README.md']) &&
+    JSON.stringify(roots.map((r) => r.path)) === JSON.stringify(['shots', 'src', 'empty', 'README.md']) &&
       roots[0].dir &&
       roots[1].dir &&
-      !roots[2].dir,
+      roots[2].dir &&
+      !roots[3].dir,
     roots,
   );
 
@@ -463,6 +467,37 @@ try {
     firstIcons,
   );
 
+  // Пустая папка: раскрывается, но треугольника нет, а строка остаётся на
+  // своём месте — место под треугольник сохраняется, а не превращается в
+  // отступ пустого состояния.
+  const emptyBefore = await evaluate(`(() => {
+    const row = document.querySelector('#files-tree .tree-row[data-path="empty"]');
+    return {
+      name: row.querySelector('.tree-name').getBoundingClientRect().left,
+      twist: row.querySelector('.tree-twist').getBoundingClientRect().width,
+    };
+  })()`);
+  await clickRow('#files-tree .tree-row', 'empty');
+  await sleep(200);
+  const emptyAfter = await evaluate(`(() => {
+    const row = document.querySelector('#files-tree .tree-row[data-path="empty"]');
+    const twist = row.querySelector('.tree-twist');
+    return {
+      open: row.getAttribute('aria-expanded'),
+      name: row.querySelector('.tree-name').getBoundingClientRect().left,
+      twist: twist.getBoundingClientRect().width,
+      hidden: getComputedStyle(twist).visibility,
+    };
+  })()`);
+  check(
+    'раскрытая пустая папка не съезжает вправо',
+    emptyAfter.open === 'true' &&
+      emptyAfter.name === emptyBefore.name &&
+      emptyAfter.twist === emptyBefore.twist &&
+      emptyAfter.hidden === 'hidden',
+    { emptyBefore, emptyAfter },
+  );
+
   // Раскрытие папки: путь относительный, без диска.
   await clickRow('#files-tree .tree-row', 'src');
   await sleep(150);
@@ -470,7 +505,7 @@ try {
   check(
     'папка раскрывается, внутри свои файлы',
     JSON.stringify(expanded.map((r) => r.path)) ===
-      JSON.stringify(['shots', 'src', 'src/lib.rs', 'src/main.rs', 'README.md']) &&
+      JSON.stringify(['shots', 'src', 'src/lib.rs', 'src/main.rs', 'empty', 'README.md']) &&
       expanded[1].open === 'true',
     expanded,
   );

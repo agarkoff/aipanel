@@ -3196,7 +3196,9 @@ body.term-height-resizing { cursor: row-resize; user-select: none; }
 }
 .tree-twist svg { transition: transform .12s ease; }
 .tree-node.open > .tree-row .tree-twist svg { transform: rotate(90deg); }
-.tree-twist.empty { visibility: hidden; }
+/* Папка без детей: треугольника нет, но его место остаётся — иначе строка
+   съезжает вправо. Класс не `empty`: у того отступы пустого состояния. */
+.tree-twist.blank { visibility: hidden; }
 .tree-row.selected .tree-twist { color: #fff; }
 .tree-icon { flex: none; display: block; }
 .tree-icon.drive { color: var(--muted); }

@@ -761,7 +761,10 @@ function renderFilesEntry(entry, depth) {
   if (!entry.dir && isFileOpened(entry.path)) row.classList.add('opened');
   row.title = entry.dir ? entry.path : `${entry.path}\n${fmtFileSize(entry.size)}`;
 
-  const twist = el('span', state && state.entries && !state.entries.length ? 'tree-twist empty' : 'tree-twist');
+  // У папки без детей треугольника нет, но место под него остаётся: строки
+  // соседей не съезжают. Отдельный класс, а не общий `empty`: у того свои
+  // отступы пустого состояния.
+  const twist = el('span', state && state.entries && !state.entries.length ? 'tree-twist blank' : 'tree-twist');
   twist.setAttribute('aria-hidden', 'true');
   if (entry.dir) {
     const chevron = document.createElementNS(SVG_NS, 'svg');

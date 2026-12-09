@@ -278,7 +278,7 @@ function renderTreeNode(entry, depth) {
     row.setAttribute('aria-selected', 'true');
   }
 
-  const twist = el('span', node && node.entries && !node.entries.length ? 'tree-twist empty' : 'tree-twist');
+  const twist = el('span', node && node.entries && !node.entries.length ? 'tree-twist blank' : 'tree-twist');
   twist.setAttribute('aria-hidden', 'true');
   const chevron = document.createElementNS(SVG_NS, 'svg');
   chevron.setAttribute('viewBox', '0 0 16 16');
