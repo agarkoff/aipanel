@@ -2668,21 +2668,24 @@ try {
   check('уведомление другой сессии остаётся', !closedNotices.other, closedNotices);
 
   // Шапка: после версии панели через слеш — версия агентов в сети (major.minor).
+  // Версии агентов здесь заведомо новые: проверка про слеш и запятую не должна
+  // зависеть от AGENT_MIN — иначе её ломает очередное повышение минимальной
+  // версии, и вместо формата шапки тест ловит пометку «устарел».
   const whoLine = await evaluate(`(() => {
     const roster = (list) => window.__sock.emit({ t: 'agents', agents: list.map(([name, version, online]) =>
       ({ name, online, os: 'test', version, sessions: [window.__session] })) });
     who = { user: 'tester', version: '9.15' };
-    roster([['ui-test', '9.15.0', true]]);
+    roster([['ui-test', '99.0.0', true]]);
     const one = document.getElementById('user').textContent;
-    roster([['ui-test', '9.15.0', true], ['laptop', '9.14.0', true], ['old', '1.0.0', false]]);
+    roster([['ui-test', '99.0.0', true], ['laptop', '98.0.0', true], ['old', '1.0.0', false]]);
     const two = document.getElementById('user').textContent;
     const tip = document.getElementById('user').title;
     roster([['ui-test', 'test', true]]);
     return { one, two, tip };
   })()`);
-  check('шапка: версия агента через слеш', whoLine.one === 'tester · 9.15 / 9.15', whoLine);
+  check('шапка: версия агента через слеш', whoLine.one === 'tester · 9.15 / 99.0', whoLine);
   check('шапка: разные версии агентов через запятую, не в сети — не считаются',
-    whoLine.two === 'tester · 9.15 / 9.15, 9.14' && whoLine.tip.includes('Агент laptop: 9.14') && !whoLine.tip.includes('old'), whoLine);
+    whoLine.two === 'tester · 9.15 / 99.0, 98.0' && whoLine.tip.includes('Агент laptop: 98.0') && !whoLine.tip.includes('old'), whoLine);
 
   // Строка хода: показываем то, что прислал агент, а если цифр хода нет —
   // хотя бы признак работы: иначе занятая сессия выглядит простаивающей.
