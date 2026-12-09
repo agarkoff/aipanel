@@ -7,9 +7,9 @@ use std::{
 };
 
 use aipanel_proto::{
-    PushSub, ScrollPos, ServerMsg, MAX_ATTACH_BYTES, MAX_ATTACH_CHUNK_BYTES, MAX_AUDIO_BYTES,
-    MAX_DRAFT_TEXT, MAX_FAVORITE_TEXT, MAX_ITEM_ID, MAX_PASTE_BYTES, MAX_PROJECT_KEY,
-    MAX_PUSH_SUBS, MAX_SEARCH_QUERY,
+    FoldState, PushSub, ScrollPos, ServerMsg, MAX_ATTACH_BYTES, MAX_ATTACH_CHUNK_BYTES,
+    MAX_AUDIO_BYTES, MAX_DRAFT_TEXT, MAX_FAVORITE_TEXT, MAX_ITEM_ID, MAX_PASTE_BYTES,
+    MAX_PROJECT_KEY, MAX_PUSH_SUBS, MAX_SEARCH_QUERY,
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
@@ -261,6 +261,14 @@ pub(crate) enum BrowserMsg {
         agent: String,
         session: String,
         pos: ScrollPos,
+    },
+    /// Запомнить свёрнутые размышления ленты сессии на машине агента: они
+    /// хранятся у него, поэтому свёрнутость одна на все устройства.
+    FoldsSet {
+        agent: String,
+        session: String,
+        #[serde(default)]
+        states: Vec<FoldState>,
     },
     /// Запомнить место прокрутки списка сессий. Списка нет ни у одной сессии,
     /// поэтому сообщение уходит всем агентам пользователя: последнее место
@@ -726,6 +734,15 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 &owner,
                 &agent,
                 ServerMsg::Drafts {
+                    session: session.clone(),
+                },
+            );
+            // Свёрнутые размышления тоже хранятся у агента: открытая сессия
+            // показывает ту же свёрнутость, что и на другом устройстве.
+            inner.to_agent(
+                &owner,
+                &agent,
+                ServerMsg::Folds {
                     session: session.clone(),
                 },
             );
@@ -1586,6 +1603,23 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             // него сразу, не дожидаясь ответа агента на `scroll`.
             inner.cache_place(&owner, &agent, &session, Some(pos.clone()));
             inner.to_agent(&owner, &agent, ServerMsg::ScrollSet { session, pos });
+        }
+        BrowserMsg::FoldsSet {
+            agent,
+            session,
+            states,
+        } => {
+            // Состояние ходов хранит агент: как и состояние панелей, оно одно
+            // на все устройства. Мусор из браузера подрезается, чтобы файл
+            // состояния не рос от случайного списка.
+            if !inner.browser_owns(browser, &agent) || !valid_session(&session) {
+                return;
+            }
+            let states = aipanel_proto::clean_folds(states);
+            let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
+                return;
+            };
+            inner.to_agent(&owner, &agent, ServerMsg::FoldsSet { session, states });
         }
         BrowserMsg::ListScroll { pos } => {
             let Some(pos) = pos.clean() else {

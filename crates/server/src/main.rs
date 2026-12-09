@@ -819,7 +819,7 @@ async fn main() {
 mod tests {
     use super::*;
 
-    use aipanel_proto::{AgentMsg, ServerMsg, MAX_FAVORITE_TEXT};
+    use aipanel_proto::{AgentMsg, FoldState, ServerMsg, MAX_FAVORITE_TEXT};
 
     use crate::auth::{hex_decode, hex_encode, parse_users, release_version, session_cookie};
     use crate::ws_agent::on_agent_msg;
@@ -1212,6 +1212,124 @@ mod tests {
         );
         // Закрытие панели у сессии её размер не теряет.
         assert_eq!(json["agents"][0]["git"]["sizes"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn folded_thoughts_go_to_the_agent() {
+        // Браузер свернул размышления: список хранит агент. Мусор из браузера
+        // подрезается до того, как попасть ему в файл.
+        let (btx, _brx) = mpsc::channel::<String>(4);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::FoldsSet {
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+                states: vec![
+                    FoldState {
+                        id: "m2".into(),
+                        folded: true,
+                    },
+                    FoldState {
+                        id: "m\t3".into(),
+                        folded: false,
+                    },
+                    FoldState {
+                        id: String::new(),
+                        folded: true,
+                    },
+                    FoldState {
+                        id: "m2".into(),
+                        folded: false,
+                    },
+                ],
+            },
+        );
+        match arx.try_recv().unwrap() {
+            ServerMsg::FoldsSet { session, states } => {
+                assert_eq!(session, "opencode:s1");
+                // Мусор отброшен, повтор взял последнее состояние.
+                assert_eq!(
+                    states,
+                    vec![FoldState {
+                        id: "m2".into(),
+                        folded: false,
+                    }]
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn watch_asks_the_agent_for_folded_thoughts() {
+        // Открытие сессии: свёрнутость приходит от агента вместе с черновиком.
+        let (btx, _brx) = mpsc::channel::<String>(4);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Watch {
+                agent: "pc".into(),
+                session: "opencode:s1".into(),
+            },
+        );
+        let mut folds = false;
+        while let Ok(msg) = arx.try_recv() {
+            if matches!(&msg, ServerMsg::Folds { session } if session == "opencode:s1") {
+                folds = true;
+            }
+        }
+        assert!(folds, "агент не спрошен о свёрнутых размышлениях");
     }
 
     #[test]

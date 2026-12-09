@@ -12,6 +12,7 @@ mod dirs;
 mod drafts;
 mod favorites;
 mod files;
+mod folds;
 mod forks;
 mod git;
 mod handoff;
@@ -138,6 +139,10 @@ struct Agent {
     /// Файл `scroll.json` в общем каталоге памяти панели. Тоже общее для всех
     /// устройств.
     scroll: Mutex<scroll::Store>,
+    /// Свёрнутые ходы ленты: какие ответы агента человек свернул, чтобы видеть
+    /// только свой вопрос и итог. Файл `folds.json` в общем каталоге памяти
+    /// панели. Тоже общее для всех устройств.
+    folds: Mutex<folds::Store>,
     /// Голосовой ввод: распознавание записи на этой машине.
     voice: voice::Voice,
     // Состояние для команды `status` (см. status.rs).
@@ -544,6 +549,31 @@ impl Agent {
                 if let Err(e) = saved {
                     util::log(&format!("list width: {e}"));
                 }
+            }
+            ServerMsg::Folds { session } => {
+                let states = self.folds.lock().unwrap().get(&session);
+                let _ = self.out.send(AgentMsg::Folds { session, states });
+            }
+            ServerMsg::FoldsSet { session, states } => {
+                // Ключ сессии попадает в файл: принимаются только известные
+                // инструменты и безопасные идентификаторы.
+                if split_key(&session).is_err() {
+                    util::log(&format!("folds: некорректный ключ сессии {session}"));
+                    return;
+                }
+                let error = self
+                    .folds
+                    .lock()
+                    .unwrap()
+                    .set(&session, states, util::now_ms())
+                    .err();
+                if let Some(e) = error {
+                    util::log(&format!("folds: {e}"));
+                }
+                // Список уходит обратно всем наблюдателям, включая отправителя:
+                // так все устройства показывают одно и то же состояние.
+                let states = self.folds.lock().unwrap().get(&session);
+                let _ = self.out.send(AgentMsg::Folds { session, states });
             }
             ServerMsg::SessionList => {
                 let _ = self.out.send(list_msg(&self.liststate));
@@ -1269,6 +1299,7 @@ impl Agent {
                         me.drafts.lock().unwrap().remove_session(&session);
                         me.forks.lock().unwrap().remove_session(&session);
                         me.scroll.lock().unwrap().remove_session(&session);
+                        me.folds.lock().unwrap().remove_session(&session);
                         // И открытая панель Git к удалённой сессии не относится.
                         let _ = me.git.lock().unwrap().remove_session(&session);
                         // Панель терминала — тоже.
@@ -2361,6 +2392,7 @@ async fn run(cfg: Config) {
         icons: Mutex::new(icons::Store::open()),
         push: Mutex::new(push::Store::open()),
         scroll: Mutex::new(scroll::Store::open()),
+        folds: Mutex::new(folds::Store::open()),
         started: util::now_ms(),
         connected_since: AtomicI64::new(0),
         sessions: AtomicUsize::new(0),

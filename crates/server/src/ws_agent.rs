@@ -104,6 +104,11 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
             let _ = tx.try_send(ServerMsg::Drafts {
                 session: session.clone(),
             });
+            // Свёрнутые размышления ленты — там же: после перезапуска агента
+            // открытая сессия должна показать ту же свёрнутость.
+            let _ = tx.try_send(ServerMsg::Folds {
+                session: session.clone(),
+            });
             let _ = tx.try_send(ServerMsg::Watch {
                 session: session.clone(),
                 // После переподключения агента обычная страница: умение
@@ -384,6 +389,22 @@ pub(crate) fn on_agent_msg(
             // Черновик нужен всем, у кого открыта эта сессия: он общий, как лента.
             let text = json!({
                 "t": "draft", "agent": agent, "session": session, "text": text,
+            })
+            .to_string();
+            for b in inner.browsers.values() {
+                if b.owner == owner
+                    && matches!(&b.watching, Some((a, s)) if a == agent && *s == session)
+                {
+                    let _ = b.tx.try_send(text.clone());
+                }
+            }
+        }
+        AgentMsg::Folds { session, states } => {
+            // Состояние ходов нужно всем, у кого открыта эта сессия: оно общее,
+            // как черновик.
+            let states = aipanel_proto::clean_folds(states);
+            let text = json!({
+                "t": "folds", "agent": agent, "session": session, "states": states,
             })
             .to_string();
             for b in inner.browsers.values() {

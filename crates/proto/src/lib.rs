@@ -1081,6 +1081,15 @@ pub enum AgentMsg {
         width: u32,
         ts: i64,
     },
+    /// Какие ходы ленты сессии `session` свёрнуты. Ключ хода — id сообщения
+    /// человека, с которого он начался. Состояние помнится для каждого хода,
+    /// свёрнут он или развёрнут. Хранится у агента (`folds.json`), поэтому
+    /// свёрнутость одна на все устройства и переживает перезапуск.
+    Folds {
+        session: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        states: Vec<FoldState>,
+    },
 }
 
 /// Наибольшая длина черновика в символах. Черновик — это сообщение, которое
@@ -1132,6 +1141,53 @@ pub const MAX_SCROLLS: usize = 300;
 /// Наибольшая длина идентификатора элемента, к которому привязано место чтения.
 /// У строки списка он длиннее, чем у сообщения ленты, и содержит имя агента.
 pub const MAX_SCROLL_ID: usize = 256;
+
+/// Сколько свёрнутых ходов помнится на сессию. Список вытесняется с начала:
+/// давние ходы, уехавшие из ленты, больше не нужны.
+pub const MAX_FOLDS: usize = 300;
+
+/// Наибольшая длина ключа хода, попадающего в файл свёрнутых ходов. Это id
+/// сообщения ленты, а не строки списка, поэтому он короче.
+pub const MAX_FOLD_ID: usize = 128;
+
+/// Сколько сессий помнят свёрнутые ходы: давно не тронутые вытесняются.
+pub const MAX_FOLD_SESSIONS: usize = 100;
+
+/// Состояние одного хода ленты: свёрнут он или развёрнут. Хранится для каждого
+/// хода, с которым человек что-то сделал, — панель не выводит развёрнутость из
+/// отсутствия записи.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FoldState {
+    /// Ключ хода: id сообщения человека, с которого он начался.
+    pub id: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub folded: bool,
+}
+
+/// Приводит состояния ходов из браузера к тому, что можно писать в файл:
+/// непустые идентификаторы без управляющих символов, без повторов (побеждает
+/// последнее состояние) и не больше `MAX_FOLDS` — лишнее отбрасывается с начала,
+/// как самое старое.
+pub fn clean_folds(states: Vec<FoldState>) -> Vec<FoldState> {
+    let mut out: Vec<FoldState> = Vec::new();
+    for state in states {
+        if state.id.is_empty()
+            || state.id.chars().count() > MAX_FOLD_ID
+            || state.id.chars().any(char::is_control)
+        {
+            continue;
+        }
+        match out.iter_mut().find(|s| s.id == state.id) {
+            Some(known) => known.folded = state.folded,
+            None => out.push(state),
+        }
+    }
+    if out.len() > MAX_FOLDS {
+        let extra = out.len() - MAX_FOLDS;
+        out.drain(0..extra);
+    }
+    out
+}
 
 /// Место чтения: где остановилась прокрутка. Хранится у агента (`scroll.json`),
 /// поэтому сессия открывается там, где её читали, — и с другого устройства, и
@@ -1225,6 +1281,69 @@ mod scroll_tests {
         .clean()
         .unwrap();
         assert_eq!((big.off, big.top), (-1.0e6, 1.0e9));
+    }
+}
+
+#[cfg(test)]
+mod fold_tests {
+    use super::*;
+
+    fn state(id: &str, folded: bool) -> FoldState {
+        FoldState {
+            id: id.into(),
+            folded,
+        }
+    }
+
+    #[test]
+    fn cleans_folded_turns_from_browser() {
+        // Пустые, слишком длинные и с управляющими символами не пишутся; повтор
+        // берёт последнее состояние, порядок первого появления остаётся.
+        let states = vec![
+            state("a:0", true),
+            state("", false),
+            state("a\t1", true),
+            state(&"я".repeat(MAX_FOLD_ID + 1), false),
+            state("b:2", true),
+            state("a:0", false),
+        ];
+        assert_eq!(
+            clean_folds(states),
+            vec![state("a:0", false), state("b:2", true)]
+        );
+        // Лишнее вытесняется с начала: помнятся самые новые ходы.
+        let many: Vec<FoldState> = (0..MAX_FOLDS + 3)
+            .map(|i| state(&format!("m:{i}"), i % 2 == 0))
+            .collect();
+        let kept = clean_folds(many);
+        assert_eq!(kept.len(), MAX_FOLDS);
+        assert_eq!(kept[0].id, "m:3");
+        assert_eq!(kept[MAX_FOLDS - 1].id, format!("m:{}", MAX_FOLDS + 2));
+    }
+
+    #[test]
+    fn folds_message_reads_and_writes() {
+        // Пустой список в JSON не пишется.
+        let msg = AgentMsg::Folds {
+            session: "opencode:s1".into(),
+            states: Vec::new(),
+        };
+        let text = serde_json::to_string(&msg).unwrap();
+        assert!(!text.contains("states"));
+        let back = serde_json::from_str::<AgentMsg>(&text).unwrap();
+        assert!(
+            matches!(back, AgentMsg::Folds { session, states } if session == "opencode:s1" && states.is_empty())
+        );
+        // Развёрнутый ход тоже запоминается: `false` в JSON не пишется, но и
+        // отсутствие записи о ходе — это не то же самое.
+        let msg = AgentMsg::Folds {
+            session: "opencode:s1".into(),
+            states: vec![state("m1", true), state("m2", false)],
+        };
+        let back = serde_json::from_str::<AgentMsg>(&serde_json::to_string(&msg).unwrap()).unwrap();
+        assert!(
+            matches!(back, AgentMsg::Folds { states, .. } if states == vec![state("m1", true), state("m2", false)])
+        );
     }
 }
 
@@ -2338,6 +2457,19 @@ pub enum ServerMsg {
     ScrollSet {
         session: String,
         pos: ScrollPos,
+    },
+    /// Прислать свёрнутые ходы ленты `session`: они хранятся у агента, чтобы
+    /// свёрнутость была одна на все устройства. Ответ — `AgentMsg::Folds`.
+    Folds {
+        session: String,
+    },
+    /// Запомнить состояние ходов ленты `session` — полный список `states`.
+    /// Ответа нет: обновлённый список агент присылает всем, у кого открыта
+    /// сессия, как и черновик.
+    FoldsSet {
+        session: String,
+        #[serde(default)]
+        states: Vec<FoldState>,
     },
     /// Запомнить место прокрутки списка сессий. `ts` — время записи (мс с эпохи
     /// Unix): по нему агенты и сервер выбирают более свежее место.
