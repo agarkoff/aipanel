@@ -385,15 +385,6 @@ selSpawn.addEventListener('click', () => {
   if (!selState || spawnId !== null) return;
   const cur = current();
   if (!cur) return;
-  const version = agentByName(cur.agent.name)?.version;
-  const [major, minor] = String(version || '').split('.').map(Number);
-  if (!(major > 20 || (major === 20 && minor >= 17))) {
-    setHint(
-      `Агент${version ? ` ${version}` : ''} не умеет копировать сессии — обновите агент.`,
-      true,
-    );
-    return;
-  }
   const text = `${selState.text}\n\n`;
   const id = String(++cmdSeq);
   // Копия обрывается на сообщении, где кончается выделение: спросить нужно с

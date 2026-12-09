@@ -43,8 +43,8 @@ function askOlder() {
   if (!send({ t: 'older', agent: selected.agent, session: selected.session })) return false;
   olderPending = true;
   updateOlder();
-  // Старая версия агента команду не знает и ответа не пришлёт: не оставляем
-  // кнопку навсегда в «Загрузке».
+  // Догрузка — запрос агенту: ответа может не быть, если он отключился, поэтому
+  // не оставляем кнопку навсегда в «Загрузке».
   clearTimeout(olderTimer);
   olderTimer = setTimeout(() => {
     olderPending = false;
@@ -656,8 +656,8 @@ function applyFeedPlace(pos) {
 }
 
 // Место пришло от агента: лента уже собрана — ставим сразу, ещё нет — применит
-// applyHistory, когда лента придёт. Ответа нет вовсе (старый агент) — через
-// полторы секунды открываем с конца, как раньше.
+// applyHistory, когда лента придёт. Ответа нет вовсе — через полторы секунды
+// открываем с конца.
 function onFeedPlace(msg) {
   const rest = feedRestore;
   if (!rest || rest.key !== `${msg.agent}\n${msg.session}`) return;
@@ -699,7 +699,7 @@ function askFeedPlace(agent, session) {
   clearTimeout(rest.timer);
   rest.timer = setTimeout(() => {
     if (feedRestore !== rest || rest.pos !== undefined) return;
-    // Старая версия агента команду не знает и ответа не пришлёт.
+    // Ответа так и нет: место чтения останется неизвестным.
     rest.pos = null;
     applyFeedRestore();
   }, 1500);

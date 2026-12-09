@@ -457,14 +457,11 @@ function gitStateOf(agentName) {
   return agent && agent.git ? agent.git : null;
 }
 
-// Размер панели у сессии: у каждой он свой. Пустой список размеров — состояние
-// прежней версии, где размер был общий на машину.
+// Размер панели у сессии: у каждой он свой.
 function gitSizeOf(state, session) {
   const sizes = Array.isArray(state.sizes) ? state.sizes : [];
   const own = sizes.find((size) => size.session === session);
-  if (own) return own;
-  if (!sizes.length) return { width: state.width || 0, height: state.height || 0 };
-  return { width: 0, height: 0 };
+  return own || { width: 0, height: 0 };
 }
 
 // Кнопка в шапке: есть только у открытой сессии в git-репозитории. В обычном
@@ -1792,10 +1789,7 @@ function gitBranchLabels(refs) {
       refs
         .map(String)
         .map((name) => name.trim())
-        .filter(Boolean)
-        // `origin/HEAD` — символическая ссылка на ветку по умолчанию, а не
-        // ветка: рядом уже стоит сама ветка. Старый агент ещё присылает её.
-        .filter((name) => !name.endsWith('/HEAD')),
+        .filter(Boolean),
     ),
   ];
   const used = new Set();

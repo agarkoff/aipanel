@@ -453,9 +453,6 @@ pub mod state {
 
     #[derive(Default, Deserialize, Serialize)]
     struct File {
-        /// Высота панели; 0 — по умолчанию.
-        #[serde(default)]
-        height: u32,
         /// Ключи сессий, у которых панель терминала открыта.
         #[serde(default)]
         sessions: Vec<String>,
@@ -494,7 +491,6 @@ pub mod state {
         pub fn state(&self) -> TerminalState {
             let file = self.read();
             TerminalState {
-                height: file.height,
                 sizes: file.sizes,
                 sessions: file.sessions,
                 admin: file.admin,
@@ -539,16 +535,11 @@ pub mod state {
                     sizes.drain(0..extra);
                 }
             }
-            if sessions == file.sessions
-                && sizes == file.sizes
-                && height == file.height
-                && admin == file.admin
-            {
+            if sessions == file.sessions && sizes == file.sizes && admin == file.admin {
                 return Ok(false);
             }
             file.sessions = sessions;
             file.sizes = sizes;
-            file.height = height;
             file.admin = admin;
             self.save(&file)?;
             Ok(true)

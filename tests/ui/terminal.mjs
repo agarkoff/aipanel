@@ -70,7 +70,7 @@ let sessions = [
   },
 ];
 
-const state = { height: 0, sizes: [], sessions: [], admin: false };
+const state = { sizes: [], sessions: [], admin: false };
 
 const stub = `(() => {
   const sent = [];
@@ -99,7 +99,6 @@ const stub = `(() => {
           state.sizes = state.sizes.filter((size) => size.session !== msg.session);
           if (msg.height > 0) state.sizes.push({ session: msg.session, height: msg.height });
         }
-        state.height = msg.height || 0;
         this.emitAgents();
       } else if (msg.t === 'terminal_run') {
         window.__runs.push(msg);
@@ -123,9 +122,9 @@ const stub = `(() => {
       this.emit({
         t: 'agents',
         agents: [{
-          name: 'pc', online: true, os: 'windows', version: '21.6.0',
+          name: 'pc', online: true, os: 'windows', version: '24.15.0',
           limits: [], pins: [], closed: [],
-          terminal: { height: state.height, sizes: state.sizes, sessions: state.sessions, admin: state.admin },
+          terminal: { sizes: state.sizes, sessions: state.sessions, admin: state.admin },
           sessions,
         }],
       });

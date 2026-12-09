@@ -1748,14 +1748,12 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             let mut merged = aipanel_proto::FilesState {
                 open,
                 pinned,
-                width,
                 widths: Vec::new(),
             };
             for ((o, _), entry) in &mut inner.agents {
                 if *o == owner {
                     entry.files.open = open;
                     entry.files.pinned = pinned;
-                    entry.files.width = width;
                     if per_session {
                         if width == 0 {
                             entry.files.widths.retain(|w| w.session != session);
@@ -1815,8 +1813,6 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                         let extra = entry.git.sessions.len() - aipanel_proto::MAX_GIT_SESSIONS;
                         entry.git.sessions.drain(0..extra);
                     }
-                    entry.git.width = width;
-                    entry.git.height = height;
                     entry.git.queries.clone_from(&queries);
                     // Размер запоминается за сессией: у каждой он свой. Размер
                     // по умолчанию (нули) записи не заводит.
@@ -1881,7 +1877,6 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                             entry.terminal.sessions.len() - aipanel_proto::MAX_TERMINAL_SESSIONS;
                         entry.terminal.sessions.drain(0..extra);
                     }
-                    entry.terminal.height = height;
                     entry.terminal.admin = admin;
                     if height == 0 {
                         entry.terminal.sizes.retain(|s| s.session != session);

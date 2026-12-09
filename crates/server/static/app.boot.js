@@ -36,19 +36,43 @@ function shortVersion(v) {
 
 // «имя · ПАНЕЛЬ / АГЕНТ»: после версии панели через слеш — версия агентов в сети.
 // Если версии у агентов разные, они перечисляются через запятую; какая у какого
-// агента — в подсказке.
+// агента — в подсказке. Восклицательный знак у версии — агент ниже минимальной:
+// в подсказке написано, что его пора обновить.
 function renderWho() {
   if (!who) return;
   const online = agents.filter((a) => a.online && a.version);
-  const versions = [...new Set(online.map((a) => shortVersion(a.version)))];
+  const shown = (a) => shortVersion(a.version) + (agentOutdated(a.version) ? '!' : '');
+  const versions = [...new Set(online.map(shown))];
   let text = who.user;
   if (who.version) text += ` · ${who.version}`;
   if (versions.length) text += ` / ${versions.join(', ')}`;
   const tip = [];
   if (who.version) tip.push(`Версия панели ${who.version}`);
-  for (const a of online) tip.push(`Агент ${a.name}: ${shortVersion(a.version)}`);
+  for (const a of online) {
+    const out = agentOutdated(a.version) ? ' — устарел, обновите' : '';
+    tip.push(`Агент ${a.name}: ${shortVersion(a.version)}${out}`);
+  }
   $('user').textContent = text;
   $('user').title = tip.join('\n');
+}
+
+// Агенты ниже минимальной версии уже названы: подсказываем один раз за заход, а
+// не на каждое обновление списка, которое приходит раз в две секунды.
+const outdatedNoticed = new Set();
+
+// Сказать один раз, что агент ниже минимальной версии. Работать он не перестаёт:
+// панель просит обновить, а команды, которых у него нет, остаются без ответа, и
+// их сторож скажет своё.
+function noticeOutdatedAgent() {
+  const old = agents.find(
+    (a) => a.online && agentOutdated(a.version) && !outdatedNoticed.has(a.name),
+  );
+  if (!old) return;
+  outdatedNoticed.add(old.name);
+  setHint(
+    `Агент ${old.name} версии ${old.version} устарел — обновите до ${AGENT_MIN.join('.')} или новее.`,
+    true,
+  );
 }
 
 $('login').addEventListener('submit', async (e) => {
@@ -297,6 +321,7 @@ function onMessage(msg) {
     restoreListPlace();
     renderHeader();
     renderWho();
+    noticeOutdatedAgent();
     applyFilesAgents();
     applyGitAgents();
     applyTerminalAgents();

@@ -131,7 +131,7 @@ const stub = `
         t: 'agents',
         list_width: state.width,
         agents: [
-          { name: 'pc', online: true, os: 'win', version: window.__agentVersion || '17.4.0', limits: window.__limits, sessions, pins: state.pins, closed: state.closed, collapsed: state.collapsed },
+          { name: 'pc', online: true, os: 'win', version: window.__agentVersion || '24.15.0', limits: window.__limits, sessions, pins: state.pins, closed: state.closed, collapsed: state.collapsed },
         ],
       });
     }
@@ -826,40 +826,35 @@ try {
   );
   check('для Claude Code команда агенту не уходит', (await evaluate(`window.__moves.length`)) === 1);
 
-  // Агент старой версии не знает команду `move` и не ответил бы на неё: такой
-  // перенос панель не предлагает, а просит обновить агент.
-  await evaluate(`window.__agentVersion = '17.3.0'`);
+  // Агент ниже минимальной версии (24): панель один раз просит обновиться, но
+  // команды, которые такой агент знает, работают как обычно — перенос не
+  // блокируется.
+  await evaluate(`window.__agentVersion = '20.17.0'`);
   await sendList(sessions());
+  const oldNotice = await waitFor(
+    `(document.getElementById('hint-list').textContent || '').includes('устарел')`,
+  );
+  const oldWho = await evaluate(`document.getElementById('user').textContent`);
+  check('агент ниже минимума — подсказка обновиться', oldNotice, oldNotice);
+  check('в шапке версия устаревшего агента помечена', oldWho.includes('20.17!'), oldWho);
   await waitFor(`document.querySelectorAll('#sessions .project').length === 2`);
   const oldBox = await evaluate(`(() => {
     const row = [...document.querySelectorAll('#sessions .session-row')]
-      .find((r) => r.querySelector('.name').textContent === 'Бегунок');
-    const project = [...document.querySelectorAll('#sessions .project')]
-      .find((p) => p.querySelector('.project-name').textContent === 'docs');
+      .find((r) => r.querySelector('.name').textContent === 'Спросит');
     const from = row.getBoundingClientRect();
-    const to = project.getBoundingClientRect();
     return {
       x1: Math.round(from.left + from.width / 2),
       y1: Math.round(from.top + from.height / 2),
-      x2: Math.round(to.left + to.width / 2),
-      y2: Math.round(to.top + to.height / 2),
     };
   })()`);
   await mouse('mousePressed', oldBox.x1, oldBox.y1, 0);
   await mouse('mouseMoved', oldBox.x1 + 24, oldBox.y1 + 8, 1);
-  await mouse('mouseMoved', oldBox.x2, oldBox.y2, 1);
   await sleep(80);
-  const oldRefused = await evaluate(`({
-    ghost: !!document.querySelector('.drag-ghost'),
-    hint: document.getElementById('hint-list').textContent,
-  })`);
-  await mouse('mouseReleased', oldBox.x2, oldBox.y2, 0);
-  check(
-    'старый агент не обещает перенос — просит обновиться',
-    !oldRefused.ghost && oldRefused.hint.includes('обновите агент'),
-    oldRefused,
-  );
-  await evaluate(`window.__agentVersion = '17.4.0'`);
+  const oldGhost = await evaluate(`!!document.querySelector('.drag-ghost')`);
+  await mouse('mouseReleased', oldBox.x1, oldBox.y1, 0);
+  await sleep(120);
+  check('агент ниже минимума перенос не блокирует', oldGhost);
+  await evaluate(`window.__agentVersion = '24.15.0'`);
   await sendList(sessions());
   await sleep(80);
 

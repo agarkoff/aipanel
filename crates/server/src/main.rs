@@ -1065,7 +1065,6 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
         assert_eq!(json["agents"][0]["files"]["open"], true);
         assert_eq!(json["agents"][0]["files"]["pinned"], true);
-        assert_eq!(json["agents"][0]["files"]["width"], 360);
         assert_eq!(
             json["agents"][0]["files"]["widths"][0]["session"],
             "opencode:s1"
@@ -1074,7 +1073,6 @@ mod tests {
         match arx.try_recv().unwrap() {
             ServerMsg::FilesStateSet { state } => {
                 assert!(state.open && state.pinned);
-                assert_eq!(state.width, 360);
                 assert_eq!(state.widths.len(), 1);
                 assert_eq!(state.widths[0].width, 360);
             }
@@ -1150,8 +1148,6 @@ mod tests {
         // агентов не должно откатить нажатие до ответа агента.
         let sent = brx.try_recv().expect("нет рассылки браузерам");
         let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
-        assert_eq!(json["agents"][0]["git"]["width"], 320);
-        assert_eq!(json["agents"][0]["git"]["height"], 260);
         assert_eq!(json["agents"][0]["git"]["sessions"][0], "claude:s1");
         assert_eq!(
             json["agents"][0]["git"]["queries"],
@@ -1483,7 +1479,6 @@ mod tests {
         // агентов не должно откатить нажатие до ответа агента.
         let sent = brx.try_recv().expect("нет рассылки браузерам");
         let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
-        assert_eq!(json["agents"][0]["terminal"]["height"], 280);
         assert_eq!(json["agents"][0]["terminal"]["sessions"][0], "claude:s1");
         assert_eq!(
             json["agents"][0]["terminal"]["sizes"][0],

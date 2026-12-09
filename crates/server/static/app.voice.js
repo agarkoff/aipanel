@@ -37,7 +37,7 @@ const VOICE_TICK_MS = 200;
 const VOICE_WAIT_MS = 15 * 60 * 1000;
 const VOICE_SLOW_MS = 8000;
 const VOICE_DOWNLOAD_MS = 25000;
-// Агент старой версии команду не знает и молчит вовсе: об этом лучше сказать
+// Молчание дольше этого значит, что агент отключился: об этом лучше сказать
 // раньше, чем через 15 минут ожидания.
 const VOICE_STALE_MS = 3 * 60 * 1000;
 
@@ -319,7 +319,7 @@ function startVoiceWait(agent, session) {
   voiceWait.timers.push(
     setTimeout(() => {
       if (voiceWait) {
-        setHint('Агент молчит: возможно, он версии без голосового ввода — проверьте, что он обновлён.');
+        setHint('Агент молчит: возможно, он отключился.');
       }
     }, VOICE_STALE_MS),
   );

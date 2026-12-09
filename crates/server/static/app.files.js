@@ -199,14 +199,11 @@ function filesStateOf(agentName) {
   return agent && agent.files ? agent.files : null;
 }
 
-// Ширина панели у сессии: у каждой она своя. Пустой список — состояние прежней
-// версии, где ширина была общая на машину.
+// Ширина панели у сессии: у каждой она своя.
 function filesWidthOf(state, session) {
   const widths = Array.isArray(state.widths) ? state.widths : [];
   const own = widths.find((w) => w.session === session);
-  if (own) return own.width || 0;
-  if (!widths.length) return state.width || 0;
-  return 0;
+  return own ? own.width || 0 : 0;
 }
 
 // Кнопка в шапке: есть только у открытой сессии.
@@ -643,8 +640,6 @@ function systemIcon(url) {
 function wantIcons(entries, agent = filesPanel.agent) {
   if (!entries || !entries.length) return;
   for (const entry of entries) {
-    // Старый агент присылает записи без ключа: рисованный значок остаётся.
-    if (!entry.icon) continue;
     wantIcon(agent, entry.icon);
   }
 }

@@ -952,20 +952,11 @@ pub mod state {
 
     #[derive(Default, Deserialize, Serialize)]
     struct File {
-        /// Ширина панели подробностей; 0 — по умолчанию. Старые файлы без поля
-        /// читаются как 0.
-        #[serde(default)]
-        width: u32,
-        /// Высота самой панели; 0 — по умолчанию.
-        #[serde(default)]
-        height: u32,
         /// Ключи сессий, у которых панель Git открыта. У каждой сессии своя
         /// панель: переключение не тащит её на соседнюю.
         #[serde(default)]
         sessions: Vec<String>,
-        /// Размер панели по сессиям: высота и ширина подробностей у каждой
-        /// свои. Старые файлы без списка читаются с общим размером из `width`
-        /// и `height`.
+        /// Размер панели по сессиям: высота и ширина подробностей у каждой свои.
         #[serde(default)]
         sizes: Vec<GitSessionSize>,
         /// Недавние запросы поиска по истории, новые в начале.
@@ -1000,8 +991,6 @@ pub mod state {
         pub fn state(&self) -> GitState {
             let file = self.read();
             GitState {
-                width: file.width,
-                height: file.height,
                 sizes: file.sizes,
                 sessions: file.sessions,
                 queries: file.queries,
@@ -1058,18 +1047,11 @@ pub mod state {
                     sizes.drain(0..extra);
                 }
             }
-            if sessions == file.sessions
-                && sizes == file.sizes
-                && width == file.width
-                && height == file.height
-                && queries == file.queries
-            {
+            if sessions == file.sessions && sizes == file.sizes && queries == file.queries {
                 return Ok(false);
             }
             file.sessions = sessions;
             file.sizes = sizes;
-            file.width = width;
-            file.height = height;
             file.queries = queries;
             self.save(&file)?;
             Ok(true)
@@ -1474,8 +1456,6 @@ mod tests {
         assert_eq!(
             state::Store::at(path.clone()).state(),
             GitState {
-                width: 320,
-                height: 260,
                 sizes: vec![GitSessionSize {
                     session: "claude:a".into(),
                     width: 320,
@@ -1506,8 +1486,6 @@ mod tests {
         // Мусор из чужого браузера не раздувает файл состояния.
         assert!(store.set("claude:a", true, u32::MAX, u32::MAX, &[]).unwrap());
         let state = store.state();
-        assert_eq!(state.width, aipanel_proto::MAX_GIT_WIDTH);
-        assert_eq!(state.height, aipanel_proto::MAX_GIT_HEIGHT);
         assert_eq!(state.sizes[0].width, aipanel_proto::MAX_GIT_WIDTH);
         assert_eq!(state.sizes[0].height, aipanel_proto::MAX_GIT_HEIGHT);
         // Размер по умолчанию (0) запись в файле не оставляет.

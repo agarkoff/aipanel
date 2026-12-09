@@ -14,7 +14,8 @@ use tokio::sync::oneshot;
 
 use crate::{App, ImageWait};
 
-/// Сколько ждать картинку от агента. Старый агент команду не знает и не ответит вовсе.
+/// Сколько ждать картинку от агента: файл читается с его диска, ответ приходит
+/// по тому же сокету, и молчание дольше значит, что агент отключился.
 pub(crate) const IMAGE_TIMEOUT: Duration = Duration::from_secs(20);
 pub(crate) const MAX_IMAGE_WAITS: usize = 32;
 // ---------------------------------------------------------------- картинки
@@ -86,10 +87,7 @@ pub(crate) async fn image(
     match result {
         Ok(Ok(Ok((mime, bytes)))) => image_response(&mime, bytes),
         Ok(Ok(Err(e))) => image_error(StatusCode::NOT_FOUND, &e),
-        _ => image_error(
-            StatusCode::GATEWAY_TIMEOUT,
-            "агент не ответил: возможно, его нужно обновить до версии с показом картинок",
-        ),
+        _ => image_error(StatusCode::GATEWAY_TIMEOUT, "агент не ответил"),
     }
 }
 

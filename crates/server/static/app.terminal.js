@@ -40,14 +40,11 @@ function termStateOf(agentName) {
   return agent && agent.terminal ? agent.terminal : null;
 }
 
-// Высота панели у сессии: у каждой она своя. Пустой список размеров —
-// состояние прежней версии, где высота была общая на машину.
+// Высота панели у сессии: у каждой она своя.
 function termSizeOf(state, session) {
   const sizes = Array.isArray(state.sizes) ? state.sizes : [];
   const own = sizes.find((size) => size.session === session);
-  if (own) return own;
-  if (!sizes.length) return { height: state.height || 0 };
-  return { height: 0 };
+  return own || { height: 0 };
 }
 
 // Кнопка в шапке: есть у любой открытой сессии — команду можно выполнить в

@@ -1214,9 +1214,6 @@ function attachSwipe(row, btn, action, actions) {
 const DRAG_PRESS_MS = 450;
 const DRAG_START_PX = 8;
 const DRAG_SCROLL_EDGE = 32;
-// Перемещение появилось в протоколе агента 17.4: старый агент не знает команду
-// `move` и не ответит на неё вовсе, поэтому перенос ему не предлагается.
-const MOVE_MIN = [17, 4];
 
 let dragSession = null; // { agent, row, session, ghost, x, y, pointerId }
 let dragTarget = null; // узел под указателем, куда упадёт строка
@@ -1251,12 +1248,6 @@ function dragLabel(node) {
 function beginDrag(row, session, agent, x, y, pointerId) {
   if (session.tool !== 'opencode') {
     setHint('Перемещать можно только сессии opencode: у Claude Code переписка привязана к каталогу проекта.', true);
-    return;
-  }
-  const version = agentByName(agent)?.version;
-  const [major, minor] = String(version || '').split('.').map(Number);
-  if (!(major > MOVE_MIN[0] || (major === MOVE_MIN[0] && minor >= MOVE_MIN[1]))) {
-    setHint(`Агент${version ? ` ${version}` : ''} не умеет перемещать сессии — обновите агент.`, true);
     return;
   }
   const ghost = el('div', 'drag-ghost');
@@ -1803,8 +1794,8 @@ function select(agent, session, sub, item) {
   resetPin();
   resetOlder();
   // Где человек остановился в этой сессии, знает агент: место приходит раньше
-  // ленты, поэтому сначала ждём его, а не открываем конец. Без ответа (старый
-  // агент) лента откроется с конца, как раньше.
+  // ленты, поэтому сначала ждём его, а не открываем конец. Ответа нет — лента
+  // откроется с конца.
   if (item) {
     // Переходим к найденному сообщению: сохранённое место чтения здесь не нужно.
     feedRestore = null;

@@ -114,7 +114,7 @@ const sessions = [
   },
 ];
 
-const agents = [{ name: 'home-pc', online: true, os: 'windows', version: '7.0', sessions }];
+const agents = [{ name: 'home-pc', online: true, os: 'windows', version: '24.15.0', sessions }];
 
 const commands = [
   { name: 'init', description: 'создать AGENTS.md для проекта' },

@@ -215,7 +215,7 @@ pub struct DirEntry {
     pub name: String,
     pub path: String,
     /// Подкаталогов, которые дерево показало бы, нет: треугольник раскрытия
-    /// такому каталогу не нужен. Старый агент поля не присылает — считаем, что
+    /// такому каталогу не нужен. Поле необязательное: без него считаем, что
     /// подкаталоги есть, и прячем треугольник только после раскрытия.
     #[serde(default, skip_serializing_if = "is_false")]
     pub empty: bool,
@@ -240,8 +240,8 @@ pub struct FileEntry {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub icon: String,
     /// У папки внутри ничего нет: раскрывать нечего, треугольник не нужен.
-    /// Старый агент поля не присылает — считаем, что внутри что-то есть, и
-    /// прячем треугольник только после раскрытия.
+    /// Поле необязательное: без него считаем, что внутри что-то есть, и прячем
+    /// треугольник только после раскрытия.
     #[serde(default, skip_serializing_if = "is_false")]
     pub empty: bool,
 }
@@ -273,12 +273,7 @@ pub struct FilesState {
     pub open: bool,
     #[serde(default)]
     pub pinned: bool,
-    /// Ширина панели в точках для сессий, которых нет в `widths`; 0 — ширина
-    /// по умолчанию. Поле осталось от общей на машину ширины.
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub width: u32,
-    /// Ширина панели по сессиям: у каждой своя. Пусто — состояние прежней
-    /// версии, ширина общая из `width`.
+    /// Ширина панели по сессиям: у каждой своя.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub widths: Vec<FilesSessionWidth>,
 }
@@ -464,16 +459,7 @@ pub struct GitSessionSize {
 /// браузерах, а у каждой сессии своя.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitState {
-    /// Ширина панели подробностей в точках для сессий, которых нет в `sizes`;
-    /// 0 — ширина по умолчанию. Поле осталось от общего на машину размера.
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub width: u32,
-    /// Высота панели в точках для сессий, которых нет в `sizes`; 0 — высота
-    /// по умолчанию.
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub height: u32,
     /// Размеры панели по сессиям: у каждой своя высота и ширина подробностей.
-    /// Пусто — состояние прежней версии, размер общий из `width` и `height`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sizes: Vec<GitSessionSize>,
     /// Ключи сессий, у которых панель Git открыта. Переключение на другую
@@ -500,10 +486,6 @@ pub struct TerminalSessionSize {
 /// поэтому панель стоит одинаково во всех браузерах, а у каждой сессии своя.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalState {
-    /// Высота панели в точках для сессий, которых нет в `sizes`; 0 — высота по
-    /// умолчанию.
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub height: u32,
     /// Высота панели по сессиям: у каждой своя.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sizes: Vec<TerminalSessionSize>,
@@ -1025,15 +1007,14 @@ pub enum AgentMsg {
         error: Option<String>,
     },
     /// Вложение открыто: каталог и файл созданы, части можно слать. Панель ждёт
-    /// этот ответ перед началом передачи, поэтому его молчание сразу выдаёт
-    /// агента старой версии — без него пришлось бы ждать первой части.
+    /// этот ответ перед началом передачи, поэтому его молчание означает, что
+    /// агент не ответил, — без него пришлось бы ждать первой части.
     AttachReady {
         id: String,
     },
     /// Часть вложения `seq` записана: `got` — сколько байт файла уже на диске.
     /// По этому ответу панель шлёт следующую часть и показывает, сколько
-    /// передано. Молчание вместо него — признак того, что агент старый или
-    /// передача встала.
+    /// передано. Молчание вместо него — признак того, что передача встала.
     AttachProgress {
         id: String,
         seq: u64,
@@ -1873,8 +1854,8 @@ mod tasks_tests {
 mod total_tests {
     use super::*;
 
-    /// Сумма токенов за сессию едет в списке сессий, а агент старой версии
-    /// разбирается по-прежнему: поля нет — числа неизвестны, панель их не покажет.
+    /// Сумма токенов за сессию едет в списке сессий, а поле необязательное:
+    /// его нет — числа неизвестны, панель их не покажет.
     #[test]
     fn session_total_is_optional() {
         let base = r#"{"key":"claude:x","tool":"claude","title":"t","cwd":"/p","status":"idle","live":false,"updated_at":1,"delivery":"none""#;

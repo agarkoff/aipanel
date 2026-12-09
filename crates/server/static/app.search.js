@@ -8,12 +8,9 @@
 const SEARCH_MIN = 2;
 /// Пауза после последней клавиши: пока человек печатает, искать незачем.
 const SEARCH_DEBOUNCE = 400;
-/// Сколько ждать ответа агента: старый агент команду не знает и не ответит.
+/// Сколько ждать ответа агента: он мог отключиться, не прислав его.
 const SEARCH_WAIT = 20000;
 const SEARCH_MAX_HITS = 100;
-/// С какой версии агент умеет искать по переписке: старый команду не знает и
-/// не ответит, поэтому его лучше сразу попросить обновиться.
-const SEARCH_MIN_AGENT = [19, 13];
 /// Сколько страниц ранних сообщений догружается, чтобы дойти до найденного.
 const JUMP_PAGES = 20;
 
@@ -99,21 +96,6 @@ function addSearchAgents() {
   let changed = false;
   for (const a of agents) {
     if (!a.online || st.agents.has(a.name)) continue;
-    const [major, minor] = String(a.version || '').split('.').map(Number);
-    const canSearch =
-      major > SEARCH_MIN_AGENT[0] ||
-      (major === SEARCH_MIN_AGENT[0] && minor >= SEARCH_MIN_AGENT[1]);
-    if (!canSearch) {
-      st.agents.set(a.name, {
-        id: '',
-        status: 'failed',
-        hits: [],
-        error: `агент${a.version ? ` ${a.version}` : ''} не умеет искать по переписке — обновите агент`,
-        timer: 0,
-      });
-      changed = true;
-      continue;
-    }
     st.agents.set(a.name, { id: '', status: 'wait', hits: [], error: '', timer: 0 });
     changed = true;
   }

@@ -106,8 +106,8 @@ function slashEmptyText() {
   if (list) return list.length ? 'Ничего не найдено' : 'Команд нет';
   if (!connUp()) return 'Нет соединения с сервером.';
   const asked = commandsAsked.get(key);
-  // Старый агент не знает запроса команд и просто молчит.
-  if (asked && Date.now() - asked > 6000) return 'Список не пришёл: возможно, агент старой версии.';
+  // Ответа нет дольше шести секунд: агент отключился или не ответил.
+  if (asked && Date.now() - asked > 6000) return 'Список не пришёл: агент не ответил.';
   return 'Загружаем команды…';
 }
 

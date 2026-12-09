@@ -117,7 +117,7 @@ const README_AT_COMMIT = '# Проект\n\nНовый абзац\n';
 const stub = `
 (() => {
   const sent = [];
-  const state = { open: false, pinned: false, width: 0, widths: [] };
+  const state = { open: false, pinned: false, widths: [] };
   let sessions = [];
   const trees = ${JSON.stringify(TREES)};
   const texts = ${JSON.stringify(TEXT)};
@@ -181,7 +181,6 @@ const stub = `
       } else if (msg.t === 'files_state_set') {
         state.open = msg.open;
         state.pinned = msg.pinned;
-        if (typeof msg.width === 'number') state.width = msg.width;
         // Ширина запоминается за сессией, как у настоящего агента.
         if (msg.session) {
           state.widths = state.widths.filter((w) => w.session !== msg.session);
@@ -199,8 +198,8 @@ const stub = `
       this.emit({
         t: 'agents',
         agents: [{
-          name: 'pc', online: true, os: 'windows', version: '19.22.0',
-          limits: [], pins: [], closed: [], files: { open: state.open, pinned: state.pinned, width: state.width, widths: state.widths },
+          name: 'pc', online: true, os: 'windows', version: '24.15.0',
+          limits: [], pins: [], closed: [], files: { open: state.open, pinned: state.pinned, widths: state.widths },
           sessions,
         }],
       });

@@ -221,12 +221,7 @@ pub mod state {
         open: bool,
         #[serde(default)]
         pinned: bool,
-        /// Ширина панели; 0 — по умолчанию. Старые файлы без поля читаются
-        /// как 0.
-        #[serde(default)]
-        width: u32,
-        /// Ширина по сессиям: у каждой своя. Старые файлы без списка читаются
-        /// с общей шириной из `width`.
+        /// Ширина по сессиям: у каждой своя.
         #[serde(default)]
         widths: Vec<FilesSessionWidth>,
     }
@@ -260,7 +255,6 @@ pub mod state {
             FilesState {
                 open: file.open,
                 pinned: file.pinned,
-                width: file.width,
                 widths: file.widths,
             }
         }
@@ -269,7 +263,6 @@ pub mod state {
         /// на каждое нажатие, а диск должен отдыхать.
         pub fn set(&mut self, state: FilesState) -> Result<bool, String> {
             let mut file = self.read();
-            let width = state.width.min(aipanel_proto::MAX_FILES_WIDTH);
             // Ширина по сессиям: мусор из чужого браузера не должен раздуть
             // файл состояния, а старые сессии не держатся вечно.
             let mut widths: Vec<FilesSessionWidth> = state
@@ -285,16 +278,11 @@ pub mod state {
                 let extra = widths.len() - aipanel_proto::MAX_PANEL_SIZES;
                 widths.drain(0..extra);
             }
-            if state.open == file.open
-                && state.pinned == file.pinned
-                && width == file.width
-                && widths == file.widths
-            {
+            if state.open == file.open && state.pinned == file.pinned && widths == file.widths {
                 return Ok(false);
             }
             file.open = state.open;
             file.pinned = state.pinned;
-            file.width = width;
             file.widths = widths;
             self.save(&file)?;
             Ok(true)
@@ -539,7 +527,6 @@ mod tests {
         let first = FilesState {
             open: true,
             pinned: true,
-            width: 360,
             widths: vec![
                 FilesSessionWidth {
                     session: "opencode:a".into(),
@@ -560,7 +547,6 @@ mod tests {
             .set(FilesState {
                 open: true,
                 pinned: false,
-                width: 360,
                 widths: first.widths.clone(),
             })
             .unwrap();
@@ -569,7 +555,6 @@ mod tests {
             FilesState {
                 open: true,
                 pinned: false,
-                width: 360,
                 widths: first.widths.clone(),
             }
         );
@@ -578,7 +563,6 @@ mod tests {
             .set(FilesState {
                 open: true,
                 pinned: false,
-                width: u32::MAX,
                 widths: vec![FilesSessionWidth {
                     session: "opencode:a".into(),
                     width: u32::MAX,
@@ -586,7 +570,6 @@ mod tests {
             })
             .unwrap();
         let got = store.state();
-        assert_eq!(got.width, aipanel_proto::MAX_FILES_WIDTH);
         assert_eq!(got.widths[0].width, aipanel_proto::MAX_FILES_WIDTH);
         // Удалённая сессия уходит из состояния, соседняя остаётся.
         store.set(first.clone()).unwrap();

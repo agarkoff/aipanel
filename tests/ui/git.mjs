@@ -229,7 +229,7 @@ const DETAILS = Object.fromEntries(
 const stub = `
 (() => {
   const sent = [];
-  const state = { width: 0, height: 0, sizes: [], sessions: [], queries: [] };
+  const state = { sizes: [], sessions: [], queries: [] };
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
   const branches = [
@@ -359,8 +359,6 @@ const stub = `
       } else if (msg.t === 'git_state_set') {
         state.sessions = state.sessions.filter((key) => key !== msg.session);
         if (msg.open) state.sessions.push(msg.session);
-        if (typeof msg.width === 'number') state.width = msg.width;
-        if (typeof msg.height === 'number') state.height = msg.height;
         if (Array.isArray(msg.queries)) state.queries = msg.queries;
         // Размер запоминается за сессией, как у настоящего агента.
         if (msg.session) {
@@ -378,9 +376,9 @@ const stub = `
       this.emit({
         t: 'agents',
         agents: [{
-          name: 'pc', online: true, os: 'windows', version: '19.28.0',
+          name: 'pc', online: true, os: 'windows', version: '24.15.0',
           limits: [], pins: [], closed: [],
-          git: { width: state.width, height: state.height, sizes: state.sizes, sessions: state.sessions, queries: state.queries },
+          git: { sizes: state.sizes, sessions: state.sessions, queries: state.queries },
           sessions,
         }],
       });
@@ -669,9 +667,7 @@ try {
       JSON.stringify(await evaluate(`gitBranchLabels(['origin/feature/x', 'feature/x'])`)) ===
         JSON.stringify(['origin & feature/x']) &&
       JSON.stringify(await evaluate(`gitBranchLabels(['task/1', 'x'])`)) ===
-        JSON.stringify(['task/1', 'x']) &&
-      JSON.stringify(await evaluate(`gitBranchLabels(['master', 'origin/master', 'origin/HEAD'])`)) ===
-        JSON.stringify(['origin & master']),
+        JSON.stringify(['task/1', 'x']),
   );
   // Пометки стоят у правого края темы, а не вплотную к её тексту: колонка автора
   // общая для всех строк, поэтому правый край пометок совпадает у всех строк.

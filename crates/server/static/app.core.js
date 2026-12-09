@@ -141,6 +141,19 @@ function limitOut(agent, session) {
   return sessionLimits(agent, session).some((l) => (l.meters || []).some((m) => m.left === 0));
 }
 
+// Минимальная версия агента, которую поддерживает панель: ниже — просим
+// обновиться. Из-за этого панель не отказывает в работе целиком: все команды,
+// которыми она пользуется, есть у агента 24, поэтому более ранний агент просто
+// делает то, что умеет, а не молчит.
+const AGENT_MIN = [24, 0];
+
+// Версия агента ниже минимальной: `major.minor` у него старше `AGENT_MIN`.
+function agentOutdated(version) {
+  const [major, minor] = String(version || '').split('.').map(Number);
+  if (!Number.isFinite(major)) return false;
+  return major < AGENT_MIN[0] || (major === AGENT_MIN[0] && minor < AGENT_MIN[1]);
+}
+
 let ws = null;
 let agents = [];
 let selected = null; // { agent, session }
@@ -195,8 +208,7 @@ let listSentPlace = '';
 
 // Ранние сообщения: агент присылает только последние, остальные — по кнопке в
 // начале ленты. Здесь её состояние: запрос отправлен, ответа ещё нет; есть ли
-// что грузить дальше; страховка на случай, если агент не ответил (старая версия
-// не знает команду).
+// что грузить дальше; страховка на случай, если агент не ответил.
 let olderPending = false;
 let olderMore = true;
 let olderTimer = null;

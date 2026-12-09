@@ -85,13 +85,13 @@ const stub = `
     emitAgents() {
       this.emit({
         t: 'agents',
-        agents: [{ name: 'pc', online: true, os: 'win', version: window.__agentVersion || '19.13.0', sessions, pins: [], closed: [] }],
+        agents: [{ name: 'pc', online: true, os: 'win', version: window.__agentVersion || '24.15.0', sessions, pins: [], closed: [] }],
       });
     }
   }
   window.WebSocket = FakeSocket;
   window.__searches = 0;
-  window.__agentVersion = '19.13.0';
+  window.__agentVersion = '24.15.0';
   window.__send = (list) => {
     sessions = list;
     window.__socket.emitAgents();
@@ -337,15 +337,13 @@ try {
   })`);
   check('очистка поля убирает поиск и оставляет список', cleared.hits === 0 && !cleared.status && cleared.rows === 2, cleared);
 
-  // Старый агент команду не знает: панель не ждёт ответа впустую, а просит обновить.
-  await evaluate(`window.__agentVersion = '19.12.0'; window.__send(${JSON.stringify(sessions)})`);
+  // Агент ниже минимальной версии поиск всё равно получает: панель не делит
+  // команды по номеру версии, ограничение — только подсказка обновиться.
+  await evaluate(`window.__agentVersion = '20.17.0'; window.__send(${JSON.stringify(sessions)})`);
   await typeQuery('текст');
-  const oldAgent = await waitFor(
-    `(document.querySelector('#sessions .search-status')?.textContent || '').includes('обновите агент')`,
-  );
+  const oldFound = await waitFor(`document.querySelectorAll('#sessions .search-hit').length === 2`);
   const sends = await evaluate(`window.__searches`);
-  check('старый агент не получает запрос, а просит обновиться', oldAgent && sends === 2, { oldAgent, sends });
-  await evaluate(`window.__agentVersion = '19.13.0'; window.__send(${JSON.stringify(sessions)})`);
+  check('агент ниже минимума ищет как обычно', oldFound && sends === 3, { oldFound, sends });
   await typeQuery('');
   await sleep(80);
 
@@ -361,7 +359,7 @@ try {
   })`);
   check(
     'выключенные «в чатах» не ищут по переписке, а фильтр списка работает',
-    disabled.pressed === 'false' && disabled.searches === 2 && !disabled.status && disabled.rows === 1,
+    disabled.pressed === 'false' && disabled.searches === 3 && !disabled.status && disabled.rows === 1,
     disabled,
   );
   await typeQuery('');
