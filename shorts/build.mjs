@@ -124,6 +124,8 @@ function drawtext(name, text, size, y, color, alpha, enable) {
 // Медленный наезд на карточке разрешения, короткий рывок на нажатии, отъезд
 // после ответа и мягкое приближение на прокрутке — в координатах записи.
 function zoomExpr() {
+  // Полнокадровая запись: наезд обрезал бы текст у краёв, поэтому камера стоит.
+  if (meta.camera === 'none') return '1';
   const p = marks.prompt - bodyStart;
   const t = marks.tap - bodyStart;
   const s = marks['scroll-up'] - bodyStart;
@@ -169,9 +171,10 @@ const scenes = [];
 // 2. Запись панели: движение камеры по меткам и титры по битам.
 {
   const file = path.join(WORK, 'scene-body.mp4');
+  // Камера ходит прямо по записи 1080×1920: без подложки кадр в масштабе 1.0
+  // совпадает с записью один в один — ни полей по краям, ни сдвига.
   const filters = [
     `fps=${FPS}`,
-    `pad=1200:2200:60:140:color=${DIM}`,
     `zoompan=z='${zoomExpr()}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${W}x${H}:fps=${FPS}`,
     drawtext(
       'prompt',
@@ -292,3 +295,7 @@ console.log(`ok    ${path.relative(ROOT, out)} — ${TOTAL.toFixed(1)} с`);
 console.log(
   `ok    озвучка: ${vo.map((v) => `${v.id}@${v.start}`).join(', ')}`,
 );
+
+// Ролик, у которого полкадра пустая, — не Shorts. Проверка идёт сразу после
+// сборки, чтобы такой файл не ушёл в публикацию.
+execFileSync(process.execPath, [path.join(ROOT, 'shorts/check-frames.mjs'), SLUG], { stdio: 'inherit' });

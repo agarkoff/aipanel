@@ -41,6 +41,8 @@ const add = (list, role, kind, text, extra = {}) => {
   return id;
 };
 
+// Лента сессии заполнена сверху и снизу от карточек: на вертикальном кадре
+// не должно оставаться пустых полей, а карточки подагентов — стоять в середине.
 add(before, 'user', 'text', 'Разбей задачу: найди все вызовы chargeCard, перепиши возврат, прогони тесты оплаты.');
 add(before, 'assistant', 'thinking', 'Три части независимы — запущу три подагента параллельно.');
 add(before, 'assistant', 'subagent', 'Найти все вызовы chargeCard', { tool: 'Agent', sub: 'explore-1' });
@@ -49,7 +51,14 @@ add(before, 'tool', 'subagent_result', '7 вызовов в 4 файлах: src/
 });
 add(before, 'assistant', 'subagent', 'Переписать обработчик возврата', { tool: 'Agent', sub: 'general-2' });
 add(before, 'assistant', 'subagent', 'Прогнать тесты оплаты', { tool: 'Agent', sub: 'general-3' });
+add(before, 'assistant', 'text', 'Пока двое работают, проверю, как возврат считается по новой схеме.');
+const sessionRead = add(before, 'assistant', 'tool_use', 'src/refund.rs', { tool: 'Read' });
+add(before, 'tool', 'tool_result', 'pub fn refund_amount(order: &Order) -> Money {\n    order.total - order.fee\n}', {
+  id: `${sessionRead}:r`,
+});
 
+// Список тоже заполнен: у настоящего пользователя в нём десятки сессий,
+// а три строки на весь экран выглядят как обрезанный макет.
 const sessions = [
   {
     key: 'claude:demo-1',
@@ -62,7 +71,27 @@ const sessions = [
     model: 'opus',
   },
   {
-    key: 'opencode:demo-2',
+    key: 'claude:demo-2',
+    tool: 'claude',
+    title: 'Виток на новый API',
+    cwd: '~/projects/payments',
+    status: 'idle',
+    live: false,
+    updated_at: now - 12 * 60 * 1000,
+    model: 'sonnet',
+  },
+  {
+    key: 'claude:demo-3',
+    tool: 'claude',
+    title: 'Возвраты: правка схемы',
+    cwd: '~/projects/payments',
+    status: 'idle',
+    live: false,
+    updated_at: now - 2 * 60 * 60 * 1000,
+    model: 'opus',
+  },
+  {
+    key: 'opencode:demo-4',
     tool: 'opencode',
     title: 'Подсветка синтаксиса',
     cwd: '~/projects/demo',
@@ -72,13 +101,33 @@ const sessions = [
     model: 'opencode-go/deepseek-v4.1-flash',
   },
   {
-    key: 'codex:demo-3',
+    key: 'opencode:demo-5',
+    tool: 'opencode',
+    title: 'Список файлов и иконки',
+    cwd: '~/projects/demo',
+    status: 'idle',
+    live: false,
+    updated_at: now - 6 * 60 * 60 * 1000,
+    model: 'opencode-go/deepseek-v4.1-flash',
+  },
+  {
+    key: 'codex:demo-6',
     tool: 'codex',
     title: 'Разбор логов выкатки',
     cwd: '~/projects/logs',
     status: 'idle',
     live: false,
     updated_at: now - 3 * 60 * 60 * 1000,
+  },
+  {
+    key: 'claude:demo-7',
+    tool: 'claude',
+    title: 'Лендинг: тексты и метрики',
+    cwd: '~/projects/web',
+    status: 'idle',
+    live: false,
+    updated_at: now - 26 * 60 * 60 * 1000,
+    model: 'sonnet',
   },
 ];
 
@@ -116,36 +165,74 @@ const subagents = [
 ];
 
 // Лента подагента «Переписать обработчик возврата»: его собственный ход,
-// открывается поверх ленты сессии.
+// открывается поверх ленты сессии. Заполнена целиком — панель не должна
+// показывать пустоту под последним сообщением.
 const subItems = [
   {
     id: 's1',
-    ts: now - 24_000,
+    ts: now - 25_000,
     role: 'assistant',
     kind: 'thinking',
     text: 'Открою src/refund.rs: посмотрю, как возврат считается сейчас.',
   },
   {
     id: 's2',
-    ts: now - 22_000,
+    ts: now - 23_000,
+    role: 'assistant',
+    kind: 'tool_use',
+    text: 'chargeCard',
+    tool: 'Grep',
+  },
+  {
+    id: 's2:r',
+    ts: now - 22_500,
+    role: 'tool',
+    kind: 'tool_result',
+    text: 'src/charge.rs:42: fn charge_card(…)\nsrc/refund.rs:118: refund_amount(…)\nsrc/api.rs:77: post_refund(…)',
+  },
+  {
+    id: 's3',
+    ts: now - 20_000,
     role: 'assistant',
     kind: 'tool_use',
     text: 'src/refund.rs',
     tool: 'Read',
   },
   {
-    id: 's2:r',
-    ts: now - 21_000,
+    id: 's3:r',
+    ts: now - 19_000,
     role: 'tool',
     kind: 'tool_result',
     text: 'pub fn refund_amount(order: &Order) -> Money {\n    order.total - order.fee\n}',
   },
   {
-    id: 's3',
-    ts: now - 8_000,
+    id: 's4',
+    ts: now - 12_000,
     role: 'assistant',
     kind: 'text',
-    text: 'Считаю возврат от суммы позиций и правлю обработчик.',
+    text: 'Считаю возврат от суммы позиций: так схема сходится с бухгалтерией.',
+  },
+  {
+    id: 's5',
+    ts: now - 9_000,
+    role: 'assistant',
+    kind: 'tool_use',
+    text: 'src/refund.rs',
+    tool: 'Edit',
+  },
+  {
+    id: 's5:r',
+    ts: now - 8_500,
+    role: 'tool',
+    kind: 'tool_result',
+    text: 'Обновлён src/refund.rs: 1 добавление, 1 удаление.',
+  },
+  {
+    id: 's6',
+    ts: now - 4_000,
+    role: 'assistant',
+    kind: 'text',
+    text: 'Правлю обработчик возврата, дальше прогоню тесты оплаты.',
   },
 ];
 
@@ -359,6 +446,7 @@ async function tap(selector, hold = 260) {
 
 async function tapCard(index, hold = 260) {
   const loc = page.locator('#feed .sub-card').nth(index);
+  await loc.scrollIntoViewIfNeeded();
   const box = await loc.boundingBox();
   if (box) await ripple(box.x + box.width / 2, box.y + box.height / 2);
   await page.waitForTimeout(hold);
@@ -382,12 +470,23 @@ try {
   grabber = grabLoop();
   await page.waitForTimeout(200);
   mark('list');
+  // Список — часть кадра: показываем его целиком, а не одним кадром на склейке.
+  await page.waitForTimeout(700);
 
   await tap('#sessions .session');
   mark('open');
   await page.waitForFunction((count) => document.querySelectorAll('#feed .item').length === count, before.length);
   await page.waitForFunction((count) => document.querySelectorAll('#feed .sub-card').length === count, 3);
-  await page.waitForTimeout(600);
+  // Статус и токены приходят отдельным списком и обновляются раз в секунду:
+  // ждём их, иначе кадр начинается с пустых подписей «Agent».
+  await page.waitForFunction(
+    () => [...document.querySelectorAll('#feed .sub-card-meta')].filter((n) => n.textContent.trim()).length === 3,
+  );
+  // Лента открывается в конце; прокручиваем к карточкам, чтобы они встали
+  // в середину кадра, а сверху и снизу был настоящий текст, а не пустота.
+  await page.waitForTimeout(500);
+  await page.evaluate(() => document.querySelector('#feed').scrollBy({ top: -260, behavior: 'smooth' }));
+  await page.waitForTimeout(900);
   mark('prompt');
 
   // Карточки живут: время на «идёт» тикает, токены растут, третий подагент

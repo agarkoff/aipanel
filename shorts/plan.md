@@ -70,10 +70,18 @@ https://www.youtube.com/shorts/y8VWAgnC0DM
 one is still running, how long it has been going or where its tokens went. The Short shows the feed
 with three cards (`running` / `done`, elapsed time, `↑`/`↓` tokens) and opens one subagent's own feed
 over the session, so the session itself stays in place. Script: `scripts/008-subagents.md`.
-Published 9 December 2026: https://www.youtube.com/shorts/CNjAZYDaOgY
+Published 9 December 2026: https://www.youtube.com/shorts/4XsOTTrTeC4
+
+The first cut of 008 (21 s) had the bottom half of the frame empty and was taken down the same day:
+it stays on the channel as private, with its statistics. The re-shoot fills every screen with real
+content (seven sessions, a full feed above and below the cards, eight items in the subagent's feed)
+and is built camera-off, so nothing is cropped at the edges. Old link: `shorts/CNjAZYDaOgY`.
 
 ## 5. Packaging every Short
 
+- **Frame**: 1080×1920 and nothing else. The content fills the screen at every second: no empty
+  halves of a list or a feed, no landscape strip floating in a vertical canvas. The build runs
+  `check-frames.mjs` and fails if the body is more than 30% empty on average or 55% in any frame.
 - **Title** ≤ 40 characters, keyword in the first three words:
   `Панель для Claude Code с телефона`.
 - **Description**: 1–2 lines of value, repository link, list of tools.
@@ -142,7 +150,8 @@ Public counters on the channel's Shorts tab, 8 December 2026 (after 007's first 
 007 lost the first seconds harder than any other Short: **70.2% swiped away** against 53.6% on 001,
 while the body holds (62% average view). The opening card is the problem, not the topic. Three
 re-shoot hooks are prepared in `scripts/007-hooks.md`; the re-upload is planned for 8 January 2027
-with only the first beat changed.
+with only the first beat changed — and composed full-frame (tight crops of the panel filling 9:16,
+not the 1080×675 desktop strip with dark fields around it).
 
 ## 8. Pipeline (everything in git)
 
