@@ -129,6 +129,8 @@ const stub = `
   const claudeModels = ${JSON.stringify(claudeModels)};
   const dirs = ${JSON.stringify(dirs)};
   window.__sent = [];
+  // Свёрнутые ходы ленты: список сохраняется у агента.
+  window.__folds = [];
   // Вложения: что пришло от панели и какой путь вернуть. Так же, как у ленты,
   // панель ждёт ответ именно по id команды.
   window.__attach = [];
@@ -193,6 +195,8 @@ const stub = `
       } else if (msg.t === 'scroll') {
         // Агент помнит место чтения; в тесте его нет — лента открывается с конца.
         setTimeout(() => this.emit({ t: 'scroll', id: msg.id, agent: msg.agent, session: msg.session, pos: null }), 0);
+      } else if (msg.t === 'folds_set') {
+        window.__folds.push(msg.states);
       } else if (msg.t === 'commands') {
         setTimeout(() => this.emit({ t: 'commands', agent: msg.agent, session: msg.session, commands }), 0);
       } else if (msg.t === 'models') {
@@ -2364,6 +2368,95 @@ try {
   check('размышление: дописанное не подменяет блок прокрутки', thinking.sameBox && thinking.grew, thinking);
   check('размышление: прокрутка остаётся на месте', thinking.top === thinking.before, thinking);
   check('размышление: у конца блока дописанное видно сразу', thinking.follows, thinking);
+
+  // Ход агента между двумя сообщениями человека: размышления, вызовы, диффы и
+  // промежуточные тексты сворачиваются одной плашкой, а последний ответ остаётся.
+  const turned = await evaluate(`(() => {
+    const items = [
+      { id: 'uq1', ts: 0, role: 'user', kind: 'text', text: 'вопрос' },
+      { id: 'ut1', ts: 0, role: 'assistant', kind: 'thinking', text: 'первое' },
+      { id: 'ut2', ts: 0, role: 'assistant', kind: 'tool_use', tool: 'bash', text: 'ls' },
+      { id: 'ut3', ts: 0, role: 'assistant', kind: 'tool_result', text: 'файл' },
+      { id: 'ut4', ts: 0, role: 'assistant', kind: 'thinking', text: 'второе' },
+      { id: 'uat', ts: 0, role: 'assistant', kind: 'text', text: 'ответ' },
+      { id: 'uq2', ts: 0, role: 'user', kind: 'text', text: 'ещё вопрос' },
+      { id: 'ub1', ts: 0, role: 'assistant', kind: 'thinking', text: 'третье' },
+      { id: 'ubt', ts: 0, role: 'assistant', kind: 'text', text: 'второй ответ' },
+    ];
+    applyHistory({ items });
+    const byId = (id) => document.querySelector('#feed .item[data-id="' + id + '"]');
+    const head = (id) => document.querySelector('#feed .turn-head[data-turn="' + id + '"]');
+    const r = {};
+    // Раскрытый ход: шеврон лежит в поле ленты у первого элемента и высоты не
+    // занимает — элемент стоит абсолютно, ход идёт сразу за вопросом.
+    r.heads = !!head('uq1') && !!head('uq2');
+    r.inItem = head('uq1').parentElement === byId('ut1');
+    r.absolute = getComputedStyle(head('uq1')).position === 'absolute';
+    r.label = head('uq1').querySelector('.turn-head-label').textContent;
+    r.hiddenLabel = getComputedStyle(head('uq1').querySelector('.turn-head-label')).display;
+    head('uq1').click();
+    // Свёрнутый: плашка стоит в самой ленте перед ходом.
+    r.plaquePlace = head('uq1').parentElement.id === 'feed' && head('uq1').nextElementSibling === byId('ut1');
+    r.folded = ['ut1', 'ut2', 'ut3', 'ut4'].map((id) => getComputedStyle(byId(id)).display === 'none');
+    r.answer = getComputedStyle(byId('uat')).display !== 'none';
+    r.second = getComputedStyle(byId('ub1')).display !== 'none';
+    r.plaque = head('uq1').classList.contains('folded') &&
+      getComputedStyle(head('uq1').querySelector('.turn-head-label')).display !== 'none';
+    r.question = getComputedStyle(byId('uq1')).display !== 'none';
+    // Свёрнутость переживает пересборку ленты.
+    applyHistory({ reset: true, items });
+    r.afterReset = ['ut1', 'ut2', 'ut3', 'ut4', 'uat']
+      .map((id) => getComputedStyle(byId(id)).display === 'none');
+    // Ход без работы (только ответ) сворачивать нечего.
+    applyHistory({ items: [
+      { id: 'vq1', ts: 0, role: 'user', kind: 'text', text: 'вопрос' },
+      { id: 'vat', ts: 0, role: 'assistant', kind: 'text', text: 'ответ' },
+    ] });
+    r.plain = !document.querySelector('#feed .turn-head[data-turn="vq1"]');
+    applyHistory({ items: [], drop: ['vq1', 'vat'] });
+    return r;
+  })()`);
+  check('ход: шеврон есть у каждого хода', turned.heads, turned);
+  check('ход: раскрытый ход держит шеврон у первого элемента в поле ленты',
+    turned.inItem && turned.absolute, turned);
+  check('ход: в плашке счёт работы', turned.label === '2 размышления, 1 вызов', turned);
+  check('ход: раскрытый показывает только шеврон', turned.hiddenLabel === 'none', turned);
+  check('ход: плашка скрывает размышления, вызовы и результаты', turned.folded.every(Boolean), turned);
+  check('ход: последний ответ остаётся виден', turned.answer && turned.plaque && turned.plaquePlace, turned);
+  check('ход: свой вопрос и соседний ход не трогаются', turned.question && turned.second, turned);
+  check('ход: свёрнутость переживает пересборку ленты',
+    turned.afterReset.join() === 'true,true,true,true,false', turned.afterReset);
+  check('ход: без работы сворачивать нечего', turned.plain, turned);
+
+  // Агент помнит состояние каждого хода: и свёрнутый, и развёрнутый.
+  await sleep(500);
+  const turnSaved = await evaluate(`(window.__folds || [])`);
+  check('ход: свёрнутый ход уходит агенту',
+    JSON.stringify(turnSaved).includes('"id":"uq1","folded":true'), turnSaved);
+  const turnExpanded = await evaluate(`(() => {
+    const head = document.querySelector('#feed .turn-head[data-turn="uq1"]');
+    head.click();
+    return getComputedStyle(document.querySelector('#feed .item[data-id="ut1"]')).display !== 'none';
+  })()`);
+  check('ход: шеврон раскрывает ход обратно', turnExpanded, turnExpanded);
+  await sleep(500);
+  const turnOpened = await evaluate(`(window.__folds || [])`);
+  check('ход: развёрнутый ход тоже запоминается',
+    JSON.stringify(turnOpened).includes('"id":"uq1","folded":false'), turnOpened);
+  const turnRemote = await evaluate(`(() => {
+    window.__sock.emit({ t: 'folds', agent: 'ui-test', session: window.__session.key,
+      states: [{ id: 'uq1', folded: true }, { id: 'uq2', folded: true }] });
+    const byId = (id) => document.querySelector('#feed .item[data-id="' + id + '"]');
+    const r = { first: getComputedStyle(byId('ut1')).display === 'none',
+      second: getComputedStyle(byId('ub1')).display === 'none',
+      answers: getComputedStyle(byId('uat')).display !== 'none' &&
+        getComputedStyle(byId('ubt')).display !== 'none' };
+    window.__sock.emit({ t: 'folds', agent: 'ui-test', session: window.__session.key, states: [] });
+    applyHistory({ items: [], drop: ['uq1', 'ut1', 'ut2', 'ut3', 'ut4', 'uat', 'uq2', 'ub1', 'ubt'] });
+    return r;
+  })()`);
+  check('ход: состояние с другого устройства видно сразу',
+    turnRemote.first && turnRemote.second && turnRemote.answers, turnRemote);
 
   // Поток opencode подключается посреди хода: размышление приходит одним куском
   // уже после ответа. Агент называет элемент, за которым его поставить (`after`),

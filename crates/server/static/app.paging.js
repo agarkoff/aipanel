@@ -103,6 +103,9 @@ function applyOlder(msg) {
   }
   pendingCalls = savedCalls;
   olderBtn.after(frag);
+  // Догруженное могло начать новый ход или продолжить прежний: плашки и
+  // свёрнутость ходов теперь считаются от новых элементов.
+  applyTurnFolds(feed, '');
   renderMarkdown.fitTables(feed);
   if (anchor) {
     const shift = anchor.getBoundingClientRect().top - anchorTop;

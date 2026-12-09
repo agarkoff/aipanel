@@ -322,6 +322,9 @@ function onMessage(msg) {
     onRemoteDraft(msg.agent, msg.session, typeof msg.text === 'string' ? msg.text : '');
   } else if (msg.t === 'scroll') {
     onFeedPlace(msg);
+  } else if (msg.t === 'folds') {
+    if (!selected || msg.agent !== selected.agent || msg.session !== selected.session) return;
+    applyFolds(msg.states);
   } else if (msg.t === 'commands') {
     const key = commandKey(msg.agent, msg.session);
     commandsAsked.delete(key);

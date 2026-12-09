@@ -291,6 +291,9 @@ function renderSubFeed(key) {
     if (item) placeSubItem(item, true);
   }
   subRestoreOpen(root, subOpen.get(subDrawer));
+  // Ходы подагента сворачиваются так же, как в ленте сессии, но живут только в
+  // панели: у агента для этой ленты нет ключа.
+  applyTurnFolds(root, key);
   const saved = subScroll.get(subDrawer);
   root.scrollTop = saved === undefined ? root.scrollHeight : Math.min(saved, root.scrollHeight);
 }
@@ -365,6 +368,7 @@ function applySubHistory(msg) {
     subRestoreOpen(root, open);
   } else {
     for (const item of items) placeSubItem(item, !subNodes.has(item.id));
+    applyTurnFolds(root, key);
   }
   if (stick) root.scrollTop = root.scrollHeight;
   renderSubView();
@@ -423,6 +427,8 @@ function resetSubagentView() {
     if (!key) continue;
     feedItems.delete(key);
     feedOrder.delete(key);
+    // Свёрнутость ленты подагента живёт только в панели: с лентой уходит и она.
+    foldedTurns.delete(key);
   }
   $('sub-feed').replaceChildren();
   $('sub-view').hidden = true;

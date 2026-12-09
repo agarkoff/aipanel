@@ -1769,6 +1769,9 @@ function select(agent, session, sub, item) {
   if (found) openProject(agent, found);
   nodes.clear();
   feedRequests.clear();
+  // Свёрнутость ходов прежней сессии к новой не относится: свою пришлёт агент,
+  // как только сессию откроют.
+  resetFolds();
   favorites = [];
   favButtons.clear();
   setFavoritesMenu(false);

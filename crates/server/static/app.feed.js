@@ -872,7 +872,12 @@ function refillItem(old, node) {
   // остались бы старыми, — но отметку оставляем прежнюю: она не меняется, а
   // новая гасла бы и зажигалась на каждом куске дописываемого текста.
   const wasWhen = old.querySelector(':scope > .item-when');
-  for (const child of [...old.children]) if (child !== was && child !== wasWhen) child.remove();
+  // Шеврон хода тоже остаётся прежним: его состояние и подпись обновит
+  // `applyTurnFolds` после перерисовки.
+  const wasTurn = old.querySelector(':scope > .turn-head');
+  for (const child of [...old.children]) {
+    if (child !== was && child !== wasWhen && child !== wasTurn) child.remove();
+  }
   for (const child of [...node.children]) {
     if (child === now) continue;
     // Время могло появиться у элемента позже — тогда его берут из нового узла.
@@ -924,6 +929,213 @@ function placeItem(item, target) {
   // Конец вызова: его строка могла быть нарисована раньше — снимаем таймер
   // и готовим время к показу при наведении.
   if (call) refreshCallTime(call.id);
+}
+
+// ------------------------------------------------------- свёрнутые ходы ленты
+
+// Ход — всё, что агент сделал в ответ на одно сообщение человека: размышления,
+// вызовы и результаты инструментов, диффы, промежуточные тексты. Свёрнутый ход
+// показывает одну плашку и последний ответ агента, поэтому лента читается как
+// «вопрос — ответ». Состояние ходов: ключ ленты (`''` — лента сессии, иначе
+// `sub:<id>`) -> Map(ключ хода -> свёрнут ли). У сессии состояния приходят от
+// агента и сохраняются у него: они одни на все устройства и переживают
+// перезапуск. У ленты подагента они живут только в панели.
+const foldedTurns = new Map();
+let foldsSent = ''; // что агент уже знает о ходах открытой сессии
+let foldsTimer = null;
+
+function foldsOf(key) {
+  let turns = foldedTurns.get(key);
+  if (!turns) {
+    turns = new Map();
+    foldedTurns.set(key, turns);
+  }
+  return turns;
+}
+
+// Подпись состояния для сравнения: что именно агент уже знает.
+function foldsSig(turns) {
+  return [...turns].map(([id, folded]) => `${folded ? 1 : 0}:${id}`).join('\n');
+}
+
+// Ходы ленты по порядку. Ключ хода — id сообщения человека, с которого он
+// начался: сообщение открывает ход, но само в него не входит. Лента может
+// начинаться посреди хода (открыли сессию не с начала) — тогда ключом становится
+// первый элемент.
+function turnSegments(container) {
+  const turns = [];
+  let turn = null;
+  for (const node of container.children) {
+    if (!node.classList.contains('item')) continue;
+    if (node.classList.contains('user') && (node.classList.contains('text') || node.classList.contains('queued'))) {
+      turn = { key: node.dataset.id, items: [] };
+      turns.push(turn);
+      continue;
+    }
+    if (!turn) {
+      turn = { key: node.dataset.id, items: [] };
+      turns.push(turn);
+    }
+    turn.items.push(node);
+  }
+  return turns;
+}
+
+// Последний ответ агента в ходе остаётся виден всегда: он и есть ответ на
+// вопрос, всё остальное — работа до него.
+function turnAnswer(items) {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const node = items[i];
+    if (node.classList.contains('text') && node.classList.contains('assistant')) return node;
+  }
+  return null;
+}
+
+// Склонение по числу: «1 вызов», «2 вызова», «5 вызовов».
+function turnPlural(n, one, few, many) {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+
+// Что свёрнуто: «3 размышления, 5 вызовов». Результаты и прочее в счёт не идут —
+// они и так часть вызовов; если размышлений и вызовов нет, считаются шаги.
+function turnLabel(hidden) {
+  let thoughts = 0;
+  let calls = 0;
+  for (const node of hidden) {
+    if (node.classList.contains('thinking')) thoughts += 1;
+    else if (node.classList.contains('tool_use')) calls += 1;
+  }
+  const parts = [];
+  if (thoughts) parts.push(`${thoughts} ${turnPlural(thoughts, 'размышление', 'размышления', 'размышлений')}`);
+  if (calls) parts.push(`${calls} ${turnPlural(calls, 'вызов', 'вызова', 'вызовов')}`);
+  if (!parts.length) {
+    const steps = hidden.length;
+    parts.push(`${steps} ${turnPlural(steps, 'шаг', 'шага', 'шагов')}`);
+  }
+  return parts.join(', ');
+}
+
+// Шеврон хода: вниз — ход раскрыт, вправо — свёрнут (поворот в CSS).
+function turnChevron() {
+  const chev = el('span', 'turn-chev');
+  chev.append(icon(['M4 6l4 4 4-4']));
+  return chev;
+}
+
+// Приводит ходы ленты в вид по их состоянию. Раскрытый ход держит шеврон в поле
+// ленты слева от первого элемента — высоты он не занимает; свёрнутый ставит
+// перед ходом плашку со счётчиком, а всё кроме последнего ответа скрывает.
+function applyTurnFolds(container, key) {
+  if (!container) return;
+  const turns = foldsOf(key);
+  // Плашки от прошлой разметки: ход мог уехать в догруженное или получить новое
+  // начало — лишние убираются.
+  const heads = new Map();
+  for (const head of container.querySelectorAll('.turn-head')) heads.set(head.dataset.turn, head);
+  for (const turn of turnSegments(container)) {
+    const answer = turnAnswer(turn.items);
+    const hidden = turn.items.filter((node) => node !== answer);
+    const fold = turns.get(turn.key) === true;
+    for (const node of turn.items) node.classList.remove('turn-hidden');
+    if (!hidden.length) continue; // сворачивать нечего: ход — это один ответ
+    const head = heads.get(turn.key) || el('button', 'turn-head');
+    if (!heads.delete(turn.key)) {
+      head.type = 'button';
+      head.dataset.turn = turn.key;
+      head.append(turnChevron(), el('span', 'turn-head-label'));
+    }
+    head.classList.toggle('folded', fold);
+    const label = turnLabel(hidden);
+    head.querySelector('.turn-head-label').textContent = label;
+    head.title = fold ? 'Развернуть ход' : 'Свернуть ход: останется только ответ';
+    head.setAttribute('aria-expanded', fold ? 'false' : 'true');
+    head.setAttribute('aria-label', fold ? `Развернуть ход: ${label}` : 'Свернуть ход: останется только ответ');
+    const first = turn.items[0];
+    if (fold) {
+      if (head.parentNode !== container) container.insertBefore(head, first);
+      for (const node of hidden) node.classList.add('turn-hidden');
+    } else if (head.parentNode !== first) {
+      first.insertBefore(head, first.firstChild);
+    }
+  }
+  for (const head of heads.values()) head.remove();
+}
+
+// Щелчок по шеврону хода. Переключение делает панель, а не браузер: так
+// состояние запоминается сразу и не спорит с перерисовкой ленты.
+function onTurnClick(e, container, key) {
+  const head = e.target.closest('.turn-head');
+  if (!head || !container.contains(head)) return;
+  const turns = foldsOf(key);
+  const turn = head.dataset.turn;
+  turns.set(turn, !(turns.get(turn) === true));
+  applyTurnFolds(container, key);
+  saveFolds(key);
+}
+
+// Состояние ходов открытой сессии пришло от агента: его видят все устройства,
+// поэтому показанное заменяется целиком.
+function applyFolds(states) {
+  const turns = foldsOf('');
+  turns.clear();
+  for (const state of Array.isArray(states) ? states : []) {
+    if (state && typeof state.id === 'string' && state.id) turns.set(state.id, state.folded === true);
+  }
+  foldsSent = foldsSig(turns);
+  applyTurnFolds($('feed'), '');
+}
+
+// Свёрнутость хода сохраняется у агента. Пишется не на каждое нажатие, а следом
+// за серией: это запись файла на машине агента.
+function saveFolds(key) {
+  // Лента подагента живёт только в панели: у агента для неё нет ключа.
+  if (key) return;
+  clearTimeout(foldsTimer);
+  foldsTimer = setTimeout(() => {
+    foldsTimer = null;
+    sendFolds();
+  }, 400);
+}
+
+// Отправляет состояние ходов открытой сессии, если агент его ещё не знает. Не
+// ушло (соединения нет) — отправится при следующей смене.
+function sendFolds() {
+  if (!selected) return;
+  const turns = foldsOf('');
+  const sig = foldsSig(turns);
+  if (sig === foldsSent) return;
+  const states = [...turns].map(([id, folded]) => ({ id, folded }));
+  if (send({ t: 'folds_set', agent: selected.agent, session: selected.session, states })) {
+    foldsSent = sig;
+  }
+}
+
+// На телефоне вкладку могут закрыть, не дав сработать отложенной записи.
+function flushFolds() {
+  if (!foldsTimer) return;
+  clearTimeout(foldsTimer);
+  foldsTimer = null;
+  sendFolds();
+}
+
+$('feed').addEventListener('click', (e) => onTurnClick(e, $('feed'), ''));
+$('sub-feed').addEventListener('click', (e) => onTurnClick(e, $('sub-feed'), tabKey(subDrawer)));
+window.addEventListener('pagehide', flushFolds);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushFolds();
+});
+
+// Открыли другую сессию: её состояние придёт от агента, а от прежней не
+// остаётся ни набора, ни недописанного сохранения.
+function resetFolds() {
+  clearTimeout(foldsTimer);
+  foldsTimer = null;
+  foldsOf('').clear();
+  foldsSent = '';
 }
 
 // ------------------------------------------------------------ кэш лент
@@ -1088,6 +1300,9 @@ function applyHistory(msg) {
   for (const item of render) {
     placeItem(item, feed);
   }
+  // Ходы собраны: плашки и свёрнутость — в том числе пришедшая от агента из
+  // другой вкладки.
+  applyTurnFolds(feed, '');
   // Кнопка догрузки — всегда первая строка ленты; очистка выше её выбросила.
   mountOlder();
   updateOlder();
