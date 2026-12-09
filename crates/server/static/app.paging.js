@@ -291,6 +291,7 @@ let msgNavPinned = false;
 let msgNavHover = false;
 let msgNavTimer = null;
 let msgNavHoverTimer = null;
+let msgNavCloseTimer = null;
 let msgNavActive = '';
 
 // Только свои сообщения и ответы агента: вызовы инструментов и размышления —
@@ -454,6 +455,7 @@ function followMsgNav() {
 const msgNav = $('msg-nav');
 msgNav.addEventListener('pointerenter', (e) => {
   if (e.pointerType !== 'mouse') return;
+  clearTimeout(msgNavCloseTimer);
   // Небольшая задержка: мышь, проезжающая через угол ленты, не должна
   // раскрывать список поверх сообщений.
   clearTimeout(msgNavHoverTimer);
@@ -465,8 +467,14 @@ msgNav.addEventListener('pointerenter', (e) => {
 msgNav.addEventListener('pointerleave', (e) => {
   if (e.pointerType !== 'mouse') return;
   clearTimeout(msgNavHoverTimer);
-  msgNavHover = false;
-  if (!msgNavPinned) syncMsgNavOpen();
+  // Между полосой и списком есть зазор в несколько пикселей, и курсор проходит
+  // его мгновенно: закрываем не сразу, а дав мышке перейти в список — иначе он
+  // пропадал на полпути к любому сообщению.
+  clearTimeout(msgNavCloseTimer);
+  msgNavCloseTimer = setTimeout(() => {
+    msgNavHover = false;
+    if (!msgNavPinned) syncMsgNavOpen();
+  }, 220);
 });
 // Где нет мыши (телефон, клавиатура), список открывает нажатие на подпись.
 $('msg-nav-toggle').addEventListener('click', () => {
@@ -477,6 +485,7 @@ msgNav.addEventListener('focusin', () => setMsgNavOpen(true));
 msgNav.addEventListener('focusout', () => {
   requestAnimationFrame(() => {
     if (msgNav.contains(document.activeElement)) return;
+    clearTimeout(msgNavCloseTimer);
     msgNavHover = false;
     syncMsgNavOpen();
   });
@@ -495,6 +504,7 @@ msgNav.addEventListener('keydown', (e) => {
   $('msg-nav-pin').setAttribute('aria-pressed', 'false');
   $('msg-nav-pin').setAttribute('aria-label', 'Закрепить список');
   $('msg-nav-pin').title = 'Закрепить список';
+  clearTimeout(msgNavCloseTimer);
   msgNavHover = false;
   setMsgNavOpen(false);
   $('msg-nav-toggle').focus();
@@ -505,6 +515,7 @@ document.addEventListener(
   'pointerdown',
   (e) => {
     if (!msgNavOpen || msgNavPinned || msgNav.contains(e.target)) return;
+    clearTimeout(msgNavCloseTimer);
     msgNavHover = false;
     setMsgNavOpen(false);
   },
