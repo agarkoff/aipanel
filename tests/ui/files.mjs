@@ -64,7 +64,7 @@ const TREES = {
   '': [
     { name: 'shots', path: 'shots', dir: true, size: 0, icon: 'dir' },
     { name: 'src', path: 'src', dir: true, size: 0, icon: 'dir' },
-    { name: 'empty', path: 'empty', dir: true, size: 0, icon: 'dir' },
+    { name: 'empty', path: 'empty', dir: true, size: 0, icon: 'dir', empty: true },
     { name: 'README.md', path: 'README.md', dir: false, size: 12, icon: 'ext:md' },
   ],
   // Пустая папка: раскрывается, но треугольника у неё нет.
@@ -467,12 +467,13 @@ try {
     firstIcons,
   );
 
-  // Пустая папка: раскрывается, но треугольника нет, а строка остаётся на
-  // своём месте — место под треугольник сохраняется, а не превращается в
-  // отступ пустого состояния.
+  // Пустая папка: агент говорит об этом заранее, поэтому треугольника нет
+  // сразу, ещё до раскрытия, а строка остаётся на своём месте — место под
+  // треугольник сохраняется, а не превращается в отступ пустого состояния.
   const emptyBefore = await evaluate(`(() => {
     const row = document.querySelector('#files-tree .tree-row[data-path="empty"]');
     return {
+      arrow: Boolean(row.querySelector('.tree-twist svg')),
       name: row.querySelector('.tree-name').getBoundingClientRect().left,
       twist: row.querySelector('.tree-twist').getBoundingClientRect().width,
     };
@@ -484,11 +485,17 @@ try {
     const twist = row.querySelector('.tree-twist');
     return {
       open: row.getAttribute('aria-expanded'),
+      arrow: Boolean(twist.querySelector('svg')),
       name: row.querySelector('.tree-name').getBoundingClientRect().left,
       twist: twist.getBoundingClientRect().width,
       hidden: getComputedStyle(twist).visibility,
     };
   })()`);
+  check(
+    'у пустой папки нет треугольника сразу',
+    emptyBefore.arrow === false && emptyAfter.arrow === false,
+    { emptyBefore, emptyAfter },
+  );
   check(
     'раскрытая пустая папка не съезжает вправо',
     emptyAfter.open === 'true' &&

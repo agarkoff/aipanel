@@ -15,6 +15,21 @@ fn skip_dir(name: &str) -> bool {
     matches!(name, ".git" | ".aipanel-uploads")
 }
 
+/// Есть ли в папке хоть что-то, что дерево покажет. Читаем до первой видимой
+/// записи: целиком папку с тысячами файлов ради одного признака не читаем.
+/// Ошибка чтения — не повод прятать треугольник: пусть панель попробует
+/// раскрыть и покажет причину.
+fn has_entries(dir: &Path) -> bool {
+    let Ok(read) = std::fs::read_dir(dir) else { return true };
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !skip_dir(&name) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Содержимое папки `rel` каталога проекта `cwd`. Сортируем весь каталог:
 /// ограничение ответа применяется после сортировки при отправке в панель.
 pub fn list(cwd: &str, rel: &str) -> Result<Vec<FileEntry>, String> {
@@ -41,6 +56,7 @@ pub fn list(cwd: &str, rel: &str) -> Result<Vec<FileEntry>, String> {
         entries.push(FileEntry {
             path: join(rel, &name),
             icon: crate::icons::key(&name, dir),
+            empty: dir && !has_entries(&entry.path()),
             name,
             dir,
             size: if dir { 0 } else { meta.len() },
@@ -91,6 +107,9 @@ pub fn list_rev(cwd: &str, rev: &str, rel: &str) -> Result<Vec<FileEntry>, Strin
         entries.push(FileEntry {
             path: join(rel, name),
             icon: crate::icons::key(name, dir),
+            // В дереве git пустоту папки заранее не узнать без чтения её
+            // дерева; панель спрячет треугольник после раскрытия.
+            empty: false,
             name: name.to_owned(),
             dir,
             size: if dir { 0 } else { size },
@@ -323,6 +342,8 @@ mod tests {
     fn list_puts_dirs_first_and_keeps_paths_relative() {
         let base = project("list");
         std::fs::create_dir_all(base.join("src")).unwrap();
+        std::fs::create_dir_all(base.join("docs")).unwrap();
+        std::fs::write(base.join("docs/a.md"), "x").unwrap();
         std::fs::create_dir_all(base.join(".git")).unwrap();
         std::fs::create_dir_all(base.join(".github")).unwrap();
         std::fs::write(base.join("папка10"), "x").unwrap();
@@ -334,13 +355,18 @@ mod tests {
             .into_iter()
             .map(|e| e.name)
             .collect();
-        assert_eq!(names, [".github", "src", "README.md", "папка2", "папка10"]);
+        assert_eq!(names, [".github", "docs", "src", "README.md", "папка2", "папка10"]);
 
         let entries = list(base.to_str().unwrap(), "").unwrap();
         let readme = entries.iter().find(|e| e.name == "README.md").unwrap();
         assert!(!readme.dir);
         assert_eq!(readme.path, "README.md");
         assert_eq!(readme.size, "привет".len() as u64);
+        // Пустота папки известна сразу: панель не покажет ей треугольник.
+        let src = entries.iter().find(|e| e.name == "src").unwrap();
+        assert!(src.dir && src.empty);
+        let docs = entries.iter().find(|e| e.name == "docs").unwrap();
+        assert!(docs.dir && !docs.empty);
         // Вложенный путь начинается с папки и не содержит диска.
         let nested = list(base.to_str().unwrap(), "src").unwrap();
         assert!(nested.is_empty());

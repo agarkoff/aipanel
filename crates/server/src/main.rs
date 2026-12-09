@@ -2092,6 +2092,7 @@ mod tests {
                     dir: false,
                     size: 12,
                     icon: "ext:rs".into(),
+                    empty: false,
                 }],
                 error: None,
             },

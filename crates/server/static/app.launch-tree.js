@@ -278,25 +278,28 @@ function renderTreeNode(entry, depth) {
     row.setAttribute('aria-selected', 'true');
   }
 
-  const twist = el('span', node && node.entries && !node.entries.length ? 'tree-twist blank' : 'tree-twist');
+  const blank = entry.empty === true || Boolean(node && node.entries && !node.entries.length);
+  const twist = el('span', blank ? 'tree-twist blank' : 'tree-twist');
   twist.setAttribute('aria-hidden', 'true');
-  const chevron = document.createElementNS(SVG_NS, 'svg');
-  chevron.setAttribute('viewBox', '0 0 16 16');
-  chevron.setAttribute('width', '12');
-  chevron.setAttribute('height', '12');
-  const chevronPath = document.createElementNS(SVG_NS, 'path');
-  chevronPath.setAttribute('d', 'M6 4l4 4-4 4');
-  chevronPath.setAttribute('fill', 'none');
-  chevronPath.setAttribute('stroke', 'currentColor');
-  chevronPath.setAttribute('stroke-width', '1.4');
-  chevronPath.setAttribute('stroke-linecap', 'round');
-  chevronPath.setAttribute('stroke-linejoin', 'round');
-  chevron.append(chevronPath);
-  twist.append(chevron);
-  twist.addEventListener('click', (e) => {
-    e.stopPropagation();
-    toggleLaunchNode(entry.path);
-  });
+  if (!blank) {
+    const chevron = document.createElementNS(SVG_NS, 'svg');
+    chevron.setAttribute('viewBox', '0 0 16 16');
+    chevron.setAttribute('width', '12');
+    chevron.setAttribute('height', '12');
+    const chevronPath = document.createElementNS(SVG_NS, 'path');
+    chevronPath.setAttribute('d', 'M6 4l4 4-4 4');
+    chevronPath.setAttribute('fill', 'none');
+    chevronPath.setAttribute('stroke', 'currentColor');
+    chevronPath.setAttribute('stroke-width', '1.4');
+    chevronPath.setAttribute('stroke-linecap', 'round');
+    chevronPath.setAttribute('stroke-linejoin', 'round');
+    chevron.append(chevronPath);
+    twist.append(chevron);
+    twist.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleLaunchNode(entry.path);
+    });
+  }
 
   row.append(twist, treeGlyph(depth === 0 ? 'drive' : 'folder'), el('span', 'tree-name', entry.name));
   row.addEventListener('click', () => selectLaunchDir(entry.path));

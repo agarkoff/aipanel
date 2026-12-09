@@ -43,12 +43,28 @@ pub fn list(path: &str) -> Result<Vec<DirEntry>, String> {
             continue;
         }
         entries.push(DirEntry {
+            empty: !has_subdirs(entry.path().as_path()),
             name,
             path: entry.path().to_string_lossy().into_owned(),
         });
     }
     sort(&mut entries);
     Ok(entries)
+}
+
+/// Есть ли в каталоге хоть один подкаталог, который дерево покажет. Скрытые
+/// подкаталоги не считаются: раскрытая папка с одними ими выглядела бы пустой.
+/// Читаем до первой подходящей записи, а не весь каталог.
+fn has_subdirs(dir: &Path) -> bool {
+    let Ok(read) = std::fs::read_dir(dir) else { return true };
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() && !is_hidden(&name, &meta) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Скрытые каталоги не показываем — как проводник с настройками по умолчанию:
@@ -128,12 +144,15 @@ fn platform_roots() -> Vec<DirEntry> {
             } else {
                 format!("{label} ({letter}:)")
             };
-            DirEntry { name, path }
+            // У диска подкаталоги есть почти всегда; лишний обход корня ради
+            // редкого пустого диска не нужен.
+            DirEntry { empty: false, name, path }
         })
         .collect();
     // Дисков может не оказаться только при сбое вызова; без корня дерево пустое.
     if roots.is_empty() {
         roots.push(DirEntry {
+            empty: false,
             name: "Локальный диск (C:)".into(),
             path: "C:\\".into(),
         });
@@ -191,6 +210,7 @@ fn platform_roots() -> Vec<DirEntry> {
     // На Linux и macOS диск один — корень файловой системы; остальные точки
     // монтирования видны в нём обычными папками, как в «Компьютере» проводника.
     vec![DirEntry {
+        empty: false,
         name: "Файловая система".into(),
         path: "/".into(),
     }]
