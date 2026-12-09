@@ -2122,7 +2122,8 @@ try {
       hashPop.font >= 13.5 &&
       hashPop.radius === hashPop.selRadius &&
       hashPop.background === hashPop.selBackground &&
-      hashPop.pointer === 'none',
+      // На плашку наводят мышью, поэтому она принимает события указателя.
+      hashPop.pointer === 'auto',
     hashPop,
   );
   check(
@@ -2142,6 +2143,65 @@ try {
       ]),
     hashPop.branches,
   );
+  // Курсор должен свободно переходить с хеша на плашку: между ними зазор в
+  // несколько пикселей, и раньше он считался уходом мыши — плашка исчезала ровно
+  // тогда, когда до неё тянулись мышью. Проверяем настоящим курсором, а не
+  // событиями: только так видно, что плашка принимает наведение.
+  await evaluate(`(() => {
+    document.querySelector('#hash-test a.git-hash').dispatchEvent(new MouseEvent('mouseleave'));
+    const host = document.getElementById('hash-test');
+    host.style.cssText = 'position: fixed; left: 20px; top: 120px; z-index: 39; padding: 4px;';
+    return true;
+  })()`);
+  await sleep(300);
+  const hashSpot = await evaluate(`(() => {
+    const link = document.querySelector('#hash-test a.git-hash');
+    const rect = link.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  })()`);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: hashSpot.x, y: hashSpot.y });
+  await waitFor(`(() => {
+    const box = document.querySelector('.git-pop');
+    return !!box && !box.hidden;
+  })()`);
+  const popPath = await evaluate(`(() => {
+    const box = document.querySelector('.git-pop');
+    const link = document.querySelector('#hash-test a.git-hash');
+    const rect = box.getBoundingClientRect();
+    const lrect = link.getBoundingClientRect();
+    const x = lrect.left + lrect.width / 2;
+    const below = rect.top >= lrect.top;
+    return {
+      hidden: box.hidden,
+      hit: document.elementFromPoint(${hashSpot.x}, ${hashSpot.y}) === link,
+      // Точка в зазоре между хешем и плашкой, затем — на самой плашке.
+      gap: { x, y: below ? (lrect.bottom + rect.top) / 2 : (rect.bottom + lrect.top) / 2 },
+      box: { x: rect.left + Math.min(40, rect.width / 2), y: rect.top + Math.min(12, rect.height / 2) },
+    };
+  })()`);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: popPath.gap.x, y: popPath.gap.y });
+  await sleep(60);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: popPath.box.x, y: popPath.box.y });
+  await sleep(350);
+  const popKept = await evaluate(`(() => {
+    const box = document.querySelector('.git-pop');
+    return { hidden: box.hidden, hovered: box.matches(':hover') };
+  })()`);
+  check(
+    'курсор переходит с хеша на плашку, и она остаётся',
+    popPath.hit && !popPath.hidden && !popKept.hidden && popKept.hovered,
+    { ...popPath, ...popKept },
+  );
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+  await sleep(350);
+  check(
+    'ушла мышь — плашка закрылась',
+    (await evaluate(`document.querySelector('.git-pop').hidden`)) === true,
+  );
+  await evaluate(`(() => {
+    document.getElementById('hash-test').style.cssText = '';
+    return true;
+  })()`);
   const thinkLinks = await evaluate(`(() => {
     const text = 'Смотрю коммит ${COMMITS[1].short} и \`${COMMITS[2].short}\` в размышлении.\\n\\n' +
       '\`\`\`console\\ngit log --oneline\\n${COMMITS[0].hash} Панель: панель Git снизу\\n\`\`\`';

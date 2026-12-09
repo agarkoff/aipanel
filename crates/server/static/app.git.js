@@ -140,7 +140,7 @@ function forgetGitHash(key) {
 // текста: крупнее системной подсказки, с отдельными строками для описания,
 // автора, веток и тегов. Ветки идут столбиком в порядке актуальности — его
 // готовит агент вместе с подробностями коммита.
-const gitPop = { box: null, link: null, showTimer: 0, watch: 0 };
+const gitPop = { box: null, link: null, showTimer: 0, closeTimer: 0, watch: 0, hover: false };
 
 function gitPopRow(label, value) {
   const row = el('div', 'git-pop-row');
@@ -153,6 +153,17 @@ function gitPopBox() {
   const box = el('div', 'git-pop');
   box.hidden = true;
   box.setAttribute('role', 'tooltip');
+  // На плашку наводят мышью: так её текст можно дочитать и выделить, не
+  // торопясь. Пока курсор на ней, уход с хеша её не закрывает.
+  box.addEventListener('mouseenter', () => {
+    gitPop.hover = true;
+    clearTimeout(gitPop.closeTimer);
+    gitPop.closeTimer = 0;
+  });
+  box.addEventListener('mouseleave', () => {
+    gitPop.hover = false;
+    closeGitHashPopSoon();
+  });
   document.body.append(box);
   gitPop.box = box;
   return box;
@@ -207,11 +218,27 @@ function placeGitHashPop(link) {
 
 function hideGitHashPop() {
   clearTimeout(gitPop.showTimer);
+  clearTimeout(gitPop.closeTimer);
   clearInterval(gitPop.watch);
   gitPop.showTimer = 0;
+  gitPop.closeTimer = 0;
   gitPop.watch = 0;
+  gitPop.hover = false;
   gitPop.link = null;
   if (gitPop.box) gitPop.box.hidden = true;
+}
+
+// Между хешем и плашкой зазор в несколько пикселей, и курсор проходит его
+// мгновенно. Не закрываем сразу: пока мышь переходит зазор, даём ей время
+// добраться до плашки, иначе она пропадала на полпути — ни дочитать описание,
+// ни выделить его было нельзя.
+function closeGitHashPopSoon() {
+  if (gitPop.hover) return;
+  clearTimeout(gitPop.closeTimer);
+  gitPop.closeTimer = setTimeout(() => {
+    gitPop.closeTimer = 0;
+    if (!gitPop.hover) hideGitHashPop();
+  }, 220);
 }
 
 // Открыть плашку с уже пришедшими подробностями. Размер считается один раз, по
@@ -232,7 +259,9 @@ function openGitHashPop(link) {
 
 function showGitHashPop(link) {
   clearTimeout(gitPop.showTimer);
+  clearTimeout(gitPop.closeTimer);
   gitPop.showTimer = 0;
+  gitPop.closeTimer = 0;
   // Перешли на другую ссылку — прежняя плашка больше не нужна.
   if (gitPop.link && gitPop.link !== link) {
     clearInterval(gitPop.watch);
@@ -377,10 +406,10 @@ function gitHashLink(hash) {
   link.addEventListener('mouseenter', enter);
   link.addEventListener('focus', enter);
   link.addEventListener('mouseleave', () => {
-    if (gitPop.link === link) hideGitHashPop();
+    if (gitPop.link === link) closeGitHashPopSoon();
   });
   link.addEventListener('blur', () => {
-    if (gitPop.link === link) hideGitHashPop();
+    if (gitPop.link === link) closeGitHashPopSoon();
   });
   link.addEventListener('click', (e) => {
     e.preventDefault();

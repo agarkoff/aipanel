@@ -846,7 +846,9 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   box-shadow: 0 4px 16px rgb(0 0 0 / .18);
   font-size: 13.5px;
   line-height: 1.45;
-  pointer-events: none;
+  /* На плашку наводят мышью: сюда же уходит курсор с хеша, и текст можно
+     выделить. С pointer-events: none она бы пропадала на полпути. */
+  pointer-events: auto;
 }
 .git-pop[hidden] { display: none; }
 .git-pop-when { color: var(--muted); font-size: 12px; }
