@@ -899,7 +899,6 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   white-space: nowrap;
 }
 .git-pop-more { color: var(--muted); font-size: 12px; }
-.git-pop-loading { color: var(--muted); }
 .session-menu:not([hidden]) {
   display: flex;
   flex-direction: column;

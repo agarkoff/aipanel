@@ -292,7 +292,14 @@ const stub = `
           deletions: 0,
           files_truncated: false,
         };
-        this.emit({ t: 'commit', id: msg.id, commit, error: null });
+        if (window.__slowCommit && msg.hash === window.__slowCommit) {
+          // Ответ намеренно запаздывает: проверяем, что плашка не мелькает
+          // пустой и не переезжает, когда подробности наконец пришли.
+          const socket = this;
+          setTimeout(() => socket.emit({ t: 'commit', id: msg.id, commit, error: null }), 300);
+        } else {
+          this.emit({ t: 'commit', id: msg.id, commit, error: null });
+        }
       } else if (msg.t === 'commit_diff') {
         this.emit({
           t: 'commit_diff',
@@ -377,6 +384,7 @@ const stub = `
     return new Response('', { status: 404 });
   };
   window.__images = [];
+  window.__slowCommit = '';
 })();
 `;
 
@@ -1891,6 +1899,46 @@ try {
       JSON.stringify([COMMITS[1].short, COMMITS[2].short, COMMITS[0].hash]),
     thinkLinks,
   );
+  // Пока подробностей нет, плашки не видно: она не должна мелькнуть маленькой
+  // внизу, а потом переехать выше хеша, когда ответ агента вырастет.
+  const slowHash = 'f'.repeat(40);
+  await evaluate(`(() => {
+    window.__slowCommit = ${JSON.stringify(slowHash)};
+    const link = gitHashLink(${JSON.stringify(slowHash)});
+    link.id = 'slow-hash';
+    document.body.append(link);
+    document.querySelectorAll('#hash-test a.git-hash')[0].dispatchEvent(new MouseEvent('mouseleave'));
+    link.dispatchEvent(new MouseEvent('mouseenter'));
+    return true;
+  })()`);
+  const slowBefore = await evaluate(`(() => ({
+    hidden: document.querySelector('.git-pop')?.hidden,
+    loading: document.querySelector('.git-pop-loading') !== null,
+  }))()`);
+  check(
+    'пока подробности не пришли, плашки нет',
+    slowBefore.hidden === true && slowBefore.loading === false,
+    slowBefore,
+  );
+  await sleep(400);
+  const slowAfter = await evaluate(`(() => {
+    const box = document.querySelector('.git-pop');
+    return {
+      hidden: box?.hidden,
+      subject: box?.querySelector('.git-pop-subject')?.textContent || '',
+      loading: box?.querySelector('.git-pop-loading') !== null,
+    };
+  })()`);
+  check(
+    'после ответа плашка появляется сразу в окончательном виде',
+    slowAfter.hidden === false && slowAfter.subject === 'Длинная история' && !slowAfter.loading,
+    slowAfter,
+  );
+  await evaluate(`(() => {
+    window.__slowCommit = '';
+    document.getElementById('slow-hash')?.remove();
+    return true;
+  })()`);
   const hashJump = await evaluate(`(() => {
     document.getElementById('git-close').click();
     document.querySelector('#hash-test a.git-hash').click();

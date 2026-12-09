@@ -121,7 +121,7 @@ function forgetGitHash(key) {
 // текста: крупнее системной подсказки, с отдельными строками для описания,
 // автора, веток и тегов. Ветки идут столбиком в порядке актуальности — его
 // готовит агент вместе с подробностями коммита.
-const gitPop = { box: null, link: null, showTimer: 0, hideTimer: 0, watch: 0 };
+const gitPop = { box: null, link: null, showTimer: 0, watch: 0 };
 
 function gitPopRow(label, value) {
   const row = el('div', 'git-pop-row');
@@ -140,11 +140,8 @@ function gitPopBox() {
 }
 
 function fillGitHashPop(link, commit) {
+  if (!commit) return;
   const box = gitPopBox();
-  if (!commit) {
-    box.replaceChildren(el('div', 'git-pop-loading', `Коммит ${link.dataset.hash || ''}`));
-    return;
-  }
   const parts = [];
   if (commit.ts) parts.push(el('div', 'git-pop-when', gitStamp(commit.ts)));
   parts.push(el('div', 'git-pop-subject', commit.subject || '(без темы)'));
@@ -191,36 +188,47 @@ function placeGitHashPop(link) {
 
 function hideGitHashPop() {
   clearTimeout(gitPop.showTimer);
-  clearTimeout(gitPop.hideTimer);
   clearInterval(gitPop.watch);
   gitPop.showTimer = 0;
-  gitPop.hideTimer = 0;
   gitPop.watch = 0;
   gitPop.link = null;
   if (gitPop.box) gitPop.box.hidden = true;
 }
 
+// Открыть плашку с уже пришедшими подробностями. Размер считается один раз, по
+// готовому содержимому, поэтому она не появляется маленькой внизу и потом не
+// переезжает выше хеша.
+function openGitHashPop(link) {
+  if (!link.gitCommit) return;
+  fillGitHashPop(link, link.gitCommit);
+  const box = gitPopBox();
+  box.hidden = false;
+  placeGitHashPop(link);
+  // Сообщение могло перерисоваться под мышью — тогда плашку убираем.
+  clearInterval(gitPop.watch);
+  gitPop.watch = setInterval(() => {
+    if (!gitPop.link || !gitPop.link.isConnected) hideGitHashPop();
+  }, 250);
+}
+
 function showGitHashPop(link) {
   clearTimeout(gitPop.showTimer);
-  clearTimeout(gitPop.hideTimer);
-  if (gitPop.link === link && gitPop.box && !gitPop.box.hidden) {
-    fillGitHashPop(link, link.gitCommit || null);
-    placeGitHashPop(link);
-    return;
+  gitPop.showTimer = 0;
+  // Перешли на другую ссылку — прежняя плашка больше не нужна.
+  if (gitPop.link && gitPop.link !== link) {
+    clearInterval(gitPop.watch);
+    gitPop.watch = 0;
+    if (gitPop.box) gitPop.box.hidden = true;
   }
+  gitPop.link = link;
+  // Без подробностей плашку не показываем: сначала придёт ответ агента, и
+  // только потом она появится в окончательном размере и на своём месте.
+  if (!link.gitCommit) return;
   // Небольшая задержка: проезжающая мимо мышь не должна оставлять плашки.
   gitPop.showTimer = setTimeout(() => {
-    if (!link.isConnected) return;
-    gitPop.link = link;
-    fillGitHashPop(link, link.gitCommit || null);
-    const box = gitPopBox();
-    box.hidden = false;
-    placeGitHashPop(link);
-    // Сообщение могло перерисоваться под мышью — тогда плашку убираем.
-    clearInterval(gitPop.watch);
-    gitPop.watch = setInterval(() => {
-      if (!gitPop.link || !gitPop.link.isConnected) hideGitHashPop();
-    }, 250);
+    gitPop.showTimer = 0;
+    if (gitPop.link !== link || !link.isConnected) return;
+    openGitHashPop(link);
   }, 120);
 }
 
@@ -228,9 +236,11 @@ function applyGitHashInfo(link, commit) {
   if (!link) return;
   link.gitCommit = commit;
   if (commit.hash) link.dataset.full = commit.hash;
+  // Ссылка всё ещё под мышью — показываем плашку уже с подробностями.
   if (gitPop.link === link) {
-    fillGitHashPop(link, commit);
-    placeGitHashPop(link);
+    clearTimeout(gitPop.showTimer);
+    gitPop.showTimer = 0;
+    openGitHashPop(link);
   }
 }
 
@@ -348,13 +358,7 @@ function gitHashLink(hash) {
   link.addEventListener('mouseenter', enter);
   link.addEventListener('focus', enter);
   link.addEventListener('mouseleave', () => {
-    clearTimeout(gitPop.showTimer);
-    gitPop.showTimer = 0;
-    if (gitPop.link !== link) return;
-    clearTimeout(gitPop.hideTimer);
-    gitPop.hideTimer = setTimeout(() => {
-      if (gitPop.link === link) hideGitHashPop();
-    }, 80);
+    if (gitPop.link === link) hideGitHashPop();
   });
   link.addEventListener('blur', () => {
     if (gitPop.link === link) hideGitHashPop();
