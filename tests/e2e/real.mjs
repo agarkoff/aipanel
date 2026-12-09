@@ -1003,6 +1003,37 @@ enabled = false
       await evaluate(`document.querySelector('#git-body')?.innerText || ''`),
     );
     const gitFile = path.join(stateHome, 'git.json');
+    // Поиск по тексту — настоящим `git log` на агенте, а не по загруженной
+    // порции: история сужается до одного коммита и возвращается обратно.
+    await evaluate(`(() => {
+      const input = document.getElementById('git-search');
+      input.value = 'Первый коммит';
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      return true;
+    })()`);
+    check(
+      'Git: поиск по тексту сузил историю',
+      await waitFor(
+        `(() => {
+           const rows = [...document.querySelectorAll('#git-body .git-commit')];
+           return rows.length === 1
+             && rows[0].innerText.includes(${JSON.stringify(GIT_SUBJECT)})
+             && !!document.querySelector('#git-body .git-mark');
+         })()`,
+        10000,
+      ),
+      await evaluate(`document.querySelector('#git-body')?.innerText || ''`),
+    );
+    await evaluate(`(() => {
+      const input = document.getElementById('git-search');
+      input.value = '';
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      return true;
+    })()`);
+    check(
+      'Git: сброс поиска вернул историю',
+      await waitFor(`document.querySelectorAll('#git-body .git-commit').length >= 2`, 10000),
+    );
     // Подробности справа от истории: тот же коммит, но сообщение, автор и файлы
     // читает `git show` — это второй, отдельный запрос к агенту. Коммит ищем по
     // теме: у ветки `other` свой, более новый, и первым в истории может оказаться он.

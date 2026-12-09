@@ -848,19 +848,71 @@ function onGitSearchInput() {
 function onGitSearchKey(e) {
   if (e.key === 'Enter') {
     e.preventDefault();
-    clearTimeout(gitPanel.searchTimer);
-    gitPanel.searchTimer = null;
-    gitPanel.query = $('git-search').value.trim();
-    rememberGitQuery(gitPanel.query);
-    applyGitFilters();
+    submitGitSearch();
   } else if (e.key === 'Escape' && $('git-search').value) {
     // Esc в непустом поле очищает поиск, а не закрывает панель.
     e.preventDefault();
     e.stopPropagation();
     $('git-search').value = '';
-    gitPanel.query = '';
-    applyGitFilters();
+    submitGitSearch();
   }
+}
+
+// Поиск запускается Enter, лупой и сам — после паузы в наборе.
+function submitGitSearch() {
+  clearTimeout(gitPanel.searchTimer);
+  gitPanel.searchTimer = null;
+  gitPanel.query = $('git-search').value.trim();
+  rememberGitQuery(gitPanel.query);
+  applyGitFilters();
+}
+
+// Сброс всех фильтров из пустой выдачи: список возвращается к истории всех
+// веток, а поиск и выпадающие значения — к исходным.
+function resetGitFilters() {
+  gitPanel.query = '';
+  gitPanel.regex = false;
+  gitPanel.caseSensitive = false;
+  gitPanel.branchFilter = '';
+  gitPanel.userFilter = '';
+  gitPanel.since = 0;
+  gitPanel.until = 0;
+  gitPanel.datePreset = 'all';
+  $('git-search').value = '';
+  $('git-regex').classList.remove('on');
+  $('git-regex').setAttribute('aria-pressed', 'false');
+  $('git-case').classList.remove('on');
+  $('git-case').setAttribute('aria-pressed', 'false');
+  applyGitFilters();
+}
+
+// Текст темы с подсветкой найденного: видно, почему строка в выдаче. Если
+// запрос попал только в тело коммита, тема остаётся без подсветки.
+function gitSubjectNode(subject) {
+  const text = String(subject || '');
+  const span = el('span', 'git-subject', text);
+  const query = gitPanel.query;
+  if (!query) return span;
+  let re;
+  try {
+    re = new RegExp(
+      gitPanel.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+      gitPanel.caseSensitive ? 'g' : 'gi',
+    );
+  } catch {
+    return span;
+  }
+  span.textContent = '';
+  let last = 0;
+  for (const match of text.matchAll(re)) {
+    if (!match[0]) continue;
+    if (match.index > last) span.append(text.slice(last, match.index));
+    span.append(el('mark', 'git-mark', match[0]));
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) span.append(text.slice(last));
+  if (!span.childNodes.length) span.textContent = text;
+  return span;
 }
 
 function toggleGitSearchFlag(name) {
@@ -1745,7 +1797,16 @@ function renderGitList() {
   } else if (gitPanel.error) {
     box.append(el('div', 'git-note error', gitPanel.error));
   } else if (!gitPanel.commits.length) {
-    box.append(el('div', 'git-note', gitPanel.loaded ? 'В репозитории нет коммитов.' : 'Загрузка истории…'));
+    if (gitFiltered()) {
+      const query = gitPanel.query.length > 80 ? `${gitPanel.query.slice(0, 79)}…` : gitPanel.query;
+      box.append(el('div', 'git-note', query ? `Ничего не найдено по запросу «${query}».` : 'Ничего не найдено.'));
+      const reset = el('button', 'git-note-reset', 'Сбросить фильтры');
+      reset.type = 'button';
+      reset.addEventListener('click', resetGitFilters);
+      box.append(reset);
+    } else {
+      box.append(el('div', 'git-note', gitPanel.loaded ? 'В репозитории нет коммитов.' : 'Загрузка истории…'));
+    }
   } else {
     const graph = layoutGitGraph(gitPanel.commits);
     const lane = gitLaneWidth();
@@ -1867,7 +1928,7 @@ function renderGitCommit(commit, index, laneRow, graphWidth, lane = GIT_LANE) {
   // Тема с пометками веток занимает остаток ширины, автор и время стоят
   // колонками с постоянной шириной, поэтому строки выровнены друг под другом.
   const cell = el('span', 'git-subject-cell');
-  cell.append(el('span', 'git-subject', commit.subject || '(без темы)'));
+  cell.append(gitSubjectNode(commit.subject || '(без темы)'));
   // Ветки — простыми именами, теги — овальными метками: по виду сразу видно,
   // что где, как в IDEA. Пометки стоят у правого края темы, а не вплотную к
   // ней: правые края строк совпадают, и столбец читается одним взглядом.
@@ -2438,6 +2499,15 @@ $('git-close').addEventListener('click', () => hideGitPanel(true));
 // выпадающие Branch / User / Date — как в окне Git в IDEA.
 $('git-search').addEventListener('input', onGitSearchInput);
 $('git-search').addEventListener('keydown', onGitSearchKey);
+$('git-search-go').addEventListener('click', () => {
+  $('git-search').focus();
+  submitGitSearch();
+});
+// Клик по лупе или пустому месту поля ставит курсор в ввод, а не проходит мимо.
+$('git-search-box').addEventListener('click', (e) => {
+  if (e.target.closest('button')) return;
+  $('git-search').focus();
+});
 $('git-regex').addEventListener('click', () => toggleGitSearchFlag('regex'));
 $('git-case').addEventListener('click', () => toggleGitSearchFlag('caseSensitive'));
 $('git-search-recent').addEventListener('click', showGitSearchRecent);

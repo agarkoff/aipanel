@@ -1862,6 +1862,22 @@ body.files-resizing { cursor: col-resize; user-select: none; }
   background: var(--bg);
 }
 .git-search:focus-within { border-color: var(--accent); }
+.git-search-go {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.git-search-go:hover { color: var(--text); }
+.git-search-go svg { width: 14px; height: 14px; }
 .git-search-icon { flex: none; width: 14px; height: 14px; color: var(--muted); }
 .git-search-input {
   flex: 1;
@@ -2238,6 +2254,21 @@ body.git-height-resizing { cursor: row-resize; user-select: none; }
 .git-file-bin { color: var(--muted); }
 .git-note { padding: 10px 16px; color: var(--muted); font-size: 12.5px; }
 .git-note.error { color: var(--wait); }
+.git-note-reset {
+  display: inline-flex;
+  margin: -4px 16px 10px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--accent);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.git-note-reset:hover { background: var(--bg); }
+/* Найденное в теме коммита: видно, почему строка попала в поиск. */
+.git-mark { padding: 0 1px; border-radius: 2px; background: var(--select); color: inherit; }
 .git-commit {
   display: grid;
   /* Автор — общей для всех строк шириной (её задаёт самый длинный автор списка),

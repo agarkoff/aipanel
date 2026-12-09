@@ -375,10 +375,12 @@
         <!-- Поле поиска как в IDEA: лупа, текст или хеш, `.*` — регулярное
              выражение, `Cc` — регистр, стрелка — недавние запросы. -->
         <div class="git-search" id="git-search-box">
-          <svg class="git-search-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-            <circle cx="7" cy="7" r="4.2"></circle>
-            <path d="M10.2 10.2 13.6 13.6"></path>
-          </svg>
+          <button id="git-search-go" class="git-search-go" type="button" aria-label="Найти" title="Найти">
+            <svg class="git-search-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <circle cx="7" cy="7" r="4.2"></circle>
+              <path d="M10.2 10.2 13.6 13.6"></path>
+            </svg>
+          </button>
           <input id="git-search" class="git-search-input" type="text" autocomplete="off" spellcheck="false"
                  placeholder="Поиск по хешу или тексту" aria-label="Поиск по истории: хеш или текст">
           <button id="git-regex" class="git-search-mode" type="button" aria-pressed="false"

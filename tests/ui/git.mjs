@@ -878,6 +878,35 @@ try {
   );
   await evaluate(`document.getElementById('git-case').click()`);
 
+  // Лупа запускает поиск; найденное в теме подсвечено, а пустая выдача не
+  // выдаёт себя за пустой репозиторий.
+  await evaluate(`(() => { document.getElementById('git-search').value = 'Ветка'; return true; })()`);
+  await evaluate(`document.getElementById('git-search-go').click()`);
+  await sleep(250);
+  filterAsk = await evaluate(lastCommits);
+  filterRows = await evaluate(commitView);
+  check(
+    'лупа запускает поиск и подсвечивает найденное',
+    filterAsk.query === 'Ветка' &&
+      filterRows.length === 1 &&
+      (await evaluate(`document.querySelector('#git-body .git-mark')?.textContent`)) === 'Ветка',
+    { asked: filterAsk, filtered: filterRows, marks: await evaluate(`document.querySelectorAll('#git-body .git-mark').length`) },
+  );
+  await gitSearch('zzzzzz');
+  await sleep(250);
+  check(
+    'пустая выдача объясняет, что ничего не найдено',
+    (await evaluate(`document.querySelector('#git-body .git-note')?.textContent.includes('Ничего не найдено') === true`)) &&
+      (await evaluate(`!!document.querySelector('.git-note-reset')`)),
+  );
+  await evaluate(`document.querySelector('.git-note-reset').click()`);
+  await sleep(250);
+  check(
+    'сброс фильтров из пустой выдачи вернул историю',
+    (await evaluate(commitView)).length === 5 &&
+      (await evaluate(`document.getElementById('git-search').value`)) === '',
+  );
+
   // Недавние запросы живут в памяти агента и открываются стрелкой.
   await sleep(100);
   check(
