@@ -1876,6 +1876,21 @@ try {
       ]),
     hashPop.branches,
   );
+  const thinkLinks = await evaluate(`(() => {
+    const text = 'Смотрю коммит ${COMMITS[1].short} и \`${COMMITS[2].short}\` в размышлении.\\n\\n' +
+      '\`\`\`console\\ngit log --oneline\\n${COMMITS[0].hash} Панель: панель Git снизу\\n\`\`\`';
+    const node = buildItem({ id: 'think-hash', ts: 0, role: 'assistant', kind: 'thinking', text }, null);
+    document.body.append(node);
+    const links = [...node.querySelectorAll('a.git-hash')].map((a) => a.textContent);
+    node.remove();
+    return links;
+  })()`);
+  check(
+    'хеши в размышлении — ссылки, в том числе в блоке кода',
+    JSON.stringify(thinkLinks) ===
+      JSON.stringify([COMMITS[1].short, COMMITS[2].short, COMMITS[0].hash]),
+    thinkLinks,
+  );
   const hashJump = await evaluate(`(() => {
     document.getElementById('git-close').click();
     document.querySelector('#hash-test a.git-hash').click();

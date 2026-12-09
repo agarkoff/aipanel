@@ -202,6 +202,33 @@ const renderMarkdown = (() => {
     if (last < text.length) parent.append(text.slice(last));
   }
 
+  // Хеши внутри готового блока кода: их текст мог быть разбит подсветкой на
+  // куски, поэтому идём по текстовым узлам. Так ссылкой становится и хеш в
+  // размышлении агента, где команды и вывод часто лежат в ```-блоке.
+  function linkifyGitHashes(root) {
+    if (!gitHash || !root || !/[0-9a-f]{7,64}/.test(root.textContent || '')) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    while (walker.nextNode()) texts.push(walker.currentNode);
+    for (const text of texts) {
+      const value = text.nodeValue || '';
+      if (!value) continue;
+      let last = 0;
+      let part = null;
+      for (const m of value.matchAll(RE_GIT_HASH)) {
+        if (!part) part = document.createDocumentFragment();
+        if (m.index > last) part.append(value.slice(last, m.index));
+        const link = gitHash(m[0]);
+        if (link) part.append(link);
+        else part.append(m[0]);
+        last = m.index + m[0].length;
+      }
+      if (!part) continue;
+      if (last < value.length) part.append(value.slice(last));
+      text.replaceWith(part);
+    }
+  }
+
   function inline(parent, text) {
     let last = 0;
     // matchAll работает с копией выражения: рекурсивные вызовы не сбивают позицию поиска.
@@ -391,6 +418,8 @@ const renderMarkdown = (() => {
           el.textContent = text;
         }
         pre.append(el);
+        // Хеши в выводе команд и примерах кода тоже ведут в панель Git.
+        linkifyGitHashes(el);
         parent.append(pre);
       } else if ((m = RE_HEADING.exec(line))) {
         inline(parent.appendChild(node(`h${m[1].length}`)), m[2]);
