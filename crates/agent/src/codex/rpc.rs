@@ -186,7 +186,10 @@ impl Rpc {
         tail.push_str(line);
         tail.push('\n');
         if tail.len() > 4000 {
-            let cut = tail.len() - 4000;
+            let mut cut = tail.len() - 4000;
+            while !tail.is_char_boundary(cut) {
+                cut += 1;
+            }
             tail.drain(..cut);
         }
     }
@@ -292,5 +295,41 @@ fn error_text(error: &Value) -> String {
     match error.get("data") {
         Some(data) if !data.is_null() => format!("{message}: {data}"),
         _ => message.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stderr_tail_preserves_utf8_and_remains_readable() {
+        let (tx, _) = mpsc::unbounded_channel();
+        let (events, _) = broadcast::channel(EVENTS);
+        let rpc = Rpc {
+            tx,
+            pending: Mutex::new(HashMap::new()),
+            events,
+            next: AtomicU64::new(1),
+            alive: AtomicBool::new(true),
+            stderr: Mutex::new(String::new()),
+            child: Mutex::new(None),
+        };
+
+        for symbol in ["x", "я", "界", "😀"] {
+            rpc.stderr.lock().unwrap().clear();
+            let line = symbol.repeat(4000);
+            rpc.note_stderr(&line);
+            assert_eq!(
+                rpc.stderr(),
+                format!("{}\n", symbol.repeat(3999 / symbol.len()))
+            );
+            assert!(rpc.stderr().len() <= 4000);
+
+            rpc.note_stderr("следующая ошибка");
+            assert!(rpc.stderr().len() <= 4000);
+            assert!(rpc.stderr().ends_with("следующая ошибка\n"));
+            assert!(rpc.dead_reason("initialize").ends_with("следующая ошибка"));
+        }
     }
 }
