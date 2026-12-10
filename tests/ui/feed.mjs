@@ -3543,6 +3543,28 @@ try {
   check('в списке сообщений черта между скопированными и новыми',
     navSplit && forkNav.before === lastOldId && forkNav.after === 'f1', forkNav);
 
+  // Строка списка показывает дату и время сообщения у правого края, а сам
+  // список — в полтора раза шире прежней колонки.
+  const navLook = await evaluate(`(() => {
+    const list = document.getElementById('msg-nav-list');
+    const row = [...list.children].find((r) => !r.classList.contains('msg-nav-sep'));
+    const when = row ? row.querySelector('.msg-nav-when') : null;
+    const feed = document.getElementById('feed');
+    const room = Math.max(160, feed.clientWidth - 20);
+    return {
+      when: when ? when.textContent : '',
+      whenRight: when && row
+        ? Math.round(row.getBoundingClientRect().right - when.getBoundingClientRect().right)
+        : -1,
+      width: Math.round(list.getBoundingClientRect().width),
+      want: Math.round(Math.min(room, Math.min(320, room) * 1.5)),
+    };
+  })()`);
+  check('в строке списка дата и время у правого края',
+    /\d/.test(navLook.when) && navLook.whenRight >= 0 && navLook.whenRight <= 10, navLook);
+  check('список сообщений шире прежней колонки в полтора раза',
+    Math.abs(navLook.width - navLook.want) <= 1, navLook);
+
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
 } catch (error) {
   failures.push(String(error));

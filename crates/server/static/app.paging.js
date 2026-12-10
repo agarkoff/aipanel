@@ -339,6 +339,18 @@ function navTitle(text) {
   return text.length > 300 ? `${text.slice(0, 300).trimEnd()}…` : text;
 }
 
+// Дата и время у правого края строки — когда сообщение пришло. Время есть не у
+// всех: у сообщения, дописанного лентой, отметка появляется позже, поэтому
+// подпись дополняем и при обновлении строки на месте.
+function appendNavWhen(row, node) {
+  const ts = Number(node.dataset.ts);
+  const when = row.querySelector('.msg-nav-when');
+  if (!ts) return;
+  const text = whenText(ts);
+  if (!when) row.append(el('span', 'msg-nav-when', text));
+  else if (when.textContent !== text) when.textContent = text;
+}
+
 function navRow(node) {
   const role = node.classList.contains('user') ? 'user' : 'assistant';
   const text = messageText(node);
@@ -347,6 +359,7 @@ function navRow(node) {
   row.dataset.id = node.dataset.id || '';
   row.title = navTitle(text);
   row.append(el('span', 'msg-nav-mark', MSG_NAV_ROLE[role]), el('span', 'msg-nav-text', text || '…'));
+  appendNavWhen(row, node);
   row.addEventListener('click', () => {
     // Узел ищем по id: пока список открыт, лента могла заменить элемент.
     const target = nodes.get(row.dataset.id);
@@ -397,6 +410,7 @@ function buildMsgNav() {
       const text = messageText(items[i]);
       const span = row.querySelector('.msg-nav-text');
       if (span && span.textContent !== (text || '…')) span.textContent = text || '…';
+      appendNavWhen(row, items[i]);
       const hint = navTitle(text);
       if (row.title !== hint) row.title = hint;
       i += 1;
@@ -425,11 +439,14 @@ function revealMsgNav() {
 }
 
 // Размер списка считаем от самой ленты: справа может стоять панель файлов, и
-// окно тут не мера. Высота — не больше трети ленты, ширина — по колонке.
+// окно тут не мера. Высота — не больше трети ленты, ширина — в полтора раза
+// больше прежней колонки: в строке рядом с началом сообщения стоит дата.
 function sizeMsgNav() {
   const feed = $('feed');
   const list = $('msg-nav-list');
-  list.style.width = `${Math.max(160, Math.min(320, feed.clientWidth - 20))}px`;
+  const room = Math.max(160, feed.clientWidth - 20);
+  const width = Math.min(room, Math.min(320, room) * 1.5);
+  list.style.width = `${Math.round(width)}px`;
   list.style.maxHeight = `${Math.max(120, Math.round(feed.clientHeight / 3))}px`;
 }
 

@@ -1196,7 +1196,10 @@ body.list-resizing { cursor: col-resize; user-select: none; }
 .msg-nav-row.active { background: var(--select); }
 .msg-nav-mark { flex: none; width: 36px; color: var(--muted); font-size: 10.5px; }
 .msg-nav-row.user .msg-nav-mark { color: var(--accent); }
-.msg-nav-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-nav-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Дата и время сообщения — по правому краю строки, той же подписью, что и
+   отметка у ленты. Разрядность не пляшет при прокрутке. */
+.msg-nav-when { flex: none; margin-left: 8px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .msg-nav-empty { padding: 6px; color: var(--muted); font-size: 12px; }
 /* Черта копии в списке: то же место, где в ленте кончилась скопированная
    история. Тонкая линия с подписью, чтобы не читалась как ещё одна строка. */
