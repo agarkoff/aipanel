@@ -888,9 +888,9 @@ function resetGitFilters() {
 
 // Текст темы с подсветкой найденного: видно, почему строка в выдаче. Если
 // запрос попал только в тело коммита, тема остаётся без подсветки.
-function gitSubjectNode(subject) {
+function gitSubjectNode(subject, cls = 'git-subject') {
   const text = String(subject || '');
-  const span = el('span', 'git-subject', text);
+  const span = el('span', cls, text);
   const query = gitPanel.query;
   if (!query) return span;
   let re;
@@ -1928,7 +1928,12 @@ function renderGitCommit(commit, index, laneRow, graphWidth, lane = GIT_LANE) {
   // Тема с пометками веток занимает остаток ширины, автор и время стоят
   // колонками с постоянной шириной, поэтому строки выровнены друг под другом.
   const cell = el('span', 'git-subject-cell');
-  cell.append(gitSubjectNode(commit.subject || '(без темы)'));
+  const main = el('span', 'git-subject-main');
+  main.append(gitSubjectNode(commit.subject || '(без темы)'));
+  // Поиск нашёл текст только в теле сообщения: показываем строку с ним, иначе
+  // кажется, что коммит попал в выдачу без совпадения.
+  if (commit.snippet) main.append(gitSubjectNode(commit.snippet, 'git-match'));
+  cell.append(main);
   // Ветки — простыми именами, теги — овальными метками: по виду сразу видно,
   // что где, как в IDEA. Пометки стоят у правого края темы, а не вплотную к
   // ней: правые края строк совпадают, и столбец читается одним взглядом.

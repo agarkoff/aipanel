@@ -845,6 +845,7 @@ pub(crate) fn on_agent_msg(
                         .take(8)
                         .map(|p| truncate(p, 64))
                         .collect(),
+                    snippet: truncate(c.snippet, 400),
                 })
                 .collect();
             // История — только тому браузеру, который открыл панель Git.

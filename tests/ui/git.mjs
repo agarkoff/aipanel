@@ -125,6 +125,7 @@ const COMMITS = [
     hash: H1,
     short: 'aaaaaaa',
     subject: 'Агент: история коммитов',
+    body: 'Запрашивает данные о процессах и показывает их в окне.',
     author: 'Ann',
     ts: yesterdayAt.getTime(),
     refs: [],
@@ -285,11 +286,16 @@ const stub = `
             try { re = new RegExp(msg.query, msg.case_sensitive ? '' : 'i'); } catch { re = null; }
           }
           const needle = msg.case_sensitive ? msg.query : msg.query.toLowerCase();
-          source = source.filter((c) => {
-            const subject = msg.case_sensitive ? c.subject : c.subject.toLowerCase();
-            const hash = msg.case_sensitive ? c.hash : c.hash.toLowerCase();
-            if (re) return re.test(c.subject) || re.test(c.hash);
-            return subject.includes(needle) || hash.startsWith(needle);
+          const text = (value) => msg.case_sensitive ? String(value || '') : String(value || '').toLowerCase();
+          const matches = (value) => re ? re.test(String(value || '')) : text(value).includes(needle);
+          source = source.filter(
+            (c) => matches(c.subject) || matches(c.body || '') || (!re && text(c.hash).startsWith(needle)),
+          );
+          // Совпадение только в теле — строка под темой, как у настоящего агента.
+          source = source.map((c) => {
+            if (matches(c.subject)) return c;
+            const line = String(c.body || '').split('\\n').find((l) => l.trim() && matches(l));
+            return line ? { ...c, snippet: line.trim() } : c;
           });
         }
         const limit = msg.limit || source.length;
@@ -891,6 +897,20 @@ try {
       filterRows.length === 1 &&
       (await evaluate(`document.querySelector('#git-body .git-mark')?.textContent`)) === 'Ветка',
     { asked: filterAsk, filtered: filterRows, marks: await evaluate(`document.querySelectorAll('#git-body .git-mark').length`) },
+  );
+  // Совпадение только в теле — под темой видна строка, в которой оно есть.
+  await gitSearch('данные о процессах');
+  await sleep(250);
+  filterRows = await evaluate(commitView);
+  const snippet = await evaluate(`document.querySelector('#git-body .git-match')?.textContent || ''`);
+  check(
+    'поиск по телу показывает строку совпадения',
+    filterRows.length === 1 &&
+      filterRows[0].subject === 'Агент: история коммитов' &&
+      snippet.includes('данные о процессах') &&
+      (await evaluate(`document.querySelector('#git-body .git-match .git-mark')?.textContent || ''`)) ===
+        'данные о процессах',
+    { filtered: filterRows, snippet },
   );
   await gitSearch('zzzzzz');
   await sleep(250);

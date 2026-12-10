@@ -138,7 +138,7 @@ try {
   git(['init', '-q', '-b', 'master']);
   git(['config', 'commit.gpgsign', 'false']);
   git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'add', '-A']);
-  git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'commit', '-q', '-m', GIT_SUBJECT]);
+  git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.ru', 'commit', '-q', '-m', GIT_SUBJECT, '-m', 'Тело: проверка поиска по описанию коммита.']);
   // Вторая ветка с файлом, которого нет в рабочей копии: панель файлов
   // показывает дерево ветки, а файл из неё открывает её версией.
   git(['checkout', '-q', '-b', 'other']);
@@ -1019,6 +1019,28 @@ enabled = false
            return rows.length === 1
              && rows[0].innerText.includes(${JSON.stringify(GIT_SUBJECT)})
              && !!document.querySelector('#git-body .git-mark');
+         })()`,
+        10000,
+      ),
+      await evaluate(`document.querySelector('#git-body')?.innerText || ''`),
+    );
+    await evaluate(`(() => {
+      const input = document.getElementById('git-search');
+      input.value = 'по описанию';
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      return true;
+    })()`);
+    check(
+      'Git: поиск по телу показывает строку совпадения',
+      await waitFor(
+        `(() => {
+           const rows = [...document.querySelectorAll('#git-body .git-commit')];
+           const snippet = document.querySelector('#git-body .git-match');
+           return rows.length === 1
+             && rows[0].innerText.includes(${JSON.stringify(GIT_SUBJECT)})
+             && !!snippet
+             && snippet.textContent.includes('по описанию')
+             && !!snippet.querySelector('.git-mark');
          })()`,
         10000,
       ),

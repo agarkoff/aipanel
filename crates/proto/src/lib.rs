@@ -306,6 +306,11 @@ pub struct CommitInfo {
     /// коммита пусто, у merge-коммита — два и больше.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parents: Vec<String>,
+    /// Строка из тела сообщения, в которой нашёлся поиск, если в теме её нет:
+    /// по ней видно, почему коммит попал в выдачу. Пусто — совпадение в теме
+    /// или поиска нет.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub snippet: String,
 }
 
 /// Ветка репозитория сессии — пункт списка в панели файлов. `hash` — кончик

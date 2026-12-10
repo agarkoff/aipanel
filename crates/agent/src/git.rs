@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 /// содержать что угодно, кроме этих символов.
 const FIELD: char = '\u{1f}';
 const RECORD: char = '\u{1e}';
+/// Запись с телом сообщения для поиска. Тело — последнее поле, поэтому вместо
+/// `\x1e` запись разделяет NUL: в теле коммита его не бывает.
+const BODY_RECORD: char = '\0';
 
 /// Прочитанная история: ветка, которую показывает HEAD, и коммиты от неё.
 #[derive(Debug)]
@@ -53,6 +56,13 @@ pub fn log(cwd: &str, limit: u32, skip: u32, filter: &LogFilter) -> Result<Log, 
     }
     let limit = usize::try_from(limit).unwrap_or(MAX_COMMITS).clamp(1, MAX_COMMITS);
     let pretty = format!("%H{FIELD}%h{FIELD}%an{FIELD}%ct{FIELD}%D{FIELD}%P{FIELD}%s{RECORD}");
+    // Для поиска по тексту нужен и сам текст сообщения: по нему видно, почему
+    // коммит попал в выдачу, если совпадение не в теме. Регулярку в теле ищем
+    // средствами git, а строку для показа выбираем литерально.
+    let text_search = !filter.query.trim().is_empty() && !filter.regex;
+    let body_pretty = format!(
+        "%H{FIELD}%h{FIELD}%an{FIELD}%ct{FIELD}%D{FIELD}%P{FIELD}%s{FIELD}%b%x00"
+    );
     let branch = git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"])
         .map(|s| s.trim().to_owned())
         .unwrap_or_default();
@@ -131,13 +141,20 @@ pub fn log(cwd: &str, limit: u32, skip: u32, filter: &LogFilter) -> Result<Log, 
     }
     args.push(format!("--max-count={limit}"));
     args.push(format!("--skip={skip}"));
-    args.push(format!("--pretty=format:{pretty}"));
+    args.push(format!(
+        "--pretty=format:{}",
+        if text_search { &body_pretty } else { &pretty }
+    ));
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = git(cwd, &refs);
     match out {
         Ok(text) => Ok(Log {
             branch,
-            commits: parse(&text),
+            commits: if text_search {
+                parse_with_body(&text, filter)
+            } else {
+                parse(&text)
+            },
         }),
         // В репозитории без коммитов `git log` падает — это пустая история, а
         // не ошибка: панель так и скажет.
@@ -735,9 +752,90 @@ fn parse(text: &str) -> Vec<CommitInfo> {
                 refs,
                 tags,
                 parents,
+                snippet: String::new(),
             })
         })
         .collect()
+}
+
+/// Разбор вывода с телом сообщения: поля прежние, восьмым идёт тело, записи
+/// разделены NUL. Для каждого коммита выбирается строка тела с найденным
+/// текстом — она показывается под темой, если в теме совпадения нет.
+fn parse_with_body(text: &str, filter: &LogFilter) -> Vec<CommitInfo> {
+    text.split(BODY_RECORD)
+        .filter_map(|record| {
+            let record = record.trim_start_matches(['\n', '\r']);
+            if record.is_empty() {
+                return None;
+            }
+            let mut fields = record.splitn(8, FIELD);
+            let hash = fields.next()?.trim().to_owned();
+            let short = fields.next()?.trim().to_owned();
+            let author = fields.next()?.trim().to_owned();
+            let ts = fields.next()?.trim().parse::<i64>().unwrap_or(0);
+            let (refs, tags) = split_refs_and_tags(fields.next()?);
+            let parents = fields
+                .next()
+                .unwrap_or_default()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let subject = fields.next().unwrap_or_default().trim().to_owned();
+            let body = fields.next().unwrap_or_default();
+            if hash.is_empty() {
+                return None;
+            }
+            let snippet = body_snippet(&subject, body, filter);
+            Some(CommitInfo {
+                hash,
+                short,
+                subject,
+                author,
+                ts: ts.saturating_mul(1000),
+                refs,
+                tags,
+                parents,
+                snippet,
+            })
+        })
+        .collect()
+}
+
+/// Строка тела, в которой нашёлся запрос; пусто — совпадение в теме или его нет.
+/// Регулярные выражения git ищет сам, а для показа берём первое тело без
+/// совпадения: у регулярки может не быть буквального текста.
+fn body_snippet(subject: &str, body: &str, filter: &LogFilter) -> String {
+    // Слишком длинная строка — не подсказка, а полотно: обрезаем.
+    const MAX: usize = 240;
+    let query = filter.query.trim();
+    if query.is_empty() || filter.regex {
+        return String::new();
+    }
+    let hit = |line: &str| {
+        if filter.case_sensitive {
+            line.contains(query)
+        } else {
+            line.to_lowercase().contains(&query.to_lowercase())
+        }
+    };
+    if hit(subject) {
+        return String::new();
+    }
+    for line in body.lines() {
+        let line = line.trim();
+        if line.is_empty() || !hit(line) {
+            continue;
+        }
+        // Слишком длинная строка — не подсказка, а полотно: обрезаем.
+        let mut chars = line.chars();
+        let short: String = chars.by_ref().take(MAX).collect();
+        return if chars.next().is_some() {
+            format!("{short}…")
+        } else {
+            short
+        };
+    }
+    String::new()
 }
 
 /// Пометки коммита: `HEAD -> master, origin/master, tag: v1.2` → ветки
@@ -1302,7 +1400,18 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(1100));
         std::fs::write(base.join("a.txt"), "2").unwrap();
         run(&["add", "-A"]);
-        commit("Анна", "Панель Git: поиск");
+        run(&[
+            "-c",
+            "user.name=Анна",
+            "-c",
+            "user.email=t@example.ru",
+            "commit",
+            "-q",
+            "-m",
+            "Панель Git: поиск",
+            "-m",
+            "Запрашивает данные о процессах и показывает их в окне.",
+        ]);
         let all = log(cwd, 10, 0, &LogFilter::default()).unwrap();
         assert_eq!(all.commits.len(), 2);
         assert_eq!(all.commits[0].subject, "Панель Git: поиск");
@@ -1311,7 +1420,18 @@ mod tests {
             query: "поиск".into(),
             ..LogFilter::default()
         };
-        assert_eq!(log(cwd, 10, 0, &text).unwrap().commits.len(), 1);
+        let by_subject = log(cwd, 10, 0, &text).unwrap();
+        assert_eq!(by_subject.commits.len(), 1);
+        // Совпадение в теме — отдельная строка тела не нужна.
+        assert!(by_subject.commits[0].snippet.is_empty());
+        // Совпадение только в теле — показываем строку, в которой оно есть.
+        let by_body = LogFilter {
+            query: "данные о процессах".into(),
+            ..LogFilter::default()
+        };
+        let by_body = log(cwd, 10, 0, &by_body).unwrap();
+        assert_eq!(by_body.commits.len(), 1);
+        assert!(by_body.commits[0].snippet.contains("Запрашивает данные"));
         // Без учёта регистра «ПОИСК» тоже находится, с учётом — нет.
         let loose = LogFilter {
             query: "ПОИСК".into(),

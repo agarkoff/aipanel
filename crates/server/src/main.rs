@@ -1424,6 +1424,7 @@ mod tests {
                     refs: vec!["master".into()],
                     tags: vec!["v1.0".into()],
                     parents: Vec::new(),
+                    snippet: String::new(),
                 }],
                 error: None,
             },
