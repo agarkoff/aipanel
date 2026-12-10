@@ -233,6 +233,11 @@ $('composer').addEventListener('submit', (e) => {
   submitComposer().catch((err) => setHint(err.message || 'Не удалось отправить.', true));
 });
 
+// Предел сообщения — как `MAX_TEXT` в протоколе, в байтах UTF-8: сервер
+// принимает одним сообщением не больше. Длиннее — не отправляем, но и поле не
+// чистим: такой текст сохраняют файлом и прикладывают к вопросу.
+const MESSAGE_MAX_BYTES = 1024 * 1024;
+
 async function submitComposer() {
   // Кнопка у поля одна, как в Telegram: на пустом поле это микрофон. Микрофон
   // включает только нажатие на саму кнопку — Enter в пустом поле ничего не
@@ -274,6 +279,12 @@ async function submitComposer() {
   // Текст читаем после сохранения картинок: пока шла передача, его могли
   // дополнить, и терять напечатанное нельзя.
   const outgoing = composeOutgoing($('text').value, paths);
+  if (new TextEncoder().encode(outgoing).length > MESSAGE_MAX_BYTES) {
+    setHint(`Сообщение длиннее ${MESSAGE_MAX_BYTES >> 20} МБ.`, true, {
+      action: { label: 'Приложить файлом', onClick: attachMessageAsFile },
+    });
+    return;
+  }
   const msg = { t: 'send', id: String(++cmdSeq), agent, session, text: outgoing };
   if (send(msg)) {
     // Ответ на отправку узнаём по id: он относится к этому чату, а не к списку.
@@ -423,19 +434,41 @@ function acceptPastedImages(files) {
   updateSendButton();
 }
 
+// Время в имени файла: год, месяц, день, часы, минуты и секунды подряд —
+// сортируется как время, а не как текст.
+function fileStamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
 // Имя файла для проекта: снимок из буфера обычно безымянный, поэтому даём ему
 // время вставки. Настоящее имя картинки сохраняем: его бывает видно в проекте.
 function pastedName(file) {
   const ext = imageExtension(file.type, file.name);
-  const stamp = (() => {
-    const d = new Date();
-    const p = (n) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
-  })();
+  const stamp = fileStamp();
   const raw = (file.name || '').trim();
   const base = raw.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '');
   const safe = base && !/^image$/i.test(base) ? base.replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^[.\-_]+|[.\-_]+$/g, '') : '';
   return `${safe || `screenshot-${stamp}`}.${ext}`;
+}
+
+// Длинное сообщение, которое не помещается в предел, сохраняется файлом: текст
+// уходит в каталог проекта тем же путём, что и вложение из скрепки, а в поле
+// встаёт путь к файлу. Дальше человек дописывает вопрос или отправляет путь
+// как есть — агент прочитает файл.
+function attachMessageAsFile() {
+  if (!selected) return;
+  const text = $('text').value;
+  if (!text.trim()) return;
+  attachQueue.push({
+    file: new File([text], `сообщение-${fileStamp()}.txt`, { type: 'text/plain' }),
+    agent: selected.agent,
+    session: selected.session,
+    replace: text,
+  });
+  setHint('');
+  sendNextAttach();
 }
 
 // Картинка, которую можно провести через предпросмотр: формат понимает сервер,
@@ -741,6 +774,8 @@ function sendNextAttach() {
     name: next.file.name,
     agent: next.agent,
     session: next.session,
+    // У длинного сообщения, сохранённого файлом: текст, который файл заменит.
+    replace: next.replace,
     sent: 0,
     acked: 0,
     total: Math.max(1, Math.ceil(next.file.size / ATTACH_CHUNK_BYTES)),
@@ -874,7 +909,7 @@ function onAttached(msg) {
     return;
   }
   if (!attachWait || msg.id !== attachWait.id) return;
-  const { name, agent, session } = attachWait;
+  const { name, agent, session, replace } = attachWait;
   endAttachWait();
   if (msg.error) {
     setHint(`Вложение «${name}»: ${msg.error}`, true);
@@ -884,6 +919,16 @@ function onAttached(msg) {
     // Пока файл сохранялся, открыли другую сессию: вставлять путь некуда, но и
     // терять его молча нельзя.
     setHint(`Вложение сохранено: ${msg.path} — открыта другая сессия, путь не вставлен.`, true);
+  } else if (replace !== undefined && $('text').value === replace) {
+    // Длинное сообщение ушло в файл целиком: в поле остаётся путь, а не прежнее
+    // полотно. Дописанное за время передачи не трогаем — путь встанет рядом.
+    $('text').value = msg.path;
+    resetHistoryNav();
+    autoGrow();
+    updateSendButton();
+    saveDraft();
+    setHint('Текст сохранён файлом — он уйдёт вместе с сообщением.');
+    if (!touchInput) $('text').focus();
   } else {
     insertAtCaret(msg.path);
     setHint('');

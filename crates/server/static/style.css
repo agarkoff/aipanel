@@ -3542,6 +3542,23 @@ body.term-height-resizing { cursor: row-resize; user-select: none; }
   pointer-events: none;
 }
 #hint.error { color: var(--wait); }
+/* Действие в подсказке («Приложить файлом»): сама плашка нажатий не ловит,
+   иначе они уходили бы в ленту под ней, поэтому кнопка включает их себе. */
+#hint .hint-action {
+  pointer-events: auto;
+  margin-left: 4px;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--tool);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#hint .hint-action:hover { border-color: var(--muted); }
 /* Вторая копия подсказки — для экрана списка сессий на телефоне (см. медиазапрос ниже). */
 .hint-list { display: none; }
 

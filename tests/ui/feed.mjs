@@ -1456,6 +1456,64 @@ try {
     await evaluate(`document.getElementById('attachments').hidden`),
   );
 
+  // ------------------------------------------------------------ длинное сообщение
+  // Слишком длинное сообщение не уходит, но и поле не стирает: в подсказке
+  // появляется кнопка «Приложить файлом». Предел — мегабайт UTF-8 (`MAX_TEXT` в
+  // протоколе), поэтому 600 тысяч кириллических букв — это 1,2 МБ.
+  const longAsk = await evaluate(`(async () => {
+    const area = document.getElementById('text');
+    const before = window.__sent.length;
+    area.value = 'я'.repeat(600000);
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('composer').requestSubmit();
+    await new Promise((r) => setTimeout(r, 50));
+    const action = document.querySelector('#hint .hint-action');
+    return {
+      sent: window.__sent.length - before,
+      hint: document.getElementById('hint').textContent,
+      kept: area.value.length,
+      shown: getComputedStyle(document.getElementById('hint')).display !== 'none',
+      action: action ? action.textContent : '',
+      // Плашка подсказки нажатий не ловит: у кнопки они должны быть своими.
+      clickable: action ? getComputedStyle(action).pointerEvents === 'auto' : false,
+    };
+  })()`);
+  check('слишком длинное сообщение не отправляется', longAsk.sent === 0, longAsk);
+  check('слишком длинное сообщение остаётся в поле', longAsk.kept === 600000, longAsk);
+  check('о длинном сообщении панель объясняет', longAsk.shown && longAsk.hint.includes('длиннее 1 МБ'), longAsk);
+  check('в подсказке есть нажимаемая кнопка «Приложить файлом»',
+    longAsk.action === 'Приложить файлом' && longAsk.clickable, longAsk);
+
+  // Кнопка сохраняет текст файлом тем же путём, что и скрепка: агент кладёт
+  // файл в каталог проекта, а в поле вместо полотна встаёт путь к файлу.
+  const longAttach = await evaluate(`(async () => {
+    const before = window.__attach.length;
+    document.querySelector('#hint .hint-action').click();
+    for (let i = 0; i < 100 && document.getElementById('text').value !== window.__attachPath; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const out = {
+      begin: window.__attach.slice(before).map((m) => ({ name: m.name, size: m.size })),
+      value: document.getElementById('text').value,
+      bytes: window.__attachData.length,
+      hint: document.getElementById('hint').textContent,
+      action: !!document.querySelector('#hint .hint-action'),
+    };
+    const area = document.getElementById('text');
+    area.value = '';
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    return out;
+  })()`);
+  check('кнопка сохраняет длинное сообщение файлом',
+    longAttach.begin.length === 1 && /^сообщение-\d{8}-\d{6}\.txt$/.test(longAttach.begin[0].name),
+    longAttach);
+  check('в файл ушёл весь текст',
+    longAttach.bytes === 1200000 && longAttach.begin[0].size === 1200000, longAttach);
+  check('в поле остаётся путь, а не прежнее полотно',
+    longAttach.value === '.aipanel-uploads/план.txt', longAttach);
+  check('после сохранения кнопки в подсказке нет',
+    !longAttach.action && longAttach.hint.includes('сохранён файлом'), longAttach);
+
   // ------------------------------------------------------------ выбор модели
   // `/models` — действие панели: не подставляется в текст, а открывает окно
   // со списком моделей opencode.

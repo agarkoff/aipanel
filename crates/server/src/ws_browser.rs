@@ -9,7 +9,7 @@ use std::{
 use aipanel_proto::{
     FoldState, PushSub, ScrollPos, ServerMsg, MAX_ATTACH_BYTES, MAX_ATTACH_CHUNK_BYTES,
     MAX_AUDIO_BYTES, MAX_DRAFT_TEXT, MAX_FAVORITE_TEXT, MAX_ITEM_ID, MAX_PASTE_BYTES,
-    MAX_PROJECT_KEY, MAX_PUSH_SUBS, MAX_SEARCH_QUERY,
+    MAX_PROJECT_KEY, MAX_PUSH_SUBS, MAX_SEARCH_QUERY, MAX_TEXT,
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
@@ -30,7 +30,6 @@ use crate::{
     PING_EVERY,
 };
 
-pub(crate) const MAX_TEXT: usize = 200_000;
 pub(crate) const MAX_PROMPTS: usize = 50;
 pub(crate) const MAX_COMMANDS: usize = 200;
 pub(crate) const MAX_MODELS: usize = 600;
@@ -956,8 +955,19 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             session,
             text,
         } => {
-            if text.trim().is_empty() || text.len() > MAX_TEXT {
-                reply(&inner, browser, &id, "пустое или слишком длинное сообщение");
+            // Причины разные, и человеку нужно знать, какая именно: пустое поле
+            // он поправит сам, а слишком длинное — сохранит файлом и приложит.
+            if text.trim().is_empty() {
+                reply(&inner, browser, &id, "пустое сообщение");
+                return;
+            }
+            if text.len() > MAX_TEXT {
+                reply(
+                    &inner,
+                    browser,
+                    &id,
+                    &format!("сообщение длиннее {} МБ", MAX_TEXT >> 20),
+                );
                 return;
             }
             let cmd = format!("{browser}:{}", inner.id());

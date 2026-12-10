@@ -466,10 +466,18 @@ function limitHint(agent, session) {
 // `isError` — подсказка красным. `opts.list: false` — не повторять её внизу
 // списка сессий: так приходят новости одного чата (доставка сообщения), а на
 // телефоне копия из списка читалась бы как сообщение о самом списке.
+// `opts.action` — нажатие прямо в подсказке («Приложить файлом») вместо совета
+// сделать это руками: совет читают, а кнопку нажимают.
 function setHint(text, isError, opts) {
   const hint = $('hint');
   hint.textContent = text;
   hint.className = isError ? 'hint error' : 'hint';
+  if (opts && opts.action) {
+    const action = el('button', 'hint-action', opts.action.label);
+    action.type = 'button';
+    action.addEventListener('click', opts.action.onClick);
+    hint.append(' ', action);
+  }
   // На телефоне лента (а с ней и #hint) скрыта, пока не выбрана сессия, поэтому
   // сообщение о запуске новой сессии дублируем в список — иначе на экране списка
   // не видно ни «Запускаем…», ни ошибки.
