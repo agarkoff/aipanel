@@ -1,0 +1,37 @@
+{
+  "provider": "eleven",
+  "voice": "George",
+  "total": 16.44,
+  "lines": [
+    {
+      "id": "01-hook",
+      "text": "Терминал под админом — без UAC.",
+      "file": "01-hook.wav",
+      "duration": 3.32
+    },
+    {
+      "id": "02-fail",
+      "text": "Без прав служба не останавливается.",
+      "file": "02-fail.wav",
+      "duration": 2.77
+    },
+    {
+      "id": "03-admin",
+      "text": "Ставлю галочку «под админом».",
+      "file": "03-admin.wav",
+      "duration": 2.35
+    },
+    {
+      "id": "04-done",
+      "text": "Команда прошла. И следующая — тоже без запроса.",
+      "file": "04-done.wav",
+      "duration": 3.87
+    },
+    {
+      "id": "05-cta",
+      "text": "AiPanel. Терминал в браузере. Ссылка в описании.",
+      "file": "05-cta.wav",
+      "duration": 4.13
+    }
+  ]
+}

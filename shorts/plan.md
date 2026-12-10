@@ -77,6 +77,13 @@ it stays on the channel as private, with its statistics. The re-shoot fills ever
 content (seven sessions, a full feed above and below the cards, eight items in the subagent's feed)
 and is built camera-off, so nothing is cropped at the edges. Old link: `shorts/CNjAZYDaOgY`.
 
+**Why 7 (admin terminal).** "Terminal in the browser" is not a viewer: the command runs on the agent
+machine, in the session's directory. On Windows, admin work usually means a UAC prompt per command,
+which kills the phone case. The panel installs one scheduled task (`aipanel-agent install-admin-task`,
+one confirmation) and runs every command with the "as admin" checkbox silently after that. Short 009
+shows the refusal without rights (`System error 5`, code 2), the checkbox, and two commands running
+with the `админ` badge — no prompt. Script: `scripts/009-admin-terminal.md`.
+
 ## 5. Packaging every Short
 
 - **Frame**: 1080×1920 and nothing else. The content fills the screen at every second: no empty
