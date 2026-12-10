@@ -614,6 +614,21 @@ const clickSession = (title) =>
     return true;
   })()`);
 
+// Настоящий клик мышью по строке истории: модификатор 2 — Ctrl, 8 — Shift.
+// Синтетический MouseEvent не ставит фокус, а именно порядок «фокус → click»
+// раньше съедал Ctrl-выбор, поэтому такая ошибка на нём и не видна.
+async function mouseClickCommit(index, modifiers = 0) {
+  const at = await evaluate(`(() => {
+    const row = document.querySelectorAll('#git-body .git-commit')[${index}];
+    const rect = row.getBoundingClientRect();
+    return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+  })()`);
+  const base = { x: at.x, y: at.y, button: 'left', clickCount: 1, modifiers };
+  await send('Input.dispatchMouseEvent', { ...base, type: 'mousePressed', buttons: 1 });
+  await send('Input.dispatchMouseEvent', { ...base, type: 'mouseReleased', buttons: 0 });
+  await sleep(150);
+}
+
 const commitView = `[...document.querySelectorAll('#git-body .git-commit')].map((row) => ({
   subject: row.querySelector('.git-subject')?.textContent,
   author: row.querySelector('.git-author')?.textContent,
@@ -1901,20 +1916,22 @@ try {
 
   // Несколько выбранных коммитов, как в RustRover: Ctrl добавляет строку к
   // выбору, справа — общий дифф, а текст, автор и дата — от последнего по дате.
-  await evaluate(`document.querySelectorAll('#git-body .git-commit')[0].click()`);
-  await sleep(150);
-  await evaluate(`(() => {
-    const row = document.querySelectorAll('#git-body .git-commit')[2];
-    row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
-    return true;
+  await mouseClickCommit(0);
+  // Как выглядит строка при обычном, единственном выборе: у выбора из двух она
+  // должна выглядеть точно так же.
+  const singleLook = await evaluate(`(() => {
+    const row = document.querySelectorAll('#git-body .git-commit')[0];
+    const style = getComputedStyle(row);
+    return { background: style.backgroundColor, outline: style.outlineStyle };
   })()`);
-  await sleep(200);
+  await mouseClickCommit(2, 2);
   const multi = await evaluate(`(() => {
     const rows = [...document.querySelectorAll('#git-body .git-commit')];
     const picked = rows.map((row, i) => (row.classList.contains('picked') ? i : -1)).filter((i) => i >= 0);
     const current = rows.map((row, i) => (row.classList.contains('current') ? i : -1)).filter((i) => i >= 0);
     const asked = window.__sent.filter((m) => m.t === 'commit' && m.base).slice(-1)[0] || {};
     const box = document.getElementById('git-detail');
+    const style = getComputedStyle(rows[0]);
     return {
       picked,
       current,
@@ -1924,6 +1941,12 @@ try {
       range: box.querySelector('.git-detail-range')?.innerText.replace(/\\s+/g, ' ').trim(),
       files: box.querySelectorAll('.git-file').length,
       author: [...box.querySelectorAll('.git-detail-row')].map((r) => r.querySelector('dd')?.textContent).join(' '),
+      // Одинаковый ли вид у выбранных строк и нет ли рамки фокуса.
+      backgrounds: picked.map((i) => getComputedStyle(rows[i]).backgroundColor),
+      outline: style.outlineStyle,
+      currentOutline: getComputedStyle(rows[current[0]]).outlineStyle,
+      userSelect: style.userSelect,
+      selection: window.getSelection().isCollapsed,
     };
   })()`);
   check(
@@ -1939,6 +1962,17 @@ try {
       multi.author.includes('stas@example.ru') &&
       !multi.hidden,
     multi,
+  );
+  check(
+    'выбранные строки выглядят как одна выбранная, без рамки и выделения текста',
+    multi.backgrounds.length === 2 &&
+      multi.backgrounds.every((color) => color === singleLook.background) &&
+      singleLook.outline === 'none' &&
+      multi.outline === 'none' &&
+      multi.currentOutline === 'none' &&
+      multi.userSelect === 'none' &&
+      multi.selection,
+    { singleLook, ...multi },
   );
 
   // Патч файла из общего диффа — за весь диапазон, а не за один коммит.
@@ -1963,13 +1997,8 @@ try {
   await sleep(120);
 
   // Shift выделяет диапазон строк — тоже общий дифф.
-  await evaluate(`(() => {
-    const rows = document.querySelectorAll('#git-body .git-commit');
-    rows[0].click();
-    rows[3].dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
-    return true;
-  })()`);
-  await sleep(200);
+  await mouseClickCommit(0);
+  await mouseClickCommit(3, 8);
   const spanned = await evaluate(`(() => {
     const rows = [...document.querySelectorAll('#git-body .git-commit')];
     const asked = window.__sent.filter((m) => m.t === 'commit' && m.base).slice(-1)[0] || {};
@@ -1977,13 +2006,16 @@ try {
       picked: rows.map((row, i) => (row.classList.contains('picked') ? i : -1)).filter((i) => i >= 0),
       hash: asked.hash,
       base: asked.base,
+      // Shift+клик не должен выделять текст строки.
+      selection: window.getSelection().isCollapsed,
     };
   })()`);
   check(
     'Shift выделяет диапазон коммитов и показывает его дифф',
     JSON.stringify(spanned.picked) === '[0,1,2,3]' &&
       spanned.hash === COMMITS[0].hash &&
-      spanned.base === COMMITS[4].hash,
+      spanned.base === COMMITS[4].hash &&
+      spanned.selection,
     spanned,
   );
 

@@ -2094,16 +2094,9 @@ function renderGitCommit(commit, index, laneRow, graphWidth, lane = GIT_LANE) {
     // На телефоне нажатие раскрывает подробности поверх списка.
     row.focus();
   });
-  row.addEventListener('focus', () => {
-    // Фокус без нажатия (Tab, стрелки) — это выбор одного коммита. Нажатие и
-    // ход по стрелкам ставят фокус сами, и сюда второй раз не заходят.
-    if (gitPanel.focus === hash) return;
-    gitPanel.focus = hash;
-    gitPanel.selected = new Set([hash]);
-    gitPanel.anchor = hash;
-    markGitFocus();
-    syncGitDetail();
-  });
+  // Отдельного обработчика фокуса нет: браузер ставит фокус на строку ещё до
+  // click (по нажатию кнопки мыши), и смена выбора там съедала Ctrl-выбор —
+  // строка успевала стать единственной выбранной до того, как приходил клик.
   return row;
 }
 

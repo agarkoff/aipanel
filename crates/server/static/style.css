@@ -2284,6 +2284,9 @@ body.git-height-resizing { cursor: row-resize; user-select: none; }
   padding: 3px 16px;
   border-left: 2px solid transparent;
   cursor: default;
+  /* Строка — элемент выбора, а не текст: Shift+клик не должен тянуть за собой
+     выделение слов из темы и автора. */
+  user-select: none;
 }
 /* Граф занимает колонку слева и растягивается на всю высоту строки. Отрицательные
    отступы съедают padding строки, чтобы линии соседних строк сходились без щелей. */
@@ -2302,11 +2305,11 @@ body.git-height-resizing { cursor: row-resize; user-select: none; }
 }
 .git-commit:hover { background: var(--bg); }
 .git-commit.current { border-left-color: var(--accent); background: var(--bg); }
-/* Выбор нескольких коммитов: общий дифф. Выбранные строки — фоном, строка
-   фокуса остаётся с полоской слева: видно и сам выбор, и где стоит курсор. */
-.git-commit.picked { background: var(--select); }
-.git-commit.picked.current { border-left-color: var(--accent); }
-.git-commit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Выбор нескольких коммитов: каждая выбранная строка выглядит так же, как
+   единственная выбранная, — тот же фон и полоска слева. Своей рамки фокуса у
+   строки нет: это элемент выбора, а не поле ввода. */
+.git-commit.picked { border-left-color: var(--accent); background: var(--bg); }
+.git-commit:focus { outline: none; }
 .git-subject-cell {
   grid-area: subject;
   display: flex;
