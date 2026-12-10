@@ -1,25 +1,25 @@
 {
   "provider": "eleven",
   "voice": "George",
-  "total": 16.44,
+  "total": 18.34,
   "lines": [
     {
       "id": "01-hook",
       "text": "Терминал под админом — без UAC.",
       "file": "01-hook.wav",
-      "duration": 3.32
+      "duration": 3.47
     },
     {
       "id": "02-fail",
-      "text": "Без прав служба не останавливается.",
+      "text": "Первая команда проходит. А остановить службу — прав не хватает.",
       "file": "02-fail.wav",
-      "duration": 2.77
+      "duration": 4.68
     },
     {
       "id": "03-admin",
       "text": "Ставлю галочку «под админом».",
       "file": "03-admin.wav",
-      "duration": 2.35
+      "duration": 2.19
     },
     {
       "id": "04-done",
