@@ -259,6 +259,20 @@ const stub = `
     tags: [],
     parents: i + 1 < 250 ? [longHash(i + 1)] : [],
   }));
+  // История с сотней параллельных веток: каждая даёт вторую дорожку графа.
+  // Без сжатия граф вытолкнул бы тему, автора и время за правый край.
+  const wideHash = (i) => 'a' + String(i).padStart(39, '0');
+  const sideHash = (i) => 'b' + String(i).padStart(39, '0');
+  const wide = Array.from({ length: 80 }, (_, i) => ({
+    hash: wideHash(i),
+    short: wideHash(i).slice(0, 7),
+    subject: 'Ветка ' + (80 - i),
+    author: 'Ann',
+    ts: Date.now() - i * 60_000,
+    refs: [],
+    tags: [],
+    parents: i + 1 < 80 ? [wideHash(i + 1), sideHash(i)] : [],
+  }));
   class FakeSocket {
     static OPEN = 1;
     constructor() {
@@ -273,7 +287,7 @@ const stub = `
       const msg = JSON.parse(text);
       sent.push(msg);
       if (msg.t === 'commits') {
-        let source = msg.session === 'claude:d' ? long : commits;
+        let source = msg.session === 'claude:d' ? long : msg.session === 'claude:w' ? wide : commits;
         // Фильтры истории — как у настоящего агента: поиск, автор, период,
         // ветка. Тесту важно, что панель передала их и показала сузившийся список.
         if (msg.user) source = source.filter((c) => c.author === msg.user);
@@ -379,13 +393,26 @@ const stub = `
     close() { this.readyState = 3; }
     emit(msg) { if (this.onmessage) this.onmessage({ data: JSON.stringify(msg) }); }
     emitAgents() {
+      const all = window.__wide
+        ? sessions.concat([{
+            key: 'claude:w',
+            tool: 'opencode',
+            title: 'Широкая история',
+            cwd: 'C:\\\\work\\\\api',
+            status: 'idle',
+            live: true,
+            updated_at: Date.now(),
+            delivery: 'api',
+            repo: { name: 'api', url: 'host/o/api', branch: 'master', worktree: false, root: 'C:\\\\work\\\\api' },
+          }])
+        : sessions;
       this.emit({
         t: 'agents',
         agents: [{
           name: 'pc', online: true, os: 'windows', version: '24.15.0',
           limits: [], pins: [], closed: [],
           git: { sizes: state.sizes, sessions: state.sessions, queries: state.queries },
-          sessions,
+          sessions: all,
         }],
       });
     }
@@ -1925,6 +1952,57 @@ try {
     closed.saved[closed.saved.length - 1] === false && closed.saved.slice(0, -1).every(Boolean),
     closed.saved,
   );
+
+  // Широкий граф: история с сотней параллельных веток не должна выталкивать
+  // тему, автора и время за правый край. Без сжатия --git-graph был бы 960px.
+  check(
+    'граф сжимается до шестнадцати дорожек',
+    await evaluate(`(() => {
+      const many = fitGitGraph(122, 12);
+      const few = fitGitGraph(4, 12);
+      return many.width === 192 &&
+        Math.abs(many.lane - 192 / 122) < 0.001 &&
+        few.width === 48 &&
+        few.lane === 12;
+    })()`),
+  );
+  await evaluate(`(() => { window.__wide = true; window.__socket.emitAgents(); return true; })()`);
+  await sleep(200);
+  await clickSession('Широкая история');
+  await sleep(200);
+  await evaluate(`(() => {
+    if (document.getElementById('git-view').hidden) document.getElementById('git-btn').click();
+    return true;
+  })()`);
+  await waitFor(`document.querySelectorAll('#git-body .git-commit').length === 80`);
+  const wideGraph = await evaluate(`(() => {
+    const list = document.querySelector('.git-list');
+    const body = document.getElementById('git-body');
+    const row = document.querySelector('#git-body .git-commit');
+    return {
+      graph: getComputedStyle(list).getPropertyValue('--git-graph').trim(),
+      subject: Math.round(row.querySelector('.git-subject-cell').getBoundingClientRect().width),
+      whenRight: Math.round(row.querySelector('.git-when').getBoundingClientRect().right),
+      listRight: Math.round(list.getBoundingClientRect().right),
+      overflow: body.scrollWidth - body.clientWidth,
+    };
+  })()`);
+  check(
+    'широкий граф не выталкивает тему и время из списка',
+    wideGraph.graph === '192px' &&
+      wideGraph.subject > 100 &&
+      wideGraph.whenRight <= wideGraph.listRight &&
+      wideGraph.overflow <= 1,
+    wideGraph,
+  );
+  await evaluate(`(() => {
+    if (!document.getElementById('git-view').hidden) document.getElementById('git-close').click();
+    window.__wide = false;
+    window.__socket.emitAgents();
+    return true;
+  })()`);
+  await clickSession('Git история');
+  await sleep(200);
 
   // Телефон: панель внизу, во всю ширину и не выше половины экрана.
   await send('Emulation.setDeviceMetricsOverride', {

@@ -1688,6 +1688,10 @@ function revealGitRow(hash) {
 
 const GIT_LANE = 12; // ширина одной дорожки на компьютере
 const GIT_LANE_PHONE = 9; // на телефоне дорожки уже: место дороже
+// Больше дорожек — уже не граф, а частокол: тема, автор и время уезжают за
+// правый край. При истории всех веток дорожек бывают сотни, поэтому граф
+// сжимается по ширине до этого предела.
+const GIT_LANES_MAX = 16;
 const GIT_GRAPH_H = 24; // высота строки в координатах графа
 const GIT_LANE_COLORS = ['#2f6fde', '#2e9d5b', '#c7402d', '#b58900', '#7b61ff', '#0e8a9b', '#c2185b', '#6d4c41'];
 
@@ -1698,6 +1702,16 @@ function gitLaneWidth() {
 
 function gitLaneColor(i) {
   return GIT_LANE_COLORS[i % GIT_LANE_COLORS.length];
+}
+
+// Ширина колонки графа и шаг дорожки: длинную историю сжимаем по горизонтали,
+// чтобы сотни веток не вытолкнули тему коммита из списка.
+function fitGitGraph(lanes, lane) {
+  const raw = Math.max(lane, lanes * lane);
+  const cap = GIT_LANES_MAX * lane;
+  const scale = raw > cap ? cap / raw : 1;
+  const step = lane * scale;
+  return { width: Math.round(Math.max(step, lanes * step) * 100) / 100, lane: step };
 }
 
 // Дорожки графа, как в IDEA: каждая дорожка ждёт свой коммит, merge сводит
@@ -1809,8 +1823,9 @@ function renderGitList() {
     }
   } else {
     const graph = layoutGitGraph(gitPanel.commits);
-    const lane = gitLaneWidth();
-    const width = Math.max(lane, graph.lanes * lane);
+    const fitted = fitGitGraph(graph.lanes, gitLaneWidth());
+    const lane = fitted.lane;
+    const width = fitted.width;
     if (list) list.style.setProperty('--git-graph', `${width}px`);
     gitPanel.commits.forEach((commit, i) =>
       box.append(renderGitCommit(commit, i, graph.rows[i], width, lane)),
