@@ -1718,6 +1718,7 @@ function fitGitGraph(lanes, lane) {
 // дорожки в точку и разводит родителей обратно. Идём сверху вниз — в том
 // порядке, в каком коммиты пришли от git.
 function layoutGitGraph(commits) {
+  const present = new Set(commits.map((commit) => String(commit.hash || '')));
   const laneHashes = []; // ожидаемый коммит дорожки; null — свободна
   const rows = [];
   let lanes = 0;
@@ -1736,9 +1737,13 @@ function layoutGitGraph(commits) {
     // точку и дальше не идут: их ветка здесь закончилась.
     const mergesIn = incoming.filter((i) => i !== lane);
     laneHashes[lane] = null;
-    // Первый родитель остаётся в дорожке, остальные получают свободные.
+    // Первый родитель остаётся в дорожке, остальные получают свободные. Но
+    // только если родитель вообще есть в показанной истории: при фильтре
+    // родитель часто остаётся за его пределами, и держать для него дорожку
+    // значит копить сотни пустых колонок и выдавливать тему из списка.
     const parentLanes = [];
     parents.forEach((parent, idx) => {
+      if (!present.has(parent)) return;
       let target;
       if (idx === 0) {
         target = lane;
@@ -1754,7 +1759,13 @@ function layoutGitGraph(commits) {
     for (let i = 0; i < Math.max(before.length, laneHashes.length); i++) {
       if (i !== lane && before[i] && before[i] === laneHashes[i]) through.push(i);
     }
-    lanes = Math.max(lanes, before.length, laneHashes.length, lane + 1);
+    lanes = Math.max(
+      lanes,
+      lane + 1,
+      ...parentLanes.map((i) => i + 1),
+      ...mergesIn.map((i) => i + 1),
+      ...through.map((i) => i + 1),
+    );
     rows.push({ lane, fromAbove, mergesIn, parentLanes, through });
   }
   return { rows, lanes };

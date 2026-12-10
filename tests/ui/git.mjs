@@ -262,7 +262,6 @@ const stub = `
   // История с сотней параллельных веток: каждая даёт вторую дорожку графа.
   // Без сжатия граф вытолкнул бы тему, автора и время за правый край.
   const wideHash = (i) => 'a' + String(i).padStart(39, '0');
-  const sideHash = (i) => 'b' + String(i).padStart(39, '0');
   const wide = Array.from({ length: 80 }, (_, i) => ({
     hash: wideHash(i),
     short: wideHash(i).slice(0, 7),
@@ -271,7 +270,9 @@ const stub = `
     ts: Date.now() - i * 60_000,
     refs: [],
     tags: [],
-    parents: i + 1 < 80 ? [wideHash(i + 1), sideHash(i)] : [],
+    // Вторая ветка — коммит, который тоже есть в списке, поэтому дорожки
+    // копятся по-настоящему и проверяют предел ширины графа.
+    parents: i + 1 < 80 ? [wideHash(i + 1), ...(i < 40 ? [wideHash(i + 40)] : [])] : [],
   }));
   class FakeSocket {
     static OPEN = 1;
@@ -1964,6 +1965,16 @@ try {
         Math.abs(many.lane - 192 / 122) < 0.001 &&
         few.width === 48 &&
         few.lane === 12;
+    })()`),
+  );
+  check(
+    'родители вне выдачи не занимают дорожки',
+    await evaluate(`(() => {
+      const commits = Array.from({ length: 80 }, (_, i) => ({
+        hash: 'a' + i,
+        parents: i + 1 < 80 ? ['a' + (i + 1), 'b' + i] : [],
+      }));
+      return layoutGitGraph(commits).lanes <= 2;
     })()`),
   );
   await evaluate(`(() => { window.__wide = true; window.__socket.emitAgents(); return true; })()`);
