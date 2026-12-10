@@ -54,6 +54,7 @@ param(
     [switch]$DryRun
 )
 
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (-not $Url) {
     throw 'Укажите адрес панели: -Url https://… — адрес этой машины лежит в .local/infra.md'

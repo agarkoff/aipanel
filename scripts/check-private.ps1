@@ -39,6 +39,7 @@ param(
   [string]$Patterns = ''
 )
 
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # Текст сообщений — по-русски и в UTF-8: в консоли с другой кодовой страницей

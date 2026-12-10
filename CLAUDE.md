@@ -24,6 +24,7 @@ cargo clippy --workspace --all-targets -- -D warnings   # то же делает
 pwsh scripts/check-private.ps1                # приватные адреса и пути — в .local, не в репозитории
 pwsh scripts/check-storage.ps1                # всегда: хранилища в браузере быть не должно
 pwsh scripts/check-locks.ps1                  # всегда: блокировку не берут дважды в одном операторе
+pwsh scripts/check-pwsh.ps1                   # всегда: строгий режим в скриптах и никакого $home
 node tests/ui/feed.mjs                        # если менялась crates/server/static
 node tests/ui/rename.mjs                      # если менялось переименование сессий
 node tests/ui/sessions.mjs                    # если менялся список сессий

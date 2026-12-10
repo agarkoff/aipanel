@@ -17,4 +17,9 @@ if ! command -v pwsh >/dev/null 2>&1; then
 fi
 pwsh -NoProfile -File scripts/check-locks.ps1 || exit 1
 
+# Скрипты PowerShell начинаются со строгого режима и не трогают служебные
+# переменные: присваивание в $home молча не срабатывает, и скрипт едет дальше с
+# каталогом пользователя (см. AGENTS.md, «Скрипты PowerShell»).
+pwsh -NoProfile -File scripts/check-pwsh.ps1 || exit 1
+
 cargo clippy --quiet --workspace --all-targets -- -D warnings
