@@ -51,7 +51,7 @@ captions.
 | 5 | 3 | A | "Went to lunch, the agent hit a question" — the card waits in the browser | published |
 | 5a | 3 | B | "Not phone-only": the same session full-width on a monitor — sessions, feed and files at once | published |
 | 6 | 3 | B | Subagents as cards: tokens, time, their own feed over the session | published |
-| 7 | 4 | B | Admin terminal without UAC: one confirmation, done | |
+| 7 | 4 | B | Admin terminal without UAC: one confirmation, done | published |
 | 8 | 4 | C | "One panel for three agents at once: Claude Code, opencode, Codex" | |
 | 9 | 5 | B | Git of all branches in the browser: graph, commits, patches | |
 | 10 | 5 | A | The home machine's screen in one tap from the phone | |
@@ -83,6 +83,7 @@ which kills the phone case. The panel installs one scheduled task (`aipanel-agen
 one confirmation) and runs every command with the "as admin" checkbox silently after that. Short 009
 shows the refusal without rights (`System error 5`, code 2), the checkbox, and two commands running
 with the `админ` badge — no prompt. Script: `scripts/009-admin-terminal.md`.
+Published 10 December 2026: https://www.youtube.com/shorts/-PbOWK3Q6fo
 
 ## 5. Packaging every Short
 
