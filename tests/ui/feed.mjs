@@ -3565,6 +3565,66 @@ try {
   check('список сообщений шире прежней колонки в полтора раза',
     Math.abs(navLook.width - navLook.want) <= 1, navLook);
 
+  // Строка хода — то, что человек видит сразу после отправки: время с запроса и
+  // токены. Она стоит под лентой и занимает у неё высоту. Раньше прокрутка при
+  // этом стояла на месте, и низ последнего сообщения уезжал под кромку: лента
+  // переставала быть «в конце», хотя человек ничего не трогал. Дальше это стоило
+  // дороже: сохранённое место чтения записывалось как середина ленты, и новые
+  // слова агента ленту уже не двигали.
+  const turnScroll = await evaluate(`(async () => {
+    const feed = document.getElementById('feed');
+    const forkKey = 'opencode:ui-fork';
+    const patch = (p) => window.__sock.emit({ t: 'agents', agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test', sessions: [
+      { ...window.__session, status: 'idle' },
+      { ...window.__session, key: forkKey, title: 'Копия обсуждения', parent: window.__session.key, fork_at: ${forkAt}, ...p },
+    ] }] });
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const gap = () => feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+    const say = (id, text) => {
+      window.__historyItems = [...window.__historyItems, { id, ts: Date.now(), role: 'assistant', kind: 'text', text }];
+      window.__sock.emit({ t: 'history', agent: 'ui-test', session: forkKey, reset: true, items: window.__historyItems, more: false });
+    };
+    feed.scrollTop = feed.scrollHeight;
+    await frame();
+    const before = { gap: gap(), top: feed.scrollTop };
+    // Отправка: сессия занята, строка хода появилась.
+    patch({ status: 'busy', turn: { started_at: Date.now() - 3000, input: 1200, output: 300 } });
+    await new Promise((r) => setTimeout(r, 120));
+    await frame();
+    const afterTurn = {
+      gap: gap(),
+      top: feed.scrollTop,
+      turnShown: !document.getElementById('turn').hidden,
+      placeEnd: feedPlace().end,
+      followEnd,
+    };
+    // Первые слова агента: новый текст в ленте.
+    say('f3', 'Первые слова агента');
+    await new Promise((r) => setTimeout(r, 250));
+    const afterWords = { gap: gap(), top: feed.scrollTop, followEnd };
+    // Читающего середину строка хода вниз не тянет: он отвёл ленту, и новое
+    // слово её место не меняет.
+    feed.scrollTop = Math.max(0, feed.scrollHeight - feed.clientHeight - 400);
+    await frame();
+    const middle = { gap: gap(), top: feed.scrollTop, followEnd };
+    say('f4', 'Ещё одно слово агента');
+    await new Promise((r) => setTimeout(r, 250));
+    const middleAfter = { gap: gap(), top: feed.scrollTop, followEnd };
+    patch({ status: 'idle' });
+    return { before, afterTurn, afterWords, middle, middleAfter };
+  })()`);
+  check('строка хода не отнимает у ленты конец',
+    turnScroll.afterTurn.turnShown && turnScroll.afterTurn.gap <= 1, turnScroll);
+  check('после строки хода место чтения — по-прежнему конец ленты',
+    turnScroll.afterTurn.placeEnd && turnScroll.afterTurn.followEnd, turnScroll);
+  check('новые слова агента двигают ленту вниз',
+    turnScroll.afterWords.top > turnScroll.afterTurn.top && turnScroll.afterWords.gap <= 1,
+    turnScroll);
+  check('читающего середину строка хода и новые слова не тянут вниз',
+    !turnScroll.middle.followEnd && !turnScroll.middleAfter.followEnd &&
+      Math.abs(turnScroll.middleAfter.top - turnScroll.middle.top) <= 1,
+    turnScroll);
+
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
 } catch (error) {
   failures.push(String(error));
