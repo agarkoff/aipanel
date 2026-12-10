@@ -941,6 +941,7 @@ function resetTab(tab, next) {
     kind: next.kind,
     path: next.path,
     hash: next.hash || '',
+    base: next.base || '',
     label: next.label || '',
     orig: next.orig || '',
     name: baseName(next.path),
@@ -1104,8 +1105,10 @@ function loadImageDiff(tab) {
     );
   }
   if (tab.status !== 'A') {
+    // Версия до правки: у общего диффа выбора это начало диапазона, у одного
+    // коммита — его родитель.
     jobs.push(
-      fetchImage(imageUrl(tab, oldPath, `${tab.hash}^`)).then(
+      fetchImage(imageUrl(tab, oldPath, tab.base || `${tab.hash}^`)).then(
         (url) => {
           if (tab.imgSeq !== seq) URL.revokeObjectURL(url);
           else tab.oldUrl = url;
@@ -1213,12 +1216,20 @@ function onFileTextError(id, error) {
 
 // Вкладка диффа из коммита: id включает хеш, поэтому один и тот же файл из
 // разных коммитов — разные вкладки, как в IDEA.
+// Вкладка диффа из коммита: id включает хеш, поэтому один и тот же файл из
+// разных коммитов — разные вкладки, как в IDEA. У общего диффа нескольких
+// коммитов в id входит и начало диапазона.
+function diffTabId(hash, path, base = '') {
+  return base ? `range:${base}..${hash}:${path}` : `commit:${hash}:${path}`;
+}
+
 function openFileDiff(info) {
   if (!selected) return;
   if (subDrawer) closeSubDrawer();
   // У коммита и файла одна вкладка на путь: из неё переходят к определению и
   // обратно к патчу, а не открывают вторую с тем же коммитом в имени.
-  const id = `commit:${info.hash}:${info.path}`;
+  const base = info.base || '';
+  const id = diffTabId(info.hash, info.path, base);
   let tab = findFileTab(id);
   const image = Boolean(info.image);
   if (tab && tab.kind === 'snapshot') {
@@ -1227,6 +1238,7 @@ function openFileDiff(info) {
       kind: 'diff',
       path: info.path,
       hash: info.hash,
+      base,
       label: info.label || info.short || String(info.hash).slice(0, 7),
       agent: info.agent,
       session: info.session,
@@ -1242,6 +1254,8 @@ function openFileDiff(info) {
       path: info.path,
       orig: info.orig || '',
       hash: info.hash,
+      // Начало диапазона у общего диффа нескольких коммитов; пусто — один.
+      base,
       short: info.short || String(info.hash).slice(0, 7),
       // Что писать в имени вкладки: HEAD, имя ветки или короткий хеш.
       label: info.label || info.short || String(info.hash).slice(0, 7),
@@ -1292,6 +1306,7 @@ function loadDiff(tab) {
       agent: tab.agent,
       session: tab.session,
       hash: tab.hash,
+      base: tab.base || '',
       path: tab.path,
       orig: tab.orig,
     })
@@ -2378,8 +2393,10 @@ function gotoDefinition(def, req) {
       return;
     }
     // Другой файл этого коммита открывается патчем — как из панели Git.
+    const base = req.tab.base || '';
     openFileDiff({
       hash: commit,
+      base,
       short: '',
       label: req.label || '',
       path,
@@ -2387,7 +2404,7 @@ function gotoDefinition(def, req) {
       agent: req.agent,
       session: req.session,
     });
-    const diffTab = findFileTab(`commit:${commit}:${path}`);
+    const diffTab = findFileTab(diffTabId(commit, path, base));
     if (diffTab) {
       diffTab.gotoLine = line;
       // Переход к строке идёт по строкам патча, а не по документу.

@@ -1692,12 +1692,19 @@ mod tests {
                 agent: "pc".into(),
                 session: "claude:s1".into(),
                 hash: "9f442cd".into(),
+                base: String::new(),
             },
         );
         let cmd = match arx.try_recv().unwrap() {
-            ServerMsg::Commit { id, session, hash } => {
+            ServerMsg::Commit {
+                id,
+                session,
+                hash,
+                base,
+            } => {
                 assert_eq!(session, "claude:s1");
                 assert_eq!(hash, "9f442cd");
+                assert!(base.is_empty());
                 id
             }
             other => panic!("{other:?}"),
@@ -1763,11 +1770,44 @@ mod tests {
                 agent: "pc".into(),
                 session: "claude:s1".into(),
                 hash: "HEAD~1".into(),
+                base: String::new(),
             },
         );
         let out = brx.try_recv().unwrap();
         assert!(out.contains("некорректный хеш"));
         assert!(arx.try_recv().is_err());
+
+        // Начало диапазона у общего диффа нескольких коммитов доходит до агента.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Commit {
+                id: "commit:3".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                hash: "9f442cd".into(),
+                base: "aaaaaaa".into(),
+            },
+        );
+        let cmd = match arx.try_recv().unwrap() {
+            ServerMsg::Commit { id, base, .. } => {
+                assert_eq!(base, "aaaaaaa");
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Commit {
+                id: cmd,
+                commit: None,
+                error: Some("коммит не найден в репозитории".into()),
+            },
+        );
+        let _ = brx.try_recv().unwrap();
+        assert!(app.lock().pending.is_empty());
     }
 
     #[test]
@@ -1806,6 +1846,7 @@ mod tests {
                 agent: "pc".into(),
                 session: "claude:s1".into(),
                 hash: "9f442cd".into(),
+                base: String::new(),
                 path: "src/main.rs".into(),
                 orig: String::new(),
             },
@@ -1815,11 +1856,13 @@ mod tests {
                 id,
                 session,
                 hash,
+                base,
                 path,
                 orig,
             } => {
                 assert_eq!(session, "claude:s1");
                 assert_eq!(hash, "9f442cd");
+                assert!(base.is_empty());
                 assert_eq!(path, "src/main.rs");
                 assert!(orig.is_empty());
                 id
@@ -1851,6 +1894,7 @@ mod tests {
                 agent: "pc".into(),
                 session: "claude:s1".into(),
                 hash: "9f442cd".into(),
+                base: String::new(),
                 path: "a\nb".into(),
                 orig: String::new(),
             },
@@ -1858,6 +1902,41 @@ mod tests {
         let out = brx.try_recv().unwrap();
         assert!(out.contains("некорректный путь"));
         assert!(arx.try_recv().is_err());
+
+        // Начало диапазона у общего диффа доходит до агента.
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::CommitDiff {
+                id: "diff:3".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                hash: "9f442cd".into(),
+                base: "aaaaaaa".into(),
+                path: "src/main.rs".into(),
+                orig: String::new(),
+            },
+        );
+        let cmd = match arx.try_recv().unwrap() {
+            ServerMsg::CommitDiff { id, base, .. } => {
+                assert_eq!(base, "aaaaaaa");
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::CommitDiff {
+                id: cmd,
+                text: String::new(),
+                truncated: false,
+                error: Some("коммит не найден в репозитории".into()),
+            },
+        );
+        let _ = brx.try_recv().unwrap();
+        assert!(app.lock().pending.is_empty());
     }
 
     #[test]

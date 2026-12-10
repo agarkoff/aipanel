@@ -48,6 +48,11 @@ const gitPanel = {
   reqMode: '', // 'replace' — история заново, 'more' — догрузка порции
   timer: null,
   focus: '',
+  // Выделение строк истории: обычное нажатие — один коммит, Ctrl — добавить
+  // или убрать, Shift — диапазон от прошлого нажатия. Два и более выбранных
+  // коммита показывают справа общий дифф, как в RustRover.
+  selected: new Set(),
+  anchor: '', // строка, от которой тянется диапазон Shift
   // История грузится порциями: сколько уже загружено, какая порция и есть ли
   // ещё. При прокрутке к низу панель просит следующую заранее.
   page: 200,
@@ -61,6 +66,7 @@ const gitPanel = {
   // Подробности выбранного коммита: панель справа от истории, как в IDEA.
   detail: null,
   detailHash: '',
+  detailBase: '', // начало диапазона, если выбран не один коммит
   detailReq: '',
   detailTimer: null,
   detailLoading: false,
@@ -693,6 +699,8 @@ function syncGitSession() {
   gitPanel.loading = false;
   gitPanel.loaded = false;
   gitPanel.focus = '';
+  gitPanel.selected.clear();
+  gitPanel.anchor = '';
   gitPanel.jump = '';
   gitPanel.reveal = '';
   gitPanel.collapsed.clear();
@@ -1194,10 +1202,15 @@ function gitFocusCommit() {
 function syncGitCherry() {
   const button = $('git-cherry-pick');
   const commit = gitFocusCommit();
-  button.disabled = !commit || Boolean(gitPanel.cherryReq);
-  button.title = commit
-    ? `Cherry-pick ${commit.short || ''} в текущую ветку`
-    : 'Cherry-pick: выберите коммит';
+  // Переносить в текущую ветку можно только один коммит: у выбора из
+  // нескольких кнопка молчит, чтобы не угадывать, какой из них имелся в виду.
+  const many = gitPanel.selected.size > 1;
+  button.disabled = !commit || many || Boolean(gitPanel.cherryReq);
+  button.title = many
+    ? 'Cherry-pick: выберите один коммит'
+    : commit
+      ? `Cherry-pick ${commit.short || ''} в текущую ветку`
+      : 'Cherry-pick: выберите коммит';
 }
 
 function openGitCherry() {
@@ -1383,6 +1396,8 @@ function onCommits(msg) {
     if (target) {
       gitPanel.jump = '';
       gitPanel.focus = String(target.hash);
+      gitPanel.selected = new Set([gitPanel.focus]);
+      gitPanel.anchor = gitPanel.focus;
       gitPanel.reveal = gitPanel.focus;
       loadGitDetail(gitPanel.focus);
     } else if (gitPanel.jump && gitPanel.hasMore) {
@@ -1404,6 +1419,8 @@ function onCommits(msg) {
   if (gitPanel.error) {
     // Историю не прочитали: и подробностям прежнего коммита места нет.
     gitPanel.focus = '';
+    gitPanel.selected.clear();
+    gitPanel.anchor = '';
     gitPanel.jump = '';
     clearGitDetail();
   } else {
@@ -1413,6 +1430,8 @@ function onCommits(msg) {
     if (target) {
       gitPanel.jump = '';
       gitPanel.focus = String(target.hash);
+      gitPanel.selected = new Set([gitPanel.focus]);
+      gitPanel.anchor = gitPanel.focus;
       gitPanel.reveal = gitPanel.focus;
       loadGitDetail(gitPanel.focus);
     } else if (gitPanel.jump && gitPanel.hasMore) {
@@ -1421,12 +1440,22 @@ function onCommits(msg) {
       return true;
     } else {
       gitPanel.jump = '';
-      // Выбор переживает обновление, если коммит на месте; иначе — HEAD, как в
-      // IDEA: справа сразу видно подробности верхнего коммита.
-      const known = gitPanel.focus && gitPanel.commits.some((c) => String(c.hash) === gitPanel.focus);
+      // Выбор переживает обновление, если коммиты на месте; иначе — HEAD, как в
+      // IDEA: справа сразу видно подробности верхнего коммита. Выпавшие из
+      // истории строки (фильтр, обновление) из выбора убираем.
+      const hashes = new Set(gitPanel.commits.map((c) => String(c.hash)));
+      gitPanel.selected = new Set([...gitPanel.selected].filter((hash) => hashes.has(hash)));
+      const known = gitPanel.focus && hashes.has(gitPanel.focus);
       gitPanel.focus = known ? gitPanel.focus : String((gitPanel.commits[0] || {}).hash || '');
-      if (gitPanel.focus) loadGitDetail(gitPanel.focus);
-      else clearGitDetail();
+      if (gitPanel.focus) {
+        if (!gitPanel.selected.size) gitPanel.selected.add(gitPanel.focus);
+        gitPanel.anchor = gitPanel.focus;
+        syncGitDetail();
+      } else {
+        gitPanel.selected.clear();
+        gitPanel.anchor = '';
+        clearGitDetail();
+      }
     }
   }
   renderGitList();
@@ -1463,13 +1492,18 @@ function onCommitsError(id, error) {
 const GIT_DETAIL_CACHE = 60;
 const GIT_PREFETCH_AHEAD = 4;
 
-function cacheGitDetail(hash, commit) {
-  if (!hash || !commit) return;
-  gitPanel.detailCache.set(hash, commit);
+// Ключ подробностей: кеш хранит и отдельные коммиты, и общие диффы диапазона.
+function gitDetailKey(base, hash) {
+  return base ? `${base}..${hash}` : hash;
+}
+
+function cacheGitDetail(key, commit) {
+  if (!key || !commit) return;
+  gitPanel.detailCache.set(key, commit);
   // Кеш не растёт бесконечно: вытесняем самые старые, кроме выбранного.
   while (gitPanel.detailCache.size > GIT_DETAIL_CACHE) {
     const oldest = gitPanel.detailCache.keys().next().value;
-    if (oldest === gitPanel.detailHash) break;
+    if (oldest === gitDetailKey(gitPanel.detailBase, gitPanel.detailHash)) break;
     gitPanel.detailCache.delete(oldest);
   }
 }
@@ -1479,6 +1513,8 @@ function cacheGitDetail(hash, commit) {
 function prefetchGitDetails() {
   if (!gitPanel.shown || !gitPanel.agent || !gitPanel.session) return;
   if (!gitPanel.detailHash) return;
+  // Общий дифф выбора грузится своим запросом: соседние одиночные коммиты
+  // всё равно пригодятся, когда выбор снова станет одним.
   const rows = gitRows();
   if (!rows.length) return;
   let start = rows.findIndex((row) => row.dataset.hash === gitPanel.focus);
@@ -1488,7 +1524,7 @@ function prefetchGitDetails() {
   for (let i = start + 1; i < rows.length && left > 0; i++) {
     const hash = rows[i].dataset.hash;
     if (!hash || hash === gitPanel.detailHash) continue;
-    if (gitPanel.detailCache.has(hash) || pending.has(hash)) continue;
+    if (gitPanel.detailCache.has(gitDetailKey('', hash)) || pending.has(hash)) continue;
     const id = String(++cmdSeq);
     gitPanel.detailPending.set(id, hash);
     pending.add(hash);
@@ -1509,16 +1545,20 @@ function scheduleGitPrefetch() {
 }
 
 // Подробности выбранного коммита просим у агента: он читает их тем же git в
-// каталоге сессии. Выбор строки — это и есть «показать коммит».
-function loadGitDetail(hash) {
+// каталоге сессии. Выбор строки — это и есть «показать коммит». `base` —
+// начало диапазона, когда выбрано несколько коммитов: тогда подробности —
+// общий дифф выбора.
+function loadGitDetail(hash, base = '') {
   if (!hash || !gitPanel.agent || !gitPanel.session) return;
+  const key = gitDetailKey(base, hash);
   // Подробности уже загружены заранее — показываем сразу, без запроса.
-  const cached = gitPanel.detailCache.get(hash);
+  const cached = gitPanel.detailCache.get(key);
   if (cached) {
     clearTimeout(gitPanel.detailTimer);
     gitPanel.detailTimer = null;
     gitPanel.detailReq = '';
     gitPanel.detailHash = hash;
+    gitPanel.detailBase = base;
     gitPanel.detail = cached;
     gitPanel.detailError = '';
     gitPanel.detailLoading = false;
@@ -1531,6 +1571,7 @@ function loadGitDetail(hash) {
   clearTimeout(gitPanel.detailTimer);
   gitPanel.detailReq = id;
   gitPanel.detailHash = hash;
+  gitPanel.detailBase = base;
   gitPanel.detail = null;
   // Дерево другого коммита — другое выделение.
   gitPanel.fileSelected = '';
@@ -1543,7 +1584,7 @@ function loadGitDetail(hash) {
     gitPanel.detailError = 'Агент не ответил.';
     renderGitDetail();
   }, GIT_TIMEOUT);
-  if (!send({ t: 'commit', id, agent: gitPanel.agent, session: gitPanel.session, hash })) {
+  if (!send({ t: 'commit', id, agent: gitPanel.agent, session: gitPanel.session, hash, base })) {
     clearTimeout(gitPanel.detailTimer);
     gitPanel.detailTimer = null;
     gitPanel.detailReq = '';
@@ -1563,7 +1604,7 @@ function onCommit(msg) {
   if (prefetchHash) {
     gitPanel.detailPending.delete(msg.id);
     if (msg.commit && String(msg.commit.hash) === prefetchHash) {
-      cacheGitDetail(prefetchHash, msg.commit);
+      cacheGitDetail(gitDetailKey('', prefetchHash), msg.commit);
     }
     return true;
   }
@@ -1580,7 +1621,7 @@ function onCommit(msg) {
     if (!gitPanel.detailError) gitPanel.detailError = 'Ответ пришёл на другой коммит.';
   }
   if (gitPanel.detail && !gitPanel.detailError) {
-    cacheGitDetail(gitPanel.detailHash, gitPanel.detail);
+    cacheGitDetail(gitDetailKey(gitPanel.detailBase, gitPanel.detailHash), gitPanel.detail);
   }
   renderGitDetail();
   return true;
@@ -1606,6 +1647,7 @@ function clearGitDetail() {
   gitPanel.detailTimer = null;
   gitPanel.detailReq = '';
   gitPanel.detailHash = '';
+  gitPanel.detailBase = '';
   gitPanel.detail = null;
   gitPanel.detailError = '';
   gitPanel.detailLoading = false;
@@ -1653,6 +1695,64 @@ function gitRows() {
   return [...$('git-body').querySelectorAll('.git-commit')];
 }
 
+// Выбор нескольких коммитов: последний по дате даёт текст, автора и время
+// общего диффа, самый старый — начало диапазона (его родителя). Один выбранный
+// коммит общего диффа не требует — это обычные подробности.
+function gitRangeInfo() {
+  if (gitPanel.selected.size < 2) return null;
+  const list = gitPanel.commits.filter((commit) => gitPanel.selected.has(String(commit.hash)));
+  if (list.length < 2) return null;
+  let newest = list[0];
+  let oldest = list[0];
+  for (const commit of list) {
+    if (Number(commit.ts) > Number(newest.ts)) newest = commit;
+    if (Number(commit.ts) < Number(oldest.ts)) oldest = commit;
+  }
+  const parents = Array.isArray(oldest.parents) ? oldest.parents.map(String) : [];
+  return { newest, oldest, base: parents[0] || '', count: list.length };
+}
+
+// Выделение строки: обычное нажатие — один коммит, Ctrl — добавить или убрать,
+// Shift — диапазон от прошлого нажатия до этой строки.
+function selectGitRows(hash, e) {
+  const hashes = gitRows().map((row) => row.dataset.hash);
+  const multi = Boolean(e && (e.ctrlKey || e.metaKey));
+  const range = Boolean(e && e.shiftKey);
+  if (range && gitPanel.anchor) {
+    const from = hashes.indexOf(gitPanel.anchor);
+    const to = hashes.indexOf(hash);
+    if (from >= 0 && to >= 0) {
+      const [start, end] = from <= to ? [from, to] : [to, from];
+      gitPanel.selected = new Set(hashes.slice(start, end + 1));
+    } else {
+      gitPanel.selected = new Set([hash]);
+    }
+  } else if (multi) {
+    if (gitPanel.selected.has(hash)) gitPanel.selected.delete(hash);
+    else gitPanel.selected.add(hash);
+    // Снять последнюю строку нельзя: выбор всегда содержит хотя бы одну.
+    if (!gitPanel.selected.size) gitPanel.selected.add(hash);
+    gitPanel.anchor = hash;
+  } else {
+    gitPanel.selected = new Set([hash]);
+    gitPanel.anchor = hash;
+  }
+  // Последнее нажатие остаётся строкой фокуса: с неё ходят стрелками.
+  gitPanel.focus = hash;
+  gitPanel.detailOpen = true;
+  markGitFocus();
+  syncGitDetail();
+}
+
+// Подробности по текущему выделению: один коммит — его дифф, несколько — общий
+// дифф выбора.
+function syncGitDetail() {
+  const info = gitRangeInfo();
+  if (info) loadGitDetail(String(info.newest.hash), info.base);
+  else if (gitPanel.focus) loadGitDetail(gitPanel.focus);
+  else clearGitDetail();
+}
+
 function gitRow(hash) {
   return gitRows().find((row) => row.dataset.hash === hash) || null;
 }
@@ -1677,8 +1777,11 @@ function revealGitRow(hash) {
   const row = gitRow(hash);
   if (!row) return false;
   gitPanel.focus = row.dataset.hash;
+  gitPanel.selected = new Set([gitPanel.focus]);
+  gitPanel.anchor = gitPanel.focus;
   gitPanel.detailOpen = true;
-  renderGitDetail();
+  markGitFocus();
+  syncGitDetail();
   row.scrollIntoView({ block: 'center' });
   row.focus();
   return true;
@@ -1931,7 +2034,7 @@ function renderGitCommit(commit, index, laneRow, graphWidth, lane = GIT_LANE) {
   const focus = hash === gitPanel.focus || (!gitPanel.focus && index === 0);
   row.dataset.hash = hash;
   row.tabIndex = focus ? 0 : -1;
-  row.setAttribute('role', 'listitem');
+  row.setAttribute('role', 'option');
   const full = commit.ts ? new Date(commit.ts).toLocaleString() : '';
   row.title = [hash, commit.subject, commit.author, full].filter(Boolean).join('\n');
 
@@ -1986,21 +2089,20 @@ function renderGitCommit(commit, index, laneRow, graphWidth, lane = GIT_LANE) {
   }
 
   row.addEventListener('keydown', onGitKey);
-  row.addEventListener('click', () => {
-    gitPanel.focus = hash;
+  row.addEventListener('click', (e) => {
+    selectGitRows(hash, e);
     // На телефоне нажатие раскрывает подробности поверх списка.
-    gitPanel.detailOpen = true;
-    markGitFocus();
     row.focus();
-    loadGitDetail(hash);
   });
   row.addEventListener('focus', () => {
-    // Фокус без нажатия (Tab, стрелки) тоже показывает коммит. Уже загруженный
-    // не перезапрашиваем: фокус ставится и программно, после нажатия.
-    if (gitPanel.focus === hash && gitPanel.detailHash === hash) return;
+    // Фокус без нажатия (Tab, стрелки) — это выбор одного коммита. Нажатие и
+    // ход по стрелкам ставят фокус сами, и сюда второй раз не заходят.
+    if (gitPanel.focus === hash) return;
     gitPanel.focus = hash;
+    gitPanel.selected = new Set([hash]);
+    gitPanel.anchor = hash;
     markGitFocus();
-    loadGitDetail(hash);
+    syncGitDetail();
   });
   return row;
 }
@@ -2198,7 +2300,11 @@ function signatureIcon(state) {
 // коммит; на телефоне накрывает список и открывается нажатием на строку.
 function renderGitDetail() {
   const box = $('git-detail');
-  const on = Boolean(gitPanel.detailHash) && gitPanel.focus === gitPanel.detailHash;
+  // Заголовок общего диффа — от последнего по дате из выбранных, поэтому и
+  // панель показывается, когда подробности пришли именно для него.
+  const info = gitRangeInfo();
+  const shownHash = info ? String(info.newest.hash) : gitPanel.focus;
+  const on = Boolean(gitPanel.detailHash) && shownHash === gitPanel.detailHash;
   const shown = on && (wideScreen() || gitPanel.detailOpen);
   box.hidden = !shown;
   syncGitSplit();
@@ -2217,12 +2323,29 @@ function renderGitDetail() {
     body.replaceChildren(el('div', 'git-note', 'Выберите коммит.'));
     return;
   }
-  body.replaceChildren(renderCommitDetail(commit));
+  body.replaceChildren(renderCommitDetail(commit, info));
 }
 
-function renderCommitDetail(commit) {
+function renderCommitDetail(commit, info) {
   const box = el('div', 'git-detail-inner');
   box.append(el('h3', 'git-detail-subject', commit.subject || '(без темы)'));
+
+  // Общий дифф нескольких коммитов: текст, автор и время — от последнего по
+  // дате, а строкой ниже видно, сколько коммитов в выборке и какой она охват.
+  if (info) {
+    const line = el('div', 'git-detail-range');
+    line.append(
+      el('span', 'git-detail-range-text', `Общий дифф ${info.count} ${commitWord(info.count)}`),
+    );
+    line.append(
+      el(
+        'code',
+        'git-detail-range-hash',
+        `${info.oldest.short || info.oldest.hash}..${commit.short || commit.hash}`,
+      ),
+    );
+    box.append(line);
+  }
 
   // Подпись коммита — метка как «Verified» в GitHub и Gitea. У коммита без
   // подписи метки нет: показывать «не подписан» в каждом втором незачем.
@@ -2437,11 +2560,17 @@ function renderCommitFile(file, depth) {
     selectGitFile(file.path);
     const commit = gitPanel.detail;
     if (!commit || !commit.hash) return;
-    const label = diffTabLabel(commit);
+    // У выбора из нескольких коммитов вкладка подписана диапазоном, а патч
+    // берётся от начала диапазона до последнего по дате коммита.
+    const range = gitRangeInfo();
+    const label = range
+      ? `${range.oldest.short || range.oldest.hash}..${commit.short || commit.hash}`
+      : diffTabLabel(commit);
     // Вкладка диффа этого файла в коммите — как редактор в IDEA. У рисунка
     // патча нет: вкладка показывает версию до правки и после, рядом.
     openFileDiff({
       hash: commit.hash,
+      base: gitPanel.detailBase || '',
       short: commit.short || '',
       label,
       path: file.path,
@@ -2482,11 +2611,15 @@ function selectGitFile(path) {
 }
 
 // Выделение строки: у списка нет выбора элемента, но фокус должен быть виден
-// и не теряться при обновлении истории.
+// и не теряться при обновлении истории. `current` — строка фокуса, `picked` —
+// все строки выбора; при Ctrl-выборе они разные.
 function markGitFocus() {
   for (const row of gitRows()) {
-    const on = row.dataset.hash === gitPanel.focus;
+    const hash = row.dataset.hash;
+    const on = hash === gitPanel.focus;
     row.classList.toggle('current', on);
+    row.classList.toggle('picked', gitPanel.selected.has(hash));
+    row.setAttribute('aria-selected', String(gitPanel.selected.has(hash)));
     row.tabIndex = on ? 0 : -1;
     if (on) row.setAttribute('aria-current', 'true');
     else row.removeAttribute('aria-current');
@@ -2501,8 +2634,12 @@ function moveGitFocus(from, delta) {
   const next = rows[Math.max(0, Math.min(rows.length - 1, at + delta))];
   if (!next) return;
   gitPanel.focus = next.dataset.hash;
+  // Стрелки — обычный выбор одного коммита: диапазон и Ctrl-выбор сбрасываются.
+  gitPanel.selected = new Set([gitPanel.focus]);
+  gitPanel.anchor = gitPanel.focus;
   markGitFocus();
   next.focus();
+  syncGitDetail();
 }
 
 function onGitKey(e) {
@@ -2516,13 +2653,20 @@ function onGitKey(e) {
     const next = e.key === 'Home' ? rows[0] : rows[rows.length - 1];
     if (!next) return;
     gitPanel.focus = next.dataset.hash;
+    gitPanel.selected = new Set([gitPanel.focus]);
+    gitPanel.anchor = gitPanel.focus;
     markGitFocus();
     next.focus();
+    syncGitDetail();
   }
 }
 
 // ------------------------------------------------------------ события
 
+// Список коммитов — выбираемое поле, а не просто список: выбранных бывает
+// несколько (Ctrl и Shift), и это должно быть видно не только глазами.
+$('git-body').setAttribute('role', 'listbox');
+$('git-body').setAttribute('aria-multiselectable', 'true');
 $('git-btn').addEventListener('click', toggleGitPanel);
 $('git-refresh').addEventListener('click', loadCommits);
 $('git-close').addEventListener('click', () => hideGitPanel(true));
@@ -2653,6 +2797,15 @@ document.addEventListener('keydown', (e) => {
   if (fileTab || filesPanel.shown) return;
   // Открыт терминал: Esc закрывает его первым (см. app.terminal.js).
   if (typeof termPanel !== 'undefined' && termPanel.shown) return;
+  // Несколько выбранных коммитов Esc сначала схлопывает до одного.
+  if (gitPanel.shown && gitPanel.selected.size > 1) {
+    const keep = gitPanel.focus || String((gitPanel.commits[0] || {}).hash || '');
+    gitPanel.selected = new Set(keep ? [keep] : []);
+    gitPanel.anchor = keep;
+    markGitFocus();
+    syncGitDetail();
+    return;
+  }
   // На телефоне открытые подробности закрываются раньше самой панели Git.
   if (gitPanel.shown && gitPanel.detailOpen && !wideScreen()) {
     gitPanel.detailOpen = false;
@@ -2676,6 +2829,8 @@ function resetGitView() {
   gitPanel.loading = false;
   gitPanel.loaded = false;
   gitPanel.focus = '';
+  gitPanel.selected.clear();
+  gitPanel.anchor = '';
   gitPanel.jump = '';
   gitPanel.reveal = '';
   gitPanel.collapsed.clear();

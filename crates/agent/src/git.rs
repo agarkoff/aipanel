@@ -279,6 +279,18 @@ fn cherry_pick_error(stderr: &str) -> String {
 /// сообщение целиком, автор, дата, пометки и изменённые файлы со статистикой.
 /// Читается тремя запусками git по нажатию на строку истории, не при опросе.
 pub fn show(cwd: &str, hash: &str) -> Result<CommitDetail, String> {
+    detail(cwd, None, hash)
+}
+
+/// Общий дифф нескольких выбранных коммитов: `base` — родитель самого старого
+/// из них, `hash` — последний по дате. Текст, автор, время и подпись — от
+/// `hash`, файлы — всё, что изменилось от `base` до `hash`. Пустой `base` —
+/// в выборе есть корневой коммит: диапазон начинается с пустого дерева.
+pub fn show_range(cwd: &str, base: &str, hash: &str) -> Result<CommitDetail, String> {
+    detail(cwd, Some(base), hash)
+}
+
+fn detail(cwd: &str, base: Option<&str>, hash: &str) -> Result<CommitDetail, String> {
     if cwd.trim().is_empty() {
         return Err("у сессии нет каталога".into());
     }
@@ -287,6 +299,7 @@ pub fn show(cwd: &str, hash: &str) -> Result<CommitDetail, String> {
         return Err("некорректный хеш коммита".into());
     }
     let hash = hash.to_ascii_lowercase();
+    let base = range_base(cwd, base)?;
     // Поля разделены `\x1f`, сообщение начинается после `\x1e`: в теле коммита
     // может быть почти любой текст, поэтому оно идёт последним.
     let meta = git(
@@ -327,35 +340,12 @@ pub fn show(cwd: &str, hash: &str) -> Result<CommitDetail, String> {
     let body = body_of(message);
 
     // Список файлов и статистика — два вывода одного diff: git перечисляет
-    // файлы в одном порядке, поэтому строки сопоставляются по номеру.
-    let names = git(
-        cwd,
-        &[
-            "show",
-            "--no-color",
-            "--name-status",
-            "-z",
-            "--format=",
-            "-M",
-            "-C",
-            &hash,
-        ],
-    )
-    .map_err(|e| detail_error(&e, cwd))?;
-    let numstat = git(
-        cwd,
-        &[
-            "show",
-            "--no-color",
-            "--numstat",
-            "-z",
-            "--format=",
-            "-M",
-            "-C",
-            &hash,
-        ],
-    )
-    .map_err(|e| detail_error(&e, cwd))?;
+    // файлы в одном порядке, поэтому строки сопоставляются по номеру. У выбора
+    // из нескольких коммитов вместо одного коммита сравниваются два дерева.
+    let names = diff_stat(cwd, base.as_deref(), &hash, "--name-status")
+        .map_err(|e| detail_error(&e, cwd))?;
+    let numstat =
+        diff_stat(cwd, base.as_deref(), &hash, "--numstat").map_err(|e| detail_error(&e, cwd))?;
     let statuses = parse_name_status(&names);
     let mut found = parse_numstat(&numstat);
     let additions = found.iter().map(|s| s.additions).sum();
@@ -413,6 +403,28 @@ pub struct Diff {
     pub truncated: bool,
 }
 pub fn diff(cwd: &str, hash: &str, path: &str, orig: &str) -> Result<Diff, String> {
+    diff_paths(cwd, None, hash, path, orig)
+}
+
+/// Патч файла за диапазон `base`..`hash` — для вкладки общего диффа нескольких
+/// выбранных коммитов. Пустой `base` — диапазон начинается с пустого дерева.
+pub fn diff_range(
+    cwd: &str,
+    base: &str,
+    hash: &str,
+    path: &str,
+    orig: &str,
+) -> Result<Diff, String> {
+    diff_paths(cwd, Some(base), hash, path, orig)
+}
+
+fn diff_paths(
+    cwd: &str,
+    base: Option<&str>,
+    hash: &str,
+    path: &str,
+    orig: &str,
+) -> Result<Diff, String> {
     if cwd.trim().is_empty() {
         return Err("у сессии нет каталога".into());
     }
@@ -423,15 +435,19 @@ pub fn diff(cwd: &str, hash: &str, path: &str, orig: &str) -> Result<Diff, Strin
         return Err("не указан файл".into());
     }
     let hash = hash.to_ascii_lowercase();
-    let mut args = vec![
-        "show",
-        "--no-color",
-        "--format=",
-        "-M",
-        hash.as_str(),
-        "--",
-        path,
-    ];
+    let base = range_base(cwd, base)?;
+    let mut args = match base.as_deref() {
+        Some(base) => vec!["diff", "--no-color", "-M", base, hash.as_str(), "--", path],
+        None => vec![
+            "show",
+            "--no-color",
+            "--format=",
+            "-M",
+            hash.as_str(),
+            "--",
+            path,
+        ],
+    };
     if !orig.is_empty() && orig != path {
         args.push(orig);
     }
@@ -447,6 +463,46 @@ pub fn diff(cwd: &str, hash: &str, path: &str, orig: &str) -> Result<Diff, Strin
         text
     };
     Ok(Diff { text, truncated })
+}
+
+/// Начало диапазона для общего диффа: хеш из браузера проверяется, как любой
+/// другой, а пустой заменяется деревом без файлов — так сравнивается выбор,
+/// в котором есть корневой коммит.
+fn range_base(cwd: &str, base: Option<&str>) -> Result<Option<String>, String> {
+    match base {
+        None => Ok(None),
+        Some("") => Ok(Some(empty_tree(cwd)?)),
+        Some(base) => {
+            if !valid_commit_hash(base) {
+                return Err("некорректный хеш коммита".into());
+            }
+            Ok(Some(base.to_ascii_lowercase()))
+        }
+    }
+}
+
+/// Вывод `--name-status` или `--numstat`: у одного коммита его сравнивает
+/// `git show`, у выбора из нескольких — `git diff` двух деревьев.
+fn diff_stat(cwd: &str, base: Option<&str>, hash: &str, mode: &str) -> Result<String, String> {
+    match base {
+        Some(base) => git(
+            cwd,
+            &["diff", "--no-color", mode, "-z", "-M", "-C", base, hash],
+        ),
+        None => git(
+            cwd,
+            &[
+                "show",
+                "--no-color",
+                mode,
+                "-z",
+                "--format=",
+                "-M",
+                "-C",
+                hash,
+            ],
+        ),
+    }
 }
 
 /// Байты файла `path` из дерева коммита `rev` — для картинок в панели Git:
@@ -668,12 +724,16 @@ fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
 /// Вывод git как есть, байтами: текст файла может быть в windows-1251, и
 /// терять его при разборе UTF-8 нельзя — кодировку определит `text::decode`.
 fn git_bytes(cwd: &str, args: &[&str]) -> Result<Vec<u8>, String> {
-    let mut cmd = Command::new("git");
-    // Раньше `-C`, чем подкоманда: так git понимает, чей это репозиторий.
-    cmd.arg("-C").arg(cwd).arg("-c").arg("core.quotepath=false");
+    let mut cmd = git_cmd(cwd);
     cmd.args(args);
-    cmd.stdout(std::process::Stdio::piped());
-    cmd.stderr(std::process::Stdio::piped());
+    run_git(cmd)
+}
+
+/// Команда git в каталоге `cwd` с общими ключами. Раньше `-C`, чем подкоманда:
+/// так git понимает, чей это репозиторий.
+fn git_cmd(cwd: &str) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(cwd).arg("-c").arg("core.quotepath=false");
     // Агент живёт в фоне без консоли: без этого флага окно git мигало бы на
     // экране при каждом открытии панели.
     #[cfg(windows)]
@@ -682,6 +742,13 @@ fn git_bytes(cwd: &str, args: &[&str]) -> Result<Vec<u8>, String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
+    cmd
+}
+
+/// Запуск подготовленной команды с перехватом вывода; на ошибку — stderr git.
+fn run_git(mut cmd: Command) -> Result<Vec<u8>, String> {
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::piped());
     let out = cmd
         .output()
         .map_err(|e| match e.kind() {
@@ -692,6 +759,17 @@ fn git_bytes(cwd: &str, args: &[&str]) -> Result<Vec<u8>, String> {
         return Ok(out.stdout);
     }
     Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+}
+
+/// OID пустого дерева в формате репозитория (SHA-1 или SHA-256): с ним
+/// сравнивается диапазон, который начинается с корневого коммита. Пустой вход
+/// `hash-object` как раз и означает дерево без файлов.
+fn empty_tree(cwd: &str) -> Result<String, String> {
+    let mut cmd = git_cmd(cwd);
+    cmd.args(["hash-object", "-t", "tree", "--stdin"]);
+    // Без `-w` объект только вычисляется: репозиторий не меняется.
+    cmd.stdin(std::process::Stdio::null());
+    run_git(cmd).map(|out| String::from_utf8_lossy(&out).trim().to_owned())
 }
 
 /// Репозиторий без единого коммита: `git log` отвечает этим, а списка ещё нет.
@@ -1815,6 +1893,91 @@ mod tests {
         );
         // Не хеш, а ревизия: в git она не уходит.
         assert_eq!(show(cwd, "HEAD").unwrap_err(), "некорректный хеш коммита");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Несколько выбранных коммитов: заголовок, автор и время — от последнего по
+    /// дате, а файлы и строки — всё, что изменилось от родителя самого старого.
+    #[test]
+    fn show_range_reads_the_diff_of_the_selection() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // без git проверять нечего
+        }
+        let base = project("range");
+        let cwd = base.to_str().unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(cwd)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", cwd)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        let commit = |message: &str| {
+            run(&["add", "-A"]);
+            run(&[
+                "-c",
+                "user.name=Тест",
+                "-c",
+                "user.email=t@example.ru",
+                "commit",
+                "-q",
+                "-m",
+                message,
+            ]);
+            git(cwd, &["rev-parse", "HEAD"]).unwrap().trim().to_owned()
+        };
+        run(&["init", "-q", "-b", "master"]);
+        std::fs::write(base.join("keep.txt"), "keep\n").unwrap();
+        std::fs::write(base.join("a.txt"), "one\n").unwrap();
+        let first = commit("Первый");
+        std::fs::write(base.join("a.txt"), "one\ntwo\n").unwrap();
+        let _second = commit("Второй: правка a");
+        std::fs::write(base.join("b.txt"), "new\n").unwrap();
+        let third_hash = commit("Третий: новый b");
+
+        // Выбраны второй и третий: начало диапазона — первый коммит.
+        let range = show_range(cwd, &first, &third_hash).unwrap();
+        assert_eq!(range.subject, "Третий: новый b");
+        assert_eq!(range.author, "Тест");
+        assert_eq!(range.hash, third_hash);
+        let paths: Vec<&str> = range.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(paths.contains(&"a.txt"), "{paths:?}");
+        assert!(paths.contains(&"b.txt"), "{paths:?}");
+        // keep.txt в диапазоне не менялся — его в списке нет.
+        assert!(!paths.contains(&"keep.txt"), "{paths:?}");
+        // +1 в a.txt и +1 в b.txt, ни одной удалённой строки.
+        assert_eq!(range.additions, 2);
+        assert_eq!(range.deletions, 0);
+
+        // В выборе корневой коммит: диапазон начинается с пустого дерева, поэтому
+        // в нём видны все файлы — как новые.
+        let root = show_range(cwd, "", &third_hash).unwrap();
+        let root_paths: Vec<&str> = root.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(root_paths.contains(&"keep.txt"), "{root_paths:?}");
+        assert!(root_paths.contains(&"a.txt"), "{root_paths:?}");
+        assert!(root_paths.contains(&"b.txt"), "{root_paths:?}");
+        assert!(root.files.iter().all(|f| f.status == "A"), "{:?}", root.files);
+
+        // Патч файла за диапазон — от начала до последнего коммита выбора.
+        let patch = diff_range(cwd, &first, &third_hash, "a.txt", "").unwrap();
+        assert!(patch.text.contains("+two"), "{}", patch.text);
+        // Начало диапазона тоже проверяется: ревизия в git не уходит.
+        assert_eq!(
+            show_range(cwd, "HEAD", &third_hash).unwrap_err(),
+            "некорректный хеш коммита"
+        );
+        assert_eq!(
+            diff_range(cwd, "HEAD", &third_hash, "a.txt", "").unwrap_err(),
+            "некорректный хеш коммита"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

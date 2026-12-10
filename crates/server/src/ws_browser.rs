@@ -434,20 +434,28 @@ pub(crate) enum BrowserMsg {
         session: String,
         hash: String,
     },
-    /// Подробности коммита `hash` для панели справа от истории. Ответ — `commit`.
+    /// Подробности коммита `hash` для панели справа от истории. `base` —
+    /// родитель самого старого коммита, когда выбрано несколько: тогда `hash` —
+    /// последний по дате из них, а подробности — общий дифф выбора. Ответ —
+    /// `commit`.
     Commit {
         id: String,
         agent: String,
         session: String,
         hash: String,
+        #[serde(default)]
+        base: String,
     },
     /// Патч файла `path` (и прежнего `orig` у переименования) из коммита `hash`
-    /// для вкладки диффа. Ответ — `commit_diff`.
+    /// для вкладки диффа; `base` — начало диапазона у общего диффа нескольких
+    /// коммитов. Ответ — `commit_diff`.
     CommitDiff {
         id: String,
         agent: String,
         session: String,
         hash: String,
+        #[serde(default)]
+        base: String,
         path: String,
         #[serde(default)]
         orig: String,
@@ -1255,13 +1263,16 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             agent,
             session,
             hash,
+            base,
         } => {
             if !valid_session(&session) {
                 reply(&inner, browser, &id, "некорректная сессия");
                 return;
             }
-            // Хеш пойдёт в командную строку git на машине агента: проверяем здесь.
-            if !aipanel_proto::valid_commit_hash(&hash) {
+            // Хеши пойдут в командную строку git на машине агента: проверяем здесь.
+            if !aipanel_proto::valid_commit_hash(&hash)
+                || (!base.is_empty() && !aipanel_proto::valid_commit_hash(&base))
+            {
                 reply(&inner, browser, &id, "некорректный хеш коммита");
                 return;
             }
@@ -1276,6 +1287,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     id: cmd,
                     session,
                     hash,
+                    base,
                 },
             );
         }
@@ -1284,6 +1296,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             agent,
             session,
             hash,
+            base,
             path,
             orig,
         } => {
@@ -1291,7 +1304,9 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 reply(&inner, browser, &id, "некорректная сессия");
                 return;
             }
-            if !aipanel_proto::valid_commit_hash(&hash) {
+            if !aipanel_proto::valid_commit_hash(&hash)
+                || (!base.is_empty() && !aipanel_proto::valid_commit_hash(&base))
+            {
                 reply(&inner, browser, &id, "некорректный хеш коммита");
                 return;
             }
@@ -1311,6 +1326,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     id: cmd,
                     session,
                     hash,
+                    base,
                     path,
                     orig,
                 },

@@ -2115,6 +2115,9 @@ body.git-height-resizing { cursor: row-resize; user-select: none; }
 .git-detail-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 14px 14px; }
 .git-detail-inner { display: flex; flex-direction: column; gap: 10px; }
 .git-detail-subject { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+/* Общий дифф нескольких коммитов: сколько их в выборе и какой это диапазон. */
+.git-detail-range { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 11.5px; }
+.git-detail-range-hash { color: var(--text); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; }
 /* Метка подписи: цветная плашка с подписантом и отпечатком ключа. */
 .git-signature { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 11.5px; }
 .git-signature-badge {
@@ -2299,6 +2302,10 @@ body.git-height-resizing { cursor: row-resize; user-select: none; }
 }
 .git-commit:hover { background: var(--bg); }
 .git-commit.current { border-left-color: var(--accent); background: var(--bg); }
+/* Выбор нескольких коммитов: общий дифф. Выбранные строки — фоном, строка
+   фокуса остаётся с полоской слева: видно и сам выбор, и где стоит курсор. */
+.git-commit.picked { background: var(--select); }
+.git-commit.picked.current { border-left-color: var(--accent); }
 .git-commit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .git-subject-cell {
   grid-area: subject;

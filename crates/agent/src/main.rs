@@ -984,24 +984,38 @@ impl Agent {
                     let _ = out.send(AgentMsg::CherryPick { id, error });
                 });
             }
-            ServerMsg::Commit { id, session, hash } => {
+            ServerMsg::Commit {
+                id,
+                session,
+                hash,
+                base,
+            } => {
                 // Каталог сессии знает только агент: панель его не присылает.
                 let cwd = self.cwds.lock().unwrap().get(&session).cloned();
                 let out = self.out.clone();
                 tokio::task::spawn_blocking(move || {
                     let msg = match cwd.as_deref() {
-                        Some(cwd) => match git::show(cwd, &hash) {
-                            Ok(commit) => AgentMsg::Commit {
-                                id,
-                                commit: Some(Box::new(commit)),
-                                error: None,
-                            },
-                            Err(e) => AgentMsg::Commit {
-                                id,
-                                commit: None,
-                                error: Some(e),
-                            },
-                        },
+                        // Несколько выбранных коммитов: подробности — общий дифф
+                        // диапазона, а подпись, автор и время — от последнего.
+                        Some(cwd) => {
+                            let shown = if base.is_empty() {
+                                git::show(cwd, &hash)
+                            } else {
+                                git::show_range(cwd, &base, &hash)
+                            };
+                            match shown {
+                                Ok(commit) => AgentMsg::Commit {
+                                    id,
+                                    commit: Some(Box::new(commit)),
+                                    error: None,
+                                },
+                                Err(e) => AgentMsg::Commit {
+                                    id,
+                                    commit: None,
+                                    error: Some(e),
+                                },
+                            }
+                        }
                         None => AgentMsg::Commit {
                             id,
                             commit: None,
@@ -1015,6 +1029,7 @@ impl Agent {
                 id,
                 session,
                 hash,
+                base,
                 path,
                 orig,
             } => {
@@ -1023,22 +1038,29 @@ impl Agent {
                 let out = self.out.clone();
                 tokio::task::spawn_blocking(move || {
                     let msg = match cwd.as_deref() {
-                        Some(cwd) => match git::diff(cwd, &hash, &path, &orig) {
-                            Ok(diff) => AgentMsg::CommitDiff {
-                                id,
-                                // Однострочный JSON патч показывает две строки
-                                // целиком; развёрнутый — что именно изменилось.
-                                text: util::pretty_json_patch(&diff.text).unwrap_or(diff.text),
-                                truncated: diff.truncated,
-                                error: None,
-                            },
-                            Err(e) => AgentMsg::CommitDiff {
-                                id,
-                                text: String::new(),
-                                truncated: false,
-                                error: Some(e),
-                            },
-                        },
+                        Some(cwd) => {
+                            let shown = if base.is_empty() {
+                                git::diff(cwd, &hash, &path, &orig)
+                            } else {
+                                git::diff_range(cwd, &base, &hash, &path, &orig)
+                            };
+                            match shown {
+                                Ok(diff) => AgentMsg::CommitDiff {
+                                    id,
+                                    // Однострочный JSON патч показывает две строки
+                                    // целиком; развёрнутый — что именно изменилось.
+                                    text: util::pretty_json_patch(&diff.text).unwrap_or(diff.text),
+                                    truncated: diff.truncated,
+                                    error: None,
+                                },
+                                Err(e) => AgentMsg::CommitDiff {
+                                    id,
+                                    text: String::new(),
+                                    truncated: false,
+                                    error: Some(e),
+                                },
+                            }
+                        }
                         None => AgentMsg::CommitDiff {
                             id,
                             text: String::new(),

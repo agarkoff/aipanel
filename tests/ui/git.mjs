@@ -1899,6 +1899,114 @@ try {
       COMMITS[1].hash,
   );
 
+  // Несколько выбранных коммитов, как в RustRover: Ctrl добавляет строку к
+  // выбору, справа — общий дифф, а текст, автор и дата — от последнего по дате.
+  await evaluate(`document.querySelectorAll('#git-body .git-commit')[0].click()`);
+  await sleep(150);
+  await evaluate(`(() => {
+    const row = document.querySelectorAll('#git-body .git-commit')[2];
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    return true;
+  })()`);
+  await sleep(200);
+  const multi = await evaluate(`(() => {
+    const rows = [...document.querySelectorAll('#git-body .git-commit')];
+    const picked = rows.map((row, i) => (row.classList.contains('picked') ? i : -1)).filter((i) => i >= 0);
+    const current = rows.map((row, i) => (row.classList.contains('current') ? i : -1)).filter((i) => i >= 0);
+    const asked = window.__sent.filter((m) => m.t === 'commit' && m.base).slice(-1)[0] || {};
+    const box = document.getElementById('git-detail');
+    return {
+      picked,
+      current,
+      ask: { hash: asked.hash, base: asked.base },
+      hidden: box.hidden,
+      subject: box.querySelector('.git-detail-subject')?.textContent,
+      range: box.querySelector('.git-detail-range')?.innerText.replace(/\\s+/g, ' ').trim(),
+      files: box.querySelectorAll('.git-file').length,
+      author: [...box.querySelectorAll('.git-detail-row')].map((r) => r.querySelector('dd')?.textContent).join(' '),
+    };
+  })()`);
+  check(
+    'Ctrl добавляет коммит к выбору и показывает общий дифф',
+    JSON.stringify(multi.picked) === '[0,2]' &&
+      JSON.stringify(multi.current) === '[2]' &&
+      multi.ask.hash === COMMITS[0].hash &&
+      multi.ask.base === COMMITS[4].hash &&
+      multi.subject === COMMITS[0].subject &&
+      multi.range.includes('Общий дифф 2 коммита') &&
+      multi.range.includes(`${COMMITS[2].short}..${COMMITS[0].short}`) &&
+      multi.files === 4 &&
+      multi.author.includes('stas@example.ru') &&
+      !multi.hidden,
+    multi,
+  );
+
+  // Патч файла из общего диффа — за весь диапазон, а не за один коммит.
+  await evaluate(`document.querySelector('#git-detail .git-file').click()`);
+  await sleep(200);
+  const rangeDiff = await evaluate(`(() => {
+    const asked = window.__sent.filter((m) => m.t === 'commit_diff').slice(-1)[0] || {};
+    return {
+      hash: asked.hash,
+      base: asked.base,
+      tab: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim() || '',
+    };
+  })()`);
+  check(
+    'вкладка общего диффа просит патч за весь диапазон',
+    rangeDiff.hash === COMMITS[0].hash &&
+      rangeDiff.base === COMMITS[4].hash &&
+      rangeDiff.tab.includes(`${COMMITS[2].short}..${COMMITS[0].short}`),
+    rangeDiff,
+  );
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(120);
+
+  // Shift выделяет диапазон строк — тоже общий дифф.
+  await evaluate(`(() => {
+    const rows = document.querySelectorAll('#git-body .git-commit');
+    rows[0].click();
+    rows[3].dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+    return true;
+  })()`);
+  await sleep(200);
+  const spanned = await evaluate(`(() => {
+    const rows = [...document.querySelectorAll('#git-body .git-commit')];
+    const asked = window.__sent.filter((m) => m.t === 'commit' && m.base).slice(-1)[0] || {};
+    return {
+      picked: rows.map((row, i) => (row.classList.contains('picked') ? i : -1)).filter((i) => i >= 0),
+      hash: asked.hash,
+      base: asked.base,
+    };
+  })()`);
+  check(
+    'Shift выделяет диапазон коммитов и показывает его дифф',
+    JSON.stringify(spanned.picked) === '[0,1,2,3]' &&
+      spanned.hash === COMMITS[0].hash &&
+      spanned.base === COMMITS[4].hash,
+    spanned,
+  );
+
+  // Esc схлопывает выбор до одного: панель при этом остаётся открытой.
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await sleep(150);
+  const collapsed = await evaluate(`(() => {
+    const rows = [...document.querySelectorAll('#git-body .git-commit')];
+    return {
+      picked: rows.map((row, i) => (row.classList.contains('picked') ? i : -1)).filter((i) => i >= 0),
+      hidden: document.getElementById('git-view').hidden,
+    };
+  })()`);
+  check(
+    'Esc схлопывает выбор коммитов до одного',
+    JSON.stringify(collapsed.picked) === '[3]' && collapsed.hidden === false,
+    collapsed,
+  );
+  // Дальше проверки снова идут с одним выбранным коммитом.
+  await evaluate(`document.querySelectorAll('#git-body .git-commit')[0].click()`);
+  await sleep(150);
+
   // У каждой сессии своя панель: на соседнюю она не переезжает, а своя
   // открывается снова, когда возвращаешься. Размер тоже свой у каждой.
   const own = await evaluate(`(() => {

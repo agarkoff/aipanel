@@ -2397,18 +2397,27 @@ pub enum ServerMsg {
         hash: String,
     },
     /// Прислать подробности коммита `hash` репозитория сессии `session` — для
-    /// панели справа от истории. Ответ — `AgentMsg::Commit`.
+    /// панели справа от истории. `base` — родитель самого старого коммита,
+    /// когда в истории выбрано несколько: тогда `hash` — последний по дате из
+    /// них, а подробности — общий дифф выбора с его текстом, автором и временем.
+    /// Пусто — один коммит. Ответ — `AgentMsg::Commit`.
     Commit {
         id: String,
         session: String,
         hash: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        base: String,
     },
     /// Прислать патч файла `path` (и прежнего `orig` у переименования) из
-    /// коммита `hash` — для вкладки диффа. Ответ — `AgentMsg::CommitDiff`.
+    /// коммита `hash` — для вкладки диффа. `base` — начало диапазона у общего
+    /// диффа нескольких коммитов; пусто — патч одного коммита. Ответ —
+    /// `AgentMsg::CommitDiff`.
     CommitDiff {
         id: String,
         session: String,
         hash: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        base: String,
         path: String,
         #[serde(default)]
         orig: String,
