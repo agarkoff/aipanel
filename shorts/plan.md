@@ -1,6 +1,6 @@
 # AiPanel on YouTube Shorts — growth plan
 
-Version 1.2 · 6 December 2026. The Russian original is in git history (`git show HEAD:shorts/plan.md`).
+Version 1.4 · 11 December 2026. The Russian original is in git history (`git show HEAD:shorts/plan.md`).
 
 ## 1. What we are promoting
 
@@ -52,7 +52,7 @@ captions.
 | 5a | 3 | B | "Not phone-only": the same session full-width on a monitor — sessions, feed and files at once | published |
 | 6 | 3 | B | Subagents as cards: tokens, time, their own feed over the session | published |
 | 7 | 4 | B | Admin terminal without UAC: one confirmation, done | published |
-| 8 | 4 | C | "One panel for three agents at once: Claude Code, opencode, Codex" | |
+| 8 | 4 | C | "One panel for three agents at once: Claude Code, opencode, Codex" | published |
 | 9 | 5 | B | Git of all branches in the browser: graph, commits, patches | |
 | 10 | 5 | A | The home machine's screen in one tap from the phone | |
 | 11 | 6 | B | "Load earlier messages" — the feed never truncates silently | |
@@ -85,6 +85,33 @@ shows the refusal without rights (`System error 5`, code 2), the checkbox, and t
 with the `админ` badge — no prompt. Script: `scripts/009-admin-terminal.md`.
 Published 10 December 2026: https://www.youtube.com/shorts/-PbOWK3Q6fo
 
+**Why 8 (three agents).** Three tools usually mean three windows, three session lists and three
+histories. Short 010 opens on the shared list — `claude · opus · main`, `opencode ·
+deepseek-v4.1-flash · feat/hl`, `codex · gpt-5-codex · main` — then continues a Claude Code session
+in opencode from the session menu: all three tools with their models, a model pick, and the new
+session in the same directory with a digest of the conversation. The calendar had it as a number
+Short; the screen is what proves the claim, so the numbers stay on the hook card and the body is
+real interface. Script: `scripts/010-three-agents.md`.
+Published 11 December 2026: https://www.youtube.com/shorts/BWwRoXCF0Vc
+
+**Re-shoots booked from the numbers (11 December).** A Short is re-shot when its hook sits under
+the 30% plateau and its body still loops: the topic works, the opening does not. Same footage and
+same voice, only the first two seconds change; the original stays on the channel as private so its
+statistics survive, and the re-upload goes out four to six weeks later, when the seed audience is
+new.
+
+| Re-shoot | What changes | Upload | Why |
+|---|---|---|---|
+| 7a — Not phone-only | the first beat only, composed full-frame | 8 January 2027 | 32.8% continued, body 0.55; hooks in `scripts/007-hooks.md` |
+| 9a — Admin terminal | opens on "no UAC from now on", not on `System error 5` | 15 January 2027 | body **3.2 loops**, hook 29.6%; hooks not written yet |
+| 4a — Voice input | opens on the subway dictation, not on the microphone | 29 January 2027 | worst live hook, 27.9%, on 699 views |
+
+**009 goes before 004, and the reason is the body, not the hook.** 009 is replayed 3.2 times by the
+people who stay, so a new opening is the only thing between it and the channel's best result; 004
+stays under one loop (0.48), so a re-shot opening can succeed and still land on a body that does not
+hold. The refusal, the checkbox and the silent `админ` badge in 009 stay as they are — only the
+frame before them is new, and it has to promise the outcome, not show the failure.
+
 ## 5. Packaging every Short
 
 - **Frame**: 1080×1920 and nothing else. The content fills the screen at every second: no empty
@@ -103,7 +130,8 @@ Published 10 December 2026: https://www.youtube.com/shorts/-PbOWK3Q6fo
 Not views. Three signals:
 
 1. **Viewed vs swiped away in the first seconds** — if it fails, change the hook, not the edit.
-2. **Average view percentage** — target ≥ 70%.
+2. **Average view percentage** — target ≥ 70%. On Shorts anything above 100% is a loop, not a watch
+   past the end: read it as how the body holds the people who stayed (009: 317%, 001: 64%).
 3. **Subscribers and repository clicks** — links carry `?utm_source=shorts`.
 
 A Short that failed to hold the first three seconds gets re-shot with a different opening frame and
@@ -156,10 +184,100 @@ Public counters on the channel's Shorts tab, 8 December 2026 (after 007's first 
 | 002 — English cut | 15 |
 
 007 lost the first seconds harder than any other Short: **70.2% swiped away** against 53.6% on 001,
-while the body holds (62% average view). The opening card is the problem, not the topic. Three
+while the body holds (62% average view at four hours, 55% by 11 December). The opening card is the
+problem, not the topic. Three
 re-shoot hooks are prepared in `scripts/007-hooks.md`; the re-upload is planned for 8 January 2027
 with only the first beat changed — and composed full-frame (tight crops of the panel filling 9:16,
 not the 1080×675 desktop strip with dark fields around it).
+
+Public counters and YouTube Studio analytics, 11 December 2026 (28 days, 13 November – 10 December):
+
+| Metric | Value |
+|---|---|
+| Views | 6.8K (1,265 in the last 48 hours) |
+| Watch time | 16.1 hours |
+| Engaged views | 2.4K |
+| Likes | 20 |
+| Subscribers | +7 gained, 5 total |
+| Unique viewers for the month | 1.9K |
+| Continued watching / swiped away | 32.5% / 67.5% |
+| Traffic source | Shorts feed 90.7%, other YouTube pages 3.8%, YouTube search 1.9%, channel pages 0.6% |
+
+| Short | Views | 8 December |
+|---|---|---|
+| 005 — Diffs in the feed | 1.1K | 1.1K |
+| 003 — The number | 1.0K | 1.0K |
+| 006 — Permission waits in the panel | 976 | 1.2K |
+| 001 — Permission from the phone | 885 | 871 |
+| 007 — Not phone-only | 750 | 355 |
+| 004 — Voice input | 699 | 685 |
+| 008 — Subagents (re-shoot) | 632 | — |
+| 008 — old cut, taken down | 430 | — |
+| 009 — Admin terminal | 257 | — |
+| 002 — English cut | 16 | 15 |
+
+006 reads lower than on 8 December (1.2K → 976): counters of recent Shorts are revised after publishing,
+and the earlier figure was a rounded first reading — nothing to act on.
+
+**007 doubled in three days, and nothing was edited.** 355 on 8 December, 750 on 11 December — the same
+hook that lost 70.2% of viewers on its first day found a new audience once the seed was fresh. That is
+the plan's own rule (§6) proving itself: a Short that failed the first three seconds is not a dead topic.
+
+**009 failed the first seconds exactly as 007 did.** Its first 32 hours: 257 views, 1.9 hours of watch
+time, no likes, no subscribers, **70.3% swiped away** against 29.7% that stayed (007's first cut: 70.2%).
+The body is not the problem — the average view percentage sits around 290% and the retention curve peaks
+at 480% at the end, so whoever stays loops it. The opening frame — a failed command and `System error 5`
+— reads as "something is broken", not "watch me fix it"; 230 of the 257 views came from the Shorts feed,
+search gave it nothing. Remedy as for 007: keep the Short, re-shoot only the first beat — but hooks
+for 009 are not written yet, and with two Shorts now waiting on a new opening they should go out
+together in January rather than a month apart.
+
+Two more readings. **The audience is who the plan targets:** new viewers are 96.5% of the month's 1.9K,
+Russia 47.3% (Ukraine 8.3%, Netherlands 4.9%, Germany 3.8%), 25–34 at 49.8% and 35–44 at 32.9%, 100% men,
+50.8% of watch time on phones. **Subscribing does not work, the repository link does:** 6.8K views bought
+5 subscribers (0.07%), so the CTA card is not the bridge — the link in the description is, and that is
+where the measurement belongs.
+
+Hook and body for every Short — Studio → Video analytics → Engagement, "since published",
+11 December 2026. Continued and swiped are measured on Shorts-feed impressions; AVP is the average
+view percentage, where anything over 100% is a loop, not a watch past the end:
+
+| Short | Length | Views | Continued | Swiped | Avg view | AVP | Likes |
+|---|---|---|---|---|---|---|---|
+| 001 — Permission from the phone | 0:22 | 885 | **42.7%** | 57.3% | 0:14 | 64% | 5 |
+| 005 — Diffs in the feed | 0:22 | 1.1K | 34.3% | 65.7% | 0:10 | 48% | 3 |
+| 003 — The number | 0:20 | 1.0K | 33.4% | 66.6% | 0:12 | 62% | 5 |
+| 007 — Not phone-only | 0:22 | 750 | 32.8% | 67.2% | 0:12 | 55% | 1 |
+| 008 — Subagents | 0:23 | 632 | 32.4% | 67.6% | 0:33 | 144% | 1 |
+| 006 — Permission waits in the panel | 0:21 | 976 | 30.0% | 70.0% | 0:30 | 144% | 3 |
+| 009 — Admin terminal | 0:27 | 257 | 29.6% | 70.4% | 1:17 | 317% | 0 |
+| 004 — Voice input | 0:21 | 699 | 27.9% | 72.1% | 0:10 | 48% | 2 |
+| 008 — old cut, taken down | 0:21 | 430 | 20.9% | 79.1% | 0:57 | 273% | 0 |
+| 002 — English cut | 0:22 | 16 | 54.6%\* | 45.4% | 0:10 | — | 0 |
+
+\* sixteen views: not a sample.
+
+**The hook is the ceiling, and it has not moved.** 001 still holds the best opening with a real
+audience behind it (42.7%), and everything published since sits between 27.9% and 34.3%; between
+the channel's best hook and its worst (27.9%, 004) the spread is 1.5×, not the order of magnitude
+the view counts differ by. The topic does not decide it; the first frame and the first sentence
+do. Two sit under the plateau for a reason visible in the footage: 004 opens on dictation, which
+reads as "a feature about voice" instead of "I am tied to the terminal", and 009 opens on
+`System error 5`, which reads as "something broke".
+
+**The body improved several times over.** 009 averages 1:17 of watch time on a 27-second Short —
+3.2 loops a viewer; 008 and 006 average 1.4. Every Short from 001 to 005 stays below one loop
+(001 0.64, 003 0.62, 007 0.55, 004 and 005 0.48). The editing rule — a visual change every 2–4 s,
+no empty half-frames — is the only thing that changed between those two groups.
+
+**So one thing is left to fix: the first two seconds.** 009 and 008 are replayed 1.4–3.2 times by
+the people who stay and lose 70% before the third second. A 009 that held like 001 (42.7%) would
+carry roughly half again the engaged audience at the same reach.
+
+**The 008 re-shoot paid for itself and is now measured.** The first cut held 20.9%, the worst entry
+on the channel; the re-shoot holds 32.4%, a 55% relative gain, with only the frame composition
+changed. A weak opening is fixable without touching the topic — which is what the re-shoots in
+section 4 are betting on.
 
 ## 8. Pipeline (everything in git)
 
