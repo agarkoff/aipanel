@@ -3,6 +3,7 @@
 //! историю по нажатию, а не на каждом скане сессий, поэтому процесс здесь
 //! допустим (в отличие от [`crate::repo`], который читает только файлы).
 
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -451,17 +452,14 @@ fn diff_paths(
     if !orig.is_empty() && orig != path {
         args.push(orig);
     }
-    let bytes = git_bytes(cwd, &args).map_err(|e| detail_error(&e, cwd))?;
+    // Читаем не больше предела показа: патч большого файла иначе занял бы
+    // память целиком, прежде чем его обрежут.
+    let (bytes, truncated) = git_bytes_limited(cwd, &args, max_bytes(aipanel_proto::MAX_FILE_BYTES))
+        .map_err(|e| detail_error(&e, cwd))?;
     // Патч почти весь ASCII, а строки файла — в его кодировке: определяем её
-    // по всему выводу, и windows-1251 открывается читаемым текстом.
-    let text = crate::text::decode(&bytes, false);
-    let max = usize::try_from(aipanel_proto::MAX_FILE_BYTES).unwrap_or(usize::MAX);
-    let truncated = text.chars().count() > max;
-    let text = if truncated {
-        text.chars().take(max).collect()
-    } else {
-        text
-    };
+    // по прочитанному началу, и windows-1251 открывается читаемым текстом.
+    // Разрезанный пределом символ UTF-8 отбрасывается декодером.
+    let text = crate::text::decode(&bytes, truncated);
     Ok(Diff { text, truncated })
 }
 
@@ -520,16 +518,34 @@ pub fn blob(cwd: &str, rev: &str, path: &str) -> Result<Vec<u8>, String> {
         return Err("некорректный путь".into());
     }
     let spec = format!("{}:{}", rev.to_ascii_lowercase(), path);
-    // Обычный случай ошибки — файла в этой версии нет: он добавлен или удалён
-    // именно этим коммитом, а у корневого коммита нет и родителя.
-    let Ok(bytes) = git_bytes(cwd, &["cat-file", "blob", &spec]) else {
-        return Err(format!("файла {path} нет в этой версии коммита"));
-    };
-    if bytes.len() as u64 > aipanel_proto::MAX_IMAGE_BYTES {
-        return Err(format!(
+    let too_large = || {
+        format!(
             "картинка больше {} МБ",
             aipanel_proto::MAX_IMAGE_BYTES >> 20
-        ));
+        )
+    };
+    // Сначала размер: `cat-file -s` отдаёт число, не поднимая в память сам
+    // объект, поэтому большой файл из истории не занимает её до проверки.
+    let Ok((size, _)) = git_bytes_limited(cwd, &["cat-file", "-s", &spec], 128) else {
+        return Err(format!("файла {path} нет в этой версии коммита"));
+    };
+    let Ok(size) = String::from_utf8_lossy(&size).trim().parse::<u64>() else {
+        return Err("не удалось определить размер файла".to_owned());
+    };
+    if size > aipanel_proto::MAX_IMAGE_BYTES {
+        return Err(too_large());
+    }
+    // Обычный случай ошибки — файла в этой версии нет: он добавлен или удалён
+    // именно этим коммитом, а у корневого коммита нет и родителя.
+    let Ok((bytes, truncated)) = git_bytes_limited(
+        cwd,
+        &["cat-file", "blob", &spec],
+        max_bytes(aipanel_proto::MAX_IMAGE_BYTES),
+    ) else {
+        return Err(format!("файла {path} нет в этой версии коммита"));
+    };
+    if truncated {
+        return Err(too_large());
     }
     Ok(bytes)
 }
@@ -559,15 +575,12 @@ pub fn file_at(cwd: &str, hash: &str, path: &str) -> Result<Diff, String> {
         return Err("не указан файл".into());
     }
     let spec = format!("{}:{}", hash.to_ascii_lowercase(), path);
-    let bytes = git_bytes(cwd, &["cat-file", "blob", &spec])?;
-    let text = crate::text::decode(&bytes, false);
-    let max = usize::try_from(aipanel_proto::MAX_FILE_BYTES).unwrap_or(usize::MAX);
-    let truncated = text.chars().count() > max;
-    let text = if truncated {
-        text.chars().take(max).collect()
-    } else {
-        text
-    };
+    let (bytes, truncated) = git_bytes_limited(
+        cwd,
+        &["cat-file", "blob", &spec],
+        max_bytes(aipanel_proto::MAX_FILE_BYTES),
+    )?;
+    let text = crate::text::decode(&bytes, truncated);
     Ok(Diff { text, truncated })
 }
 
@@ -749,16 +762,74 @@ fn git_cmd(cwd: &str) -> Command {
 fn run_git(mut cmd: Command) -> Result<Vec<u8>, String> {
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
-    let out = cmd
-        .output()
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => "git не установлен на машине агента".to_owned(),
-            _ => format!("не удалось запустить git: {e}"),
-        })?;
+    let out = cmd.output().map_err(|e| git_spawn_error(&e))?;
     if out.status.success() {
         return Ok(out.stdout);
     }
     Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+}
+
+/// Запуск git с пределом вывода: сверх `limit` байты отбрасываются, а не
+/// копятся в памяти. Второе значение — ответ был обрезан.
+fn git_bytes_limited(cwd: &str, args: &[&str], limit: usize) -> Result<(Vec<u8>, bool), String> {
+    let mut cmd = git_cmd(cwd);
+    cmd.args(args);
+    run_git_limited(cmd, limit)
+}
+
+/// Предел в байтах для константы протокола: на 32-битной машине она может не
+/// поместиться в `usize`, тогда предела нет.
+fn max_bytes(limit: u64) -> usize {
+    usize::try_from(limit).unwrap_or(usize::MAX)
+}
+
+/// Оба потока дочитываются одновременно: заполненный stderr не останавливает
+/// git на середине вывода. Код завершения и сообщение об ошибке сохраняются,
+/// даже когда превышен предел и лишние байты выброшены.
+fn run_git_limited(mut cmd: Command, limit: usize) -> Result<(Vec<u8>, bool), String> {
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| git_spawn_error(&e))?;
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let (output, errors) = std::thread::scope(|scope| {
+        let errors = scope.spawn(|| read_limited(stderr, 64 << 10));
+        let output = read_limited(stdout, limit);
+        (output, errors.join().expect("stderr reader"))
+    });
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let (errors, _) = errors.map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(String::from_utf8_lossy(&errors).trim().to_owned());
+    }
+    output.map_err(|e| e.to_string())
+}
+
+/// Чтение потока блоками: память ограничена `limit`, всё лишнее только
+/// дочитывается и выбрасывается. Второе значение — предел был достигнут.
+fn read_limited(mut reader: impl Read, limit: usize) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut bytes = Vec::new();
+    let mut truncated = false;
+    let mut buffer = [0u8; 8192];
+    loop {
+        let count = match reader.read(&mut buffer) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if count == 0 {
+            return Ok((bytes, truncated));
+        }
+        let keep = count.min(limit.saturating_sub(bytes.len()));
+        bytes.extend_from_slice(&buffer[..keep]);
+        truncated |= keep < count;
+    }
+}
+
+fn git_spawn_error(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => "git не установлен на машине агента".to_owned(),
+        _ => format!("не удалось запустить git: {error}"),
+    }
 }
 
 /// OID пустого дерева в формате репозитория (SHA-1 или SHA-256): с ним
@@ -1640,6 +1711,65 @@ mod tests {
         assert_eq!(blob(cwd, &format!("{head}^"), "shot.png").unwrap(), old);
         // У корневого коммита родителя нет: версия до правки не находится.
         assert!(blob(cwd, &format!("{root}^"), "shot.png").is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Большие объекты из истории читаются в пределах показа: картинка сверх
+    /// `MAX_IMAGE_BYTES` отклоняется по размеру, а текст и патч обрезаются на
+    /// лету, не занимая память целиком.
+    #[test]
+    fn large_git_objects_are_bounded() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // без git проверять нечего
+        }
+        let base = project("bounded");
+        let cwd = base.to_str().unwrap();
+        let limit = max_bytes(aipanel_proto::MAX_FILE_BYTES);
+        git(cwd, &["init", "-q", "-b", "master"]).unwrap();
+        // Последний символ разрезан пределом: он не должен попасть в текст.
+        std::fs::write(base.join("large.txt"), format!("{}я\n", "x".repeat(limit - 1))).unwrap();
+        std::fs::write(base.join("exact.txt"), "x".repeat(limit)).unwrap();
+        std::fs::write(base.join("small.bin"), [0, 1, 2, 255]).unwrap();
+        let large = std::fs::File::create(base.join("large.bin")).unwrap();
+        large.set_len(aipanel_proto::MAX_IMAGE_BYTES + 1).unwrap();
+        drop(large);
+        git(cwd, &["add", "--", "large.txt", "exact.txt", "small.bin", "large.bin"]).unwrap();
+        git(
+            cwd,
+            &[
+                "-c",
+                "user.name=Тест",
+                "-c",
+                "user.email=t@example.ru",
+                "commit",
+                "-q",
+                "-m",
+                "Пределы",
+            ],
+        )
+        .unwrap();
+        let hash = git(cwd, &["rev-parse", "HEAD"]).unwrap();
+        let hash = hash.trim();
+
+        let file = file_at(cwd, hash, "large.txt").unwrap();
+        assert!(file.truncated);
+        assert_eq!(file.text, "x".repeat(limit - 1));
+        let exact = file_at(cwd, hash, "exact.txt").unwrap();
+        assert!(!exact.truncated);
+        assert_eq!(exact.text.len(), limit);
+        let patch = diff(cwd, hash, "large.txt", "").unwrap();
+        assert!(patch.truncated);
+        assert!(patch.text.len() <= limit);
+        assert_eq!(blob(cwd, hash, "small.bin").unwrap(), [0, 1, 2, 255]);
+        assert!(blob(cwd, hash, "large.bin")
+            .unwrap_err()
+            .contains("картинка больше"));
+        assert!(file_at(cwd, hash, "missing.txt").is_err());
+        assert!(blob(cwd, hash, "missing.bin").is_err());
+        // Предел буфера соблюдается и тогда, когда поток намного длиннее него.
+        let (bytes, truncated) = read_limited(std::io::repeat(42).take(1 << 20), 17).unwrap();
+        assert_eq!(bytes, vec![42; 17]);
+        assert!(truncated);
         let _ = std::fs::remove_dir_all(&base);
     }
 
