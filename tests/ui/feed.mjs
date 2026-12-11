@@ -3655,6 +3655,40 @@ try {
       Math.abs(turnScroll.middleAfter.top - turnScroll.middle.top) <= 1,
     turnScroll);
 
+  // Телефон: первый тап по списку открывает его, а не только второй. Кнопка
+  // получает фокус, focusin открывал список, а следом клик закрывал — со
+  // стороны это выглядело как «нужно долгое нажатие», а на долгом нажатии
+  // ещё и выделялось слово под пальцем.
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await send('Page.navigate', { url: pageUrl });
+  if (!(await waitFor(`document.querySelectorAll('#sessions .session').length === 1`))) {
+    throw new Error('на телефоне сессия не появилась');
+  }
+  await evaluate(`document.querySelector('#sessions .session').click()`);
+  if (!(await waitFor(`document.querySelectorAll('#feed .item').length === ${items.length}`))) {
+    throw new Error('на телефоне лента не заполнилась');
+  }
+  const toggleAt = await evaluate(`(() => {
+    const b = document.getElementById('msg-nav-toggle').getBoundingClientRect();
+    return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)];
+  })()`);
+  const tapToggle = async () => {
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: toggleAt[0], y: toggleAt[1] }] });
+    await sleep(40);
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(350);
+    return evaluate(`document.getElementById('msg-nav').classList.contains('open')`);
+  };
+  check('на телефоне первый тап открывает список', await tapToggle());
+  check('на телефоне второй тап закрывает список', !(await tapToggle()));
+  const barLook = await evaluate(`(() => {
+    const t = document.getElementById('msg-nav-toggle');
+    return { label: t.textContent.replace(/\\s+/g, ' ').trim(), select: getComputedStyle(document.getElementById('feed-bar')).userSelect };
+  })()`);
+  check('у списка нет слова «Сообщения»', !barLook.label.includes('Сообщения'), barLook);
+  check('полоса не выделяет текст', barLook.select === 'none', barLook);
+
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
 } catch (error) {
   failures.push(String(error));

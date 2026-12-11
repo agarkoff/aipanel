@@ -1107,6 +1107,11 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   padding: 0 10px 0 4px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
+  /* Полоса — сплошь кнопки: долгое нажатие не должно выделять текст и
+     показывать лупу с меню «копировать», а тап — ждать двойного. */
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
 }
 .feed-bar[hidden] { display: none; }
 /* Своё сообщение: текст обрезается, счётчик стоит справа. Значка и подписи
@@ -1166,7 +1171,6 @@ body.list-resizing { cursor: col-resize; user-select: none; }
 }
 .msg-nav-toggle:hover { color: var(--text); background: var(--bg); }
 .msg-nav-icon { flex: none; width: 14px; height: 14px; }
-.msg-nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .msg-nav-count { margin-left: 2px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .msg-nav-pin {
   flex: none;

@@ -541,7 +541,13 @@ $('msg-nav-toggle').addEventListener('click', () => {
   if (MSG_NAV_HOVER.matches && msgNavHover) return;
   setMsgNavOpen(!msgNavOpen);
 });
-msgNav.addEventListener('focusin', () => setMsgNavOpen(true));
+msgNav.addEventListener('focusin', (e) => {
+  // Тап по кнопке тоже ставит фокус. Если открывать на любой focusin, первый же
+  // тап открывает список и тут же закрывает его кликом: на телефоне «нажатие»
+  // не срабатывает, а список появляется только со второго раза. По фокусу
+  // открываем только клавиатуру — у неё :focus-visible, у мыши и пальца нет.
+  if (e.target instanceof Element && e.target.matches(':focus-visible')) setMsgNavOpen(true);
+});
 msgNav.addEventListener('focusout', () => {
   requestAnimationFrame(() => {
     if (msgNav.contains(document.activeElement)) return;
