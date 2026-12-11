@@ -33,6 +33,7 @@ node tests/ui/scroll.mjs                      # если менялось мес
 node tests/ui/files.mjs                       # если менялись панель файлов и её вкладки
 node tests/ui/git.mjs                         # если менялись панель Git и история коммитов
 node tests/ui/terminal.mjs                    # если менялась панель терминала
+node tests/ui/schedule.mjs                    # если менялись отложенные сообщения
 node tests/ui/releases.mjs                    # если менялись Release Notes и шапка
 node tests/ui/conn.mjs                        # если менялось переподключение и проверка связи
 node tests/e2e/real.mjs                       # если менялись агент, сервер или протокол

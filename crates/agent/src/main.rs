@@ -27,6 +27,7 @@ mod platform;
 mod procs;
 mod push;
 mod repo;
+mod scheduled;
 mod screen;
 mod scroll;
 mod search;
@@ -143,6 +144,17 @@ struct Agent {
     /// только свой вопрос и итог. Файл `folds.json` в общем каталоге памяти
     /// панели. Тоже общее для всех устройств.
     folds: Mutex<folds::Store>,
+    /// Отложенные сообщения: файл `scheduled.json` в общем каталоге памяти
+    /// панели. Их отправляет сам агент — панель и сервер могут быть закрыты.
+    schedules: Mutex<scheduled::Store>,
+    /// Будит планировщик отложек: список изменили, ответа ждут быстрее тика.
+    schedules_now: Arc<Notify>,
+    /// Состояние каждой известной сессии по её ключу: по нему планировщик
+    /// отложек понимает, что ход закончился и «после конца хода» пора отправлять.
+    statuses: Mutex<HashMap<String, String>>,
+    /// Имя этой копии агента в метке отправки отложек. Копии у машины две, и
+    /// сообщение должен отправить ровно один из них.
+    schedule_token: String,
     /// Голосовой ввод: распознавание записи на этой машине.
     voice: voice::Voice,
     // Состояние для команды `status` (см. status.rs).
@@ -504,6 +516,59 @@ impl Agent {
                 // так все устройства показывают один и тот же черновик.
                 let _ = self.out.send(AgentMsg::Draft { session, text });
             }
+            ServerMsg::Schedules { session } => {
+                if split_key(&session).is_err() {
+                    return;
+                }
+                let items = self.schedules.lock().unwrap().list(&session);
+                let _ = self.out.send(AgentMsg::Schedules { session, items });
+            }
+            ServerMsg::ScheduleAdd {
+                id,
+                session,
+                text,
+                kind,
+                at,
+            } => {
+                let me = Arc::clone(self);
+                tokio::spawn(async move {
+                    let result = me.add_schedule(&session, text, &kind, at);
+                    let ok = result.is_ok();
+                    me.finish(id, result.map(|()| None));
+                    me.broadcast_schedules(&session);
+                    if ok {
+                        me.schedules_now.notify_one();
+                    }
+                });
+            }
+            ServerMsg::ScheduleDelete {
+                id,
+                session,
+                schedule,
+            } => {
+                let me = Arc::clone(self);
+                tokio::spawn(async move {
+                    let result =
+                        me.schedules
+                            .lock()
+                            .unwrap()
+                            .remove(&session, &schedule, util::now_ms());
+                    me.finish(id, result.map(|()| None));
+                    me.broadcast_schedules(&session);
+                });
+            }
+            ServerMsg::ScheduleNow {
+                id,
+                session,
+                schedule,
+            } => {
+                let me = Arc::clone(self);
+                tokio::spawn(async move {
+                    let result = me.send_scheduled_now(&session, &schedule).await;
+                    me.finish(id, result.map(|()| None));
+                    me.broadcast_schedules(&session);
+                });
+            }
             ServerMsg::Scrolls { id, session } => {
                 // Файл маленький и уже прочитан при запуске: отвечаем сразу,
                 // чтобы место чтения пришло раньше самой ленты.
@@ -625,33 +690,8 @@ impl Agent {
             ServerMsg::Send { id, session, text } => {
                 let me = Arc::clone(self);
                 tokio::spawn(async move {
-                    let (result, queued) = match me.session(&session) {
-                        Ok((backend, sid)) => {
-                            let sent = backend.send(sid, &text, &me.out).await;
-                            let queued = sent.as_ref().ok().cloned().flatten();
-                            (sent.map(|_| None), queued)
-                        }
-                        Err(e) => (Err(e), None),
-                    };
-                    // Сообщение, принятое в очередь, показываем сразу: в ленту opencode
-                    // его отдаст только после завершения текущего ответа.
-                    if let Some(item) = queued {
-                        let item_id = item.id.clone();
-                        let _ = me.out.send(AgentMsg::History {
-                            session: session.clone(),
-                            reset: false,
-                            items: vec![item],
-                            drop: Vec::new(),
-                            more: false,
-                            page: 0,
-                        });
-                        // Только после отправки клиенту: иначе наблюдение могло бы убрать
-                        // сообщение из ленты раньше, чем оно туда попало.
-                        if let Ok((backend, sid)) = me.session(&session) {
-                            backend.note_optimistic(sid, &item_id);
-                        }
-                    }
-                    me.finish(id, result);
+                    let result = me.deliver(&session, &text).await;
+                    me.finish(id, result.map(|()| None));
                 });
             }
             ServerMsg::Commands { session } => {
@@ -1849,6 +1889,103 @@ impl Agent {
         self.rescan.notify_one();
     }
 
+    /// Отправляет текст в сессию — этим пользуются и сообщение из панели, и
+    /// отложка. `Some` от инструмента — сообщение, принятое в очередь opencode:
+    /// его показываем сразу, в ленту оно попадёт только после текущего ответа.
+    async fn deliver(&self, session: &str, text: &str) -> Result<(), String> {
+        let (backend, sid) = self.session(session)?;
+        let queued = backend.send(sid, text, &self.out).await?;
+        if let Some(item) = queued {
+            let item_id = item.id.clone();
+            let _ = self.out.send(AgentMsg::History {
+                session: session.to_owned(),
+                reset: false,
+                items: vec![item],
+                drop: Vec::new(),
+                more: false,
+                page: 0,
+            });
+            // Только после отправки клиенту: иначе наблюдение могло бы убрать
+            // сообщение из ленты раньше, чем оно туда попало.
+            if let Ok((backend, sid)) = self.session(session) {
+                backend.note_optimistic(sid, &item_id);
+            }
+        }
+        Ok(())
+    }
+
+    /// Кладёт отложку в файл. `kind` — `time` (в `at`) или `turn` (после конца
+    /// текущего хода).
+    fn add_schedule(&self, session: &str, text: String, kind: &str, at: i64) -> Result<(), String> {
+        split_key(session)?;
+        let after_turn = match kind {
+            "time" => {
+                if at <= util::now_ms() {
+                    return Err("время отправки уже прошло".into());
+                }
+                false
+            }
+            "turn" => true,
+            _ => return Err("неизвестный вид отложки".into()),
+        };
+        self.schedules
+            .lock()
+            .unwrap()
+            .add(session, text, after_turn, at, util::now_ms())
+            .map(|_| ())
+    }
+
+    /// Присылает панели полный список отложек сессии: он меняется после каждого
+    /// добавления, удаления и отправки.
+    fn broadcast_schedules(&self, session: &str) {
+        if split_key(session).is_err() {
+            return;
+        }
+        let items = self.schedules.lock().unwrap().list(session);
+        let _ = self.out.send(AgentMsg::Schedules {
+            session: session.to_owned(),
+            items,
+        });
+    }
+
+    /// Отправляет отложку сейчас, не дожидаясь времени: её выбирают в панели.
+    async fn send_scheduled_now(&self, session: &str, id: &str) -> Result<(), String> {
+        split_key(session)?;
+        let now = util::now_ms();
+        let claimed = self
+            .schedules
+            .lock()
+            .unwrap()
+            .force_claim(id, &self.schedule_token, now);
+        let Some(item) = claimed else {
+            return Err("сообщение уже отправляется или его нет".into());
+        };
+        if item.session != session {
+            self.schedules.lock().unwrap().release(
+                &item.id,
+                &self.schedule_token,
+                "сессия не совпала",
+                util::now_ms(),
+            );
+            return Err("сообщение принадлежит другой сессии".into());
+        }
+        let result = self.deliver(&item.session, &item.text).await;
+        match &result {
+            Ok(()) => self
+                .schedules
+                .lock()
+                .unwrap()
+                .finish(&item.id, &self.schedule_token),
+            Err(e) => self.schedules.lock().unwrap().release(
+                &item.id,
+                &self.schedule_token,
+                e,
+                util::now_ms(),
+            ),
+        }
+        result
+    }
+
     fn stop_watchers(&self) {
         for (_, task) in self.watchers.lock().unwrap().drain() {
             task.abort();
@@ -1961,6 +2098,13 @@ async fn scanner(agent: Arc<Agent>) {
                     list.extend(backend.scan().await);
                 }
             }
+            // Состояние по каждой сессии нужно планировщику отложек: «после конца
+            // хода» отправляется, когда сессия перестала быть занятой.
+            let statuses: HashMap<String, String> = list
+                .iter()
+                .map(|s| (s.key.clone(), s.status.clone()))
+                .collect();
+            *agent.statuses.lock().unwrap() = statuses;
             // Переход в Claude Code: ключ новой сессии появлялся только в этом
             // сканировании. Связываем её с исходной до того, как родство
             // раздаётся списку, — тогда панель увидит связь сразу.
@@ -2031,6 +2175,97 @@ async fn scanner(agent: Arc<Agent>) {
             () = agent.rescan.notified() => {}
         }
     }
+}
+
+/// Как часто планировщик отложек проверяет, не пора ли отправлять.
+const SCHEDULES_EVERY: Duration = Duration::from_secs(1);
+/// Как часто обновлять состояния сессий, когда агент не подключён к серверу:
+/// обычное сканирование идёт только при связи, а «после конца хода» зависит от
+/// состояния и без неё.
+const STATUSES_OFFLINE_EVERY: Duration = Duration::from_secs(2);
+
+/// Отправляет отложенные сообщения. Работает без панели и без сервера: файл и
+/// инструменты — на этой машине, поэтому сообщение уйдёт, даже если браузер
+/// закрыт. Метка отправки не даёт двум копиям агента отправить его дважды.
+async fn schedule_watcher(agent: Arc<Agent>) {
+    let token = agent.schedule_token.clone();
+    let mut last_scan: Option<Instant> = None;
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep(SCHEDULES_EVERY) => {}
+            () = agent.schedules_now.notified() => {}
+        }
+        let items = agent.schedules.lock().unwrap().snapshot();
+        if items.is_empty() {
+            continue;
+        }
+        // Без связи состояние сессий никто не обновляет, а отложке «после конца
+        // хода» оно нужно. Сканируем сами, но не чаще обычного опроса.
+        if items.iter().any(|i| i.after_turn)
+            && !agent.online.load(Ordering::Relaxed)
+            && last_scan.is_none_or(|t: Instant| t.elapsed() >= STATUSES_OFFLINE_EVERY)
+        {
+            last_scan = Some(Instant::now());
+            let mut statuses = HashMap::new();
+            for backend in &agent.backends {
+                if backend.enabled() {
+                    for session in backend.scan().await {
+                        statuses.insert(session.key, session.status);
+                    }
+                }
+            }
+            *agent.statuses.lock().unwrap() = statuses;
+        }
+        let now = util::now_ms();
+        let statuses = agent.statuses.lock().unwrap().clone();
+        for item in &items {
+            if !schedule_due(item, &statuses, now) {
+                continue;
+            }
+            let claimed = agent.schedules.lock().unwrap().claim(&item.id, &token, now);
+            let Some(item) = claimed else {
+                continue;
+            };
+            let result = agent.deliver(&item.session, &item.text).await;
+            match &result {
+                Ok(()) => {
+                    agent.schedules.lock().unwrap().finish(&item.id, &token);
+                    util::log(&format!("отложка: отправлена в {}", item.session));
+                }
+                Err(e) => {
+                    util::log(&format!("отложка: {}: {e}", item.session));
+                    agent
+                        .schedules
+                        .lock()
+                        .unwrap()
+                        .release(&item.id, &token, e, util::now_ms());
+                }
+            }
+            agent.broadcast_schedules(&item.session);
+        }
+    }
+}
+
+/// Пора ли отправлять отложку: по времени — когда оно пришло, после хода —
+/// когда сессия перестала быть занятой. Неизвестное состояние (сессии ещё нет
+/// в списке) — не повод отправлять наугад.
+fn schedule_due(item: &scheduled::Item, statuses: &HashMap<String, String>, now: i64) -> bool {
+    if item.next_try > now {
+        return false;
+    }
+    if item.after_turn {
+        return statuses
+            .get(&item.session)
+            .is_some_and(|status| !turn_running(status));
+    }
+    item.at <= now
+}
+
+/// Ход ещё идёт: сообщение «после конца хода» ждёт. `waiting` — инструмент
+/// задал вопрос или ждёт разрешения, `stalled` — принял сообщение, но не начал
+/// ответ; и то и другое значит, что ход не закончен.
+fn turn_running(status: &str) -> bool {
+    matches!(status, "busy" | "waiting" | "stalled")
 }
 
 /// Обычный интервал опроса лимитов.
@@ -2405,6 +2640,7 @@ async fn run(cfg: Config) {
     let (out, mut rx) = mpsc::unbounded_channel();
     let rescan = Arc::new(Notify::new());
     let limits_now = Arc::new(Notify::new());
+    let schedules_now = Arc::new(Notify::new());
     let claude = Arc::new(Claude::new(cfg.claude.clone(), Arc::clone(&rescan)));
     // Разрешения Claude Code из панели приходят хуком. Ставим его при каждом
     // запуске: путь к exe и каталог данных могли измениться.
@@ -2450,12 +2686,17 @@ async fn run(cfg: Config) {
         push: Mutex::new(push::Store::open()),
         scroll: Mutex::new(scroll::Store::open()),
         folds: Mutex::new(folds::Store::open()),
+        schedules: Mutex::new(scheduled::Store::open()),
+        schedules_now,
+        statuses: Mutex::new(HashMap::new()),
+        schedule_token: format!("{}-{}", std::process::id(), util::now_ms()),
         started: util::now_ms(),
         connected_since: AtomicI64::new(0),
         sessions: AtomicUsize::new(0),
         last_error: Mutex::new(String::new()),
     });
     tokio::spawn(scanner(Arc::clone(&agent)));
+    tokio::spawn(schedule_watcher(Arc::clone(&agent)));
     tokio::spawn(limits_watcher(Arc::clone(&agent)));
     tokio::spawn(status_writer(Arc::clone(&agent)));
     tokio::spawn(heartbeat());
@@ -2784,6 +3025,50 @@ mod tests {
             Some("Обсуждение кеша")
         );
         assert_eq!(clean_ai_title("   "), None);
+    }
+
+    fn scheduled(after_turn: bool, at: i64) -> scheduled::Item {
+        scheduled::Item {
+            id: "s1".into(),
+            session: "claude:a".into(),
+            text: "текст".into(),
+            after_turn,
+            at,
+            created: 0,
+            error: String::new(),
+            attempts: 0,
+            next_try: 0,
+            claim: String::new(),
+            claim_at: 0,
+        }
+    }
+
+    #[test]
+    fn scheduled_turn_waits_for_the_turn_to_end() {
+        let item = scheduled(true, 0);
+        let mut statuses = HashMap::new();
+        // Сессии ещё нет в списке: наугад не отправляем.
+        assert!(!schedule_due(&item, &statuses, 10_000));
+        for running in ["busy", "waiting", "stalled"] {
+            statuses.insert("claude:a".into(), running.into());
+            assert!(!schedule_due(&item, &statuses, 10_000), "{running}");
+        }
+        // Ход закончился: `shell` — ещё идёт фоновая команда, но человеку можно писать.
+        for ended in ["idle", "shell", "stopped", "ready"] {
+            statuses.insert("claude:a".into(), ended.into());
+            assert!(schedule_due(&item, &statuses, 10_000), "{ended}");
+        }
+    }
+
+    #[test]
+    fn scheduled_time_waits_for_its_time_and_backoff() {
+        let item = scheduled(false, 1_000);
+        assert!(!schedule_due(&item, &HashMap::new(), 999));
+        assert!(schedule_due(&item, &HashMap::new(), 1_000));
+        let mut retry = scheduled(false, 1_000);
+        retry.next_try = 5_000;
+        assert!(!schedule_due(&retry, &HashMap::new(), 4_999));
+        assert!(schedule_due(&retry, &HashMap::new(), 5_000));
     }
 
     #[test]

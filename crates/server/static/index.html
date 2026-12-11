@@ -68,6 +68,20 @@
       </header>
       <div id="notes-body" class="notes-body md"></div>
     </section>
+    <!-- Отложенные сообщения чата: открываются календариком у кнопки отправки
+         и занимают место ленты. Список хранится у агента и отправляется им же,
+         поэтому панель для этого можно закрыть. -->
+    <section id="scheduled" class="scheduled" hidden>
+      <header class="top notes-head">
+        <button id="scheduled-back" class="link back notes-back" type="button" aria-label="К сессии" title="К сессии">←</button>
+        <div class="titles">
+          <div class="title-line"><div class="title">Отложенные</div></div>
+          <div class="subtitle"><span id="scheduled-subtitle"></span></div>
+        </div>
+      </header>
+      <p id="scheduled-hint" class="hint scheduled-hint"></p>
+      <div id="scheduled-body" class="scheduled-body"></div>
+    </section>
     <header class="top">
       <button id="back" class="link back" type="button" aria-label="К списку сессий">←</button>
       <div class="titles">
@@ -350,9 +364,21 @@
             </svg>
           </button>
         </div>
+        <!-- Календарик у кнопки отправки: появляется, только когда в сессии есть
+             отложенные сообщения. Красная точка — как в Telegram — говорит, что
+             они ждут отправки; нажатие открывает вкладку со списком. -->
+        <button id="schedule-btn" class="schedule-btn" type="button" aria-label="Отложенные сообщения" title="Отложенные сообщения" hidden>
+          <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.6"></rect>
+            <path d="M2.2 6.4h11.6"></path>
+            <path d="M5.2 1.8v2.8"></path>
+            <path d="M10.8 1.8v2.8"></path>
+          </svg>
+          <span class="schedule-dot" aria-hidden="true"></span>
+        </button>
         <!-- Одна кнопка на всё поле, как в Telegram: пустое поле — микрофон,
              набранный текст — отправка, идёт запись — остановка. -->
-        <button id="send" class="send" type="submit" aria-label="Отправить">
+        <button id="send" class="send" type="submit" aria-label="Отправить" aria-haspopup="menu" aria-controls="send-menu">
           <svg class="ico ico-send" viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M8 13.5V2.5"></path><path d="M3.5 7 8 2.5 12.5 7"></path>
           </svg>
@@ -366,6 +392,32 @@
           <span class="label">Отправить</span>
         </button>
       </form>
+      <!-- Правая кнопка на кнопке отправки: те же два способа отложить, что в
+           Telegram, — по времени и после конца текущего хода. -->
+      <div id="send-menu" class="send-menu" role="menu" aria-label="Отправка" hidden>
+        <button id="send-later" class="send-menu-item" type="button" role="menuitem">
+          <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="6"></circle>
+            <path d="M8 4.5V8l2.3 1.4"></path>
+          </svg>
+          <span class="send-menu-text">
+            <span class="send-menu-title">Отправить позже…</span>
+            <span class="send-menu-note">Выбрать дату и время</span>
+          </span>
+        </button>
+        <button id="send-after-turn" class="send-menu-item" type="button" role="menuitem">
+          <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2.5 8a5.5 5.5 0 0 1 9.4-3.9"></path>
+            <path d="M13.5 8a5.5 5.5 0 0 1-9.4 3.9"></path>
+            <path d="M12.4 1.7v3h-3"></path>
+            <path d="M3.6 14.3v-3h3"></path>
+          </svg>
+          <span class="send-menu-text">
+            <span class="send-menu-title">Отправить после конца хода</span>
+            <span class="send-menu-note">Когда агент закончит отвечать</span>
+          </span>
+        </button>
+      </div>
       <p id="hint" class="hint"></p>
     </div>
     <!-- Панель Git: история коммитов внизу окна, под полем ввода и запросами
@@ -560,6 +612,26 @@
   </form>
 </dialog>
 
+<dialog id="schedule-dialog" class="launch confirm" aria-labelledby="schedule-title">
+  <form id="schedule-form">
+    <h2 id="schedule-title">Отправить позже</h2>
+    <p id="schedule-preview" class="confirm-text"></p>
+    <label>Дата и время
+      <input id="schedule-at" type="datetime-local" required>
+    </label>
+    <div class="schedule-quick" role="group" aria-label="Быстрый выбор времени">
+      <button id="schedule-in-hour" class="link" type="button">Через час</button>
+      <button id="schedule-evening" class="link" type="button">Вечером</button>
+      <button id="schedule-morning" class="link" type="button">Утром</button>
+    </div>
+    <p id="schedule-hint" class="hint"></p>
+    <div class="actions">
+      <button id="schedule-cancel" class="link" type="button">Отмена</button>
+      <button type="submit">Отложить</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="git-date-dialog" class="launch confirm" aria-labelledby="git-date-title">
   <form id="git-date-form">
     <h2 id="git-date-title">Период коммитов</h2>
@@ -660,6 +732,7 @@
 <script src="/app.git.js"></script>
 <script src="/app.terminal.js"></script>
 <script src="/app.favorites.js"></script>
+<script src="/app.schedule.js"></script>
 <script src="/app.paging.js"></script>
 <script src="/app.prompts.js"></script>
 <script src="/app.tasks.js"></script>

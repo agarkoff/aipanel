@@ -9,7 +9,7 @@ use std::{
 use aipanel_proto::{
     FoldState, PushSub, ScrollPos, ServerMsg, MAX_ATTACH_BYTES, MAX_ATTACH_CHUNK_BYTES,
     MAX_AUDIO_BYTES, MAX_DRAFT_TEXT, MAX_FAVORITE_TEXT, MAX_ITEM_ID, MAX_PASTE_BYTES,
-    MAX_PROJECT_KEY, MAX_PUSH_SUBS, MAX_SEARCH_QUERY, MAX_TEXT,
+    MAX_PROJECT_KEY, MAX_PUSH_SUBS, MAX_SCHEDULE_TEXT, MAX_SEARCH_QUERY, MAX_TEXT,
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
@@ -247,6 +247,37 @@ pub(crate) enum BrowserMsg {
         agent: String,
         session: String,
         text: String,
+    },
+    /// Попросить отложенные сообщения сессии: они живут у агента и приходят
+    /// ответом `AgentMsg::Schedules`.
+    Schedules {
+        agent: String,
+        session: String,
+    },
+    /// Отложить сообщение `text` в сессию `session`: `kind` — `time` (отправить
+    /// в `at`, мс с эпохи Unix) или `turn` (после конца текущего хода).
+    ScheduleAdd {
+        id: String,
+        agent: String,
+        session: String,
+        text: String,
+        kind: String,
+        #[serde(default)]
+        at: i64,
+    },
+    /// Убрать отложенное сообщение `schedule` сессии `session`.
+    ScheduleDelete {
+        id: String,
+        agent: String,
+        session: String,
+        schedule: String,
+    },
+    /// Отправить отложенное сообщение `schedule` сессии `session` сейчас.
+    ScheduleNow {
+        id: String,
+        agent: String,
+        session: String,
+        schedule: String,
     },
     /// Прислать сохранённое место чтения ленты сессии: оно хранится у агента,
     /// чтобы по ссылке открывалось то место, где её читали.
@@ -774,6 +805,15 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 &owner,
                 &agent,
                 ServerMsg::Folds {
+                    session: session.clone(),
+                },
+            );
+            // Отложенные сообщения тоже живут у агента: без них календарик у
+            // поля ввода не узнал бы, что в этой сессии что-то отложено.
+            inner.to_agent(
+                &owner,
+                &agent,
+                ServerMsg::Schedules {
                     session: session.clone(),
                 },
             );
@@ -1663,6 +1703,117 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 return;
             };
             inner.to_agent(&owner, &agent, ServerMsg::Draft { session, text });
+        }
+        BrowserMsg::Schedules { agent, session } => {
+            if !inner.browser_owns(browser, &agent) || !valid_session(&session) {
+                return;
+            }
+            let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
+                return;
+            };
+            // Список отложек общий для всех, кто смотрит сессию: ответ агент
+            // рассылает сам, как черновик и избранное.
+            inner.to_agent(&owner, &agent, ServerMsg::Schedules { session });
+        }
+        BrowserMsg::ScheduleAdd {
+            id,
+            agent,
+            session,
+            text,
+            kind,
+            at,
+        } => {
+            if !valid_session(&session) {
+                reply(&inner, browser, &id, "некорректный ключ сессии");
+                return;
+            }
+            if !matches!(kind.as_str(), "time" | "turn") {
+                reply(&inner, browser, &id, "неизвестный вид отложки");
+                return;
+            }
+            // Отложка — это текст, который уйдёт в сессию позже. Список отложек
+            // уходит в панель целиком, поэтому слишком длинное сообщение лучше
+            // отклонить, чем молча обрезать.
+            if text.chars().count() > MAX_SCHEDULE_TEXT {
+                reply(
+                    &inner,
+                    browser,
+                    &id,
+                    &format!("сообщение длиннее {MAX_SCHEDULE_TEXT} символов"),
+                );
+                return;
+            }
+            if text.trim().is_empty() {
+                reply(&inner, browser, &id, "пустое сообщение");
+                return;
+            }
+            if kind == "time" && at <= 0 {
+                reply(&inner, browser, &id, "не выбрано время отправки");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::ScheduleAdd {
+                    id: cmd,
+                    session,
+                    text,
+                    kind,
+                    at,
+                },
+            );
+        }
+        BrowserMsg::ScheduleDelete {
+            id,
+            agent,
+            session,
+            schedule,
+        } => {
+            if !valid_session(&session) || !safe_id(&schedule) {
+                reply(&inner, browser, &id, "некорректное отложенное сообщение");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::ScheduleDelete {
+                    id: cmd,
+                    session,
+                    schedule,
+                },
+            );
+        }
+        BrowserMsg::ScheduleNow {
+            id,
+            agent,
+            session,
+            schedule,
+        } => {
+            if !valid_session(&session) || !safe_id(&schedule) {
+                reply(&inner, browser, &id, "некорректное отложенное сообщение");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::ScheduleNow {
+                    id: cmd,
+                    session,
+                    schedule,
+                },
+            );
         }
         BrowserMsg::Scroll { id, agent, session } => {
             if !inner.browser_owns(browser, &agent) {

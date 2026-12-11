@@ -4014,3 +4014,152 @@ button .icon { display: none; }
     height: 32px;
   }
 }
+
+/* ------------------------------------------------------------ отложенные */
+
+/* Отложенные занимают место ленты, как Release Notes: класс состояния —
+   `schedules`, `scheduled` уже занят самой секцией. */
+.scheduled { display: none; flex: 1; min-height: 0; flex-direction: column; }
+.app.schedules .main > :not(.scheduled) { display: none; }
+.app.schedules .scheduled { display: flex; }
+.scheduled-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 8px 16px 24px;
+}
+/* Подсказка вкладки — строка над списком, а не плашка над полем: поля здесь нет. */
+.scheduled-hint { background: none; padding: 0 16px 6px; }
+.scheduled-hint:empty { display: none; }
+.sched-group { margin-top: 14px; }
+.sched-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.sched-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--tool);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  text-align: center;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.sched-list { display: flex; flex-direction: column; gap: 8px; }
+.sched-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.sched-row.failed { border-color: var(--wait); }
+.sched-head { display: flex; align-items: center; gap: 8px; }
+.sched-when { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sched-when.after-turn { color: var(--accent); }
+.sched-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sched-foot { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.sched-error { flex: 1; min-width: 0; color: var(--wait); font-size: 12px; overflow-wrap: anywhere; }
+.sched-actions { margin-left: auto; display: flex; gap: 4px; }
+.sched-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+}
+.sched-action:hover { background: var(--tool); color: var(--text); }
+.sched-action:disabled { opacity: .5; }
+.sched-empty { color: var(--muted); margin: 18px 2px; }
+
+/* Календарик у кнопки отправки: виден только когда есть отложенные сообщения. */
+.composer .schedule-btn {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+}
+.composer .schedule-btn:hover { background: var(--tool); color: var(--text); }
+.schedule-dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--wait);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+
+/* Меню по правой кнопке на кнопке отправки: появляется над полем ввода. */
+.send-menu {
+  position: absolute;
+  right: 16px;
+  bottom: calc(100% + 6px);
+  z-index: 21;
+  min-width: 270px;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
+}
+.send-menu-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+}
+.send-menu-item svg { flex: none; margin-top: 1px; color: var(--muted); }
+.send-menu-item:hover { background: var(--tool); }
+.send-menu-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.send-menu-title { font-size: 14px; }
+.send-menu-note { font-size: 12px; color: var(--muted); }
+.schedule-quick { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 8px; }
+
+@media (max-width: 760px) {
+  .send-menu { right: 10px; left: 10px; min-width: 0; bottom: calc(100% + 4px); }
+  .composer .schedule-btn { width: 40px; min-height: 44px; }
+  .scheduled-body { padding: 6px 10px calc(18px + env(safe-area-inset-bottom)); }
+  .scheduled-hint { padding: 0 10px 4px; }
+  /* Вкладка отложек занимает экран целиком, как заметки: список при этом скрыт. */
+  .app.schedules .main { display: flex; }
+  .app.schedules .sidebar { display: none; }
+}

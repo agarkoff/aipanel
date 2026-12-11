@@ -712,9 +712,9 @@ enabled = false
   })()`);
   check('список сессий расширяется за правый край', widthDrag.after - widthDrag.before >= 60, widthDrag);
   let widthText = '';
-  for (let i = 0; i < 100 && !widthText.includes('width'); i++) {
+  for (let i = 0; i < 100 && !widthText.includes(`"width": ${widthDrag.after}`); i++) {
     widthText = fs.existsSync(listFile) ? fs.readFileSync(listFile, 'utf8') : '';
-    if (!widthText.includes('width')) await sleep(100);
+    if (!widthText.includes(`"width": ${widthDrag.after}`)) await sleep(100);
   }
   check(
     'агент записал ширину списка в свой каталог',
@@ -1285,6 +1285,54 @@ enabled = false
     await evaluate(`document.querySelector('#text').value`),
   );
   await send('Target.closeTarget', { targetId: phoneTarget.targetId });
+
+  // Отложенные сообщения: браузер -> сервер -> агент -> scheduled.json. Время
+  // берём завтрашнее, чтобы агент не отправил сообщение в настоящий Claude во
+  // время проверки; после проверки убираем отложку, чтобы не оставлять память.
+  await evaluate(`(() => {
+    const area = document.getElementById('text');
+    area.value = 'Отложка e2e';
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('send').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    document.getElementById('send-later').click();
+    const d = new Date(Date.now() + 24 * 3600000);
+    const p = (n) => String(n).padStart(2, '0');
+    document.getElementById('schedule-at').value =
+      d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+    document.getElementById('schedule-form').requestSubmit();
+    return true;
+  })()`);
+  const scheduledFile = path.join(stateHome, 'scheduled.json');
+  let scheduledText = '';
+  for (let i = 0; i < 100 && !scheduledText.includes('Отложка e2e'); i++) {
+    scheduledText = fs.existsSync(scheduledFile) ? fs.readFileSync(scheduledFile, 'utf8') : '';
+    if (!scheduledText.includes('Отложка e2e')) await sleep(100);
+  }
+  check(
+    'агент записал отложку в свой каталог',
+    scheduledText.includes('Отложка e2e') && scheduledText.includes(SESSION_ID),
+    scheduledText.slice(0, 300),
+  );
+  check(
+    'календарик отложек появился у поля ввода',
+    await waitFor(`!document.getElementById('schedule-btn').hidden`, 15000),
+  );
+  await evaluate(`document.getElementById('schedule-btn').click()`);
+  check(
+    'вкладка отложек показывает сообщение',
+    await waitFor(`document.getElementById('scheduled-body').innerText.includes('Отложка e2e')`, 5000),
+  );
+  // Убираем за собой: список отложек живёт в общем каталоге памяти машины.
+  await evaluate(
+    `document.querySelectorAll('#scheduled-body .sched-row')[0].querySelectorAll('.sched-action')[1].click()`,
+  );
+  let cleanedSchedules = scheduledText;
+  for (let i = 0; i < 100 && cleanedSchedules.includes('Отложка e2e'); i++) {
+    cleanedSchedules = fs.existsSync(scheduledFile) ? fs.readFileSync(scheduledFile, 'utf8') : '';
+    if (cleanedSchedules.includes('Отложка e2e')) await sleep(100);
+  }
+  check('отложка убрана из памяти агента', !cleanedSchedules.includes('Отложка e2e'), cleanedSchedules.slice(0, 200));
+  await evaluate(`document.getElementById('scheduled-back').click()`);
 
   // Переименование: браузер -> агент -> строка custom-title в транскрипте.
   await evaluate(`(() => { document.querySelector('#title').click(); return true; })()`);

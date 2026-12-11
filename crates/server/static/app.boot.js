@@ -360,6 +360,8 @@ function onMessage(msg) {
   } else if (msg.t === 'folds') {
     if (!selected || msg.agent !== selected.agent || msg.session !== selected.session) return;
     applyFolds(msg.states);
+  } else if (msg.t === 'schedules') {
+    applySchedules(msg.agent, msg.session, msg.items);
   } else if (msg.t === 'commands') {
     const key = commandKey(msg.agent, msg.session);
     commandsAsked.delete(key);
@@ -457,6 +459,7 @@ function onMessage(msg) {
       onPasteUploaded({ id: msg.id, error: msg.error || 'сервер не принял картинку' });
     }
     else if (sendIds.has(msg.id)) onSendResult(msg);
+    else if (scheduleReqs.has(msg.id)) onScheduleResult(msg);
     else if (onTerminalError(msg.id, msg.error || 'агент не ответил')) return;
     // Остальные ответы никто не ждёт: так приходит тихая подписка на push,
     // которую панель повторяет при каждом запуске. Подсказку на них не

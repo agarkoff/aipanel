@@ -662,6 +662,31 @@ pub struct Subagent {
 /// нужны те, к которым ещё можно вернуться.
 pub const MAX_SUBAGENTS: usize = 50;
 
+/// Отложенное сообщение сессии: человек написал его заранее, а агент отправит
+/// сам — по времени или после конца текущего хода. Хранится у агента
+/// (`scheduled.json`), поэтому отложка не теряется при закрытии панели и видна
+/// во всех браузерах.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScheduledMessage {
+    /// Идентификатор отложки: по нему её отменяют или отправляют раньше времени.
+    pub id: String,
+    /// Ключ сессии `tool:id`, в которую уйдёт сообщение.
+    pub session: String,
+    pub text: String,
+    /// Ждать конца текущего хода, а не времени.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub after_turn: bool,
+    /// Когда отправить, мс с эпохи Unix; 0 — сразу после конца хода.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub at: i64,
+    /// Когда сообщение отложили, мс с эпохи Unix.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub created: i64,
+    /// Почему последняя попытка отправки не удалась. Пусто — ошибок не было.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error: String,
+}
+
 /// Сколько сообщений просит телефон для первой страницы ленты. На узком экране
 /// те же элементы занимают в разы больше места, поэтому страница на 100
 /// сообщений телефону только мешает; компьютер по-прежнему берёт 100.
@@ -1099,6 +1124,14 @@ pub enum AgentMsg {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         states: Vec<FoldState>,
     },
+    /// Отложенные сообщения сессии `session`. Полный список: клиент заменяет им
+    /// показанный ранее. Хранится у агента (`scheduled.json`), поэтому агент
+    /// отправляет их и без открытой панели.
+    Schedules {
+        session: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        items: Vec<ScheduledMessage>,
+    },
 }
 
 /// Наибольшая длина сообщения к сессии (`ServerMsg::Send`) в байтах UTF-8.
@@ -1116,6 +1149,18 @@ pub const MAX_DRAFT_TEXT: usize = MAX_TEXT / 2;
 /// Сколько сессий с черновиком хранится у агента. Давно не тронутые вытесняются:
 /// иначе файл рос бы вместе со всеми сессиями, которые когда-либо открывали.
 pub const MAX_DRAFTS: usize = 200;
+
+/// Наибольшая длина отложенного сообщения в символах. Список отложек уходит в
+/// панель целиком, поэтому он должен помещаться в сообщение WebSocket: сорок
+/// таких сообщений — это ещё сотни килобайт, а не мегабайты.
+pub const MAX_SCHEDULE_TEXT: usize = 20_000;
+
+/// Сколько отложенных сообщений хранится на одну сессию. Больше человек всё
+/// равно не наберёт, а список уходит в панель целиком.
+pub const MAX_SCHEDULES: usize = 30;
+
+/// Сколько отложенных сообщений хранится всего, по всем сессиям.
+pub const MAX_SCHEDULE_TOTAL: usize = 200;
 
 /// Наибольший размер картинки, которую агент отдаёт по `ReadImage`. В base64 она
 /// вырастает на треть (10 МБ → 13,4 МБ) и должна поместиться в сообщение
@@ -2585,6 +2630,35 @@ pub enum ServerMsg {
     ListWidth {
         width: u32,
         ts: i64,
+    },
+    /// Прислать отложенные сообщения сессии `session`. Ответ — `AgentMsg::Schedules`.
+    Schedules {
+        session: String,
+    },
+    /// Отложить сообщение `text` в сессию `session`. `kind` — `time` (отправить
+    /// в `at`, мс с эпохи Unix) или `turn` (сразу после конца текущего хода).
+    /// Ответ — `AgentMsg::Result`, затем полный список `AgentMsg::Schedules`.
+    ScheduleAdd {
+        id: String,
+        session: String,
+        text: String,
+        kind: String,
+        #[serde(default)]
+        at: i64,
+    },
+    /// Убрать отложенное сообщение `schedule` сессии `session`, пока агент его не
+    /// отправил. Ответ — `AgentMsg::Result`, затем полный список.
+    ScheduleDelete {
+        id: String,
+        session: String,
+        schedule: String,
+    },
+    /// Отправить отложенное сообщение `schedule` сессии `session` сейчас, не
+    /// дожидаясь времени. Ответ — `AgentMsg::Result`, затем полный список.
+    ScheduleNow {
+        id: String,
+        session: String,
+        schedule: String,
     },
     /// Открыть (`open`) или закрыть нижнюю панель терминала у сессии `session`,
     /// задать её высоту (`height`, 0 — по умолчанию) и флажок «под

@@ -9,8 +9,8 @@ use std::{
 use aipanel_proto::{
     AgentMsg, PushSub, ServerMsg, IMAGE_MIMES, MAX_CLOSED_PROJECTS, MAX_COLLAPSED_SESSIONS,
     MAX_FAVORITES, MAX_FILE_BYTES, MAX_FILE_ENTRIES, MAX_IMAGE_BYTES, MAX_ITEM_ID,
-    MAX_MODEL_RECENTS, MAX_PINS, MAX_PUSH_SUBS, MAX_SCREENS, MAX_SCREEN_BYTES, MAX_SEARCH_HITS,
-    MAX_SEARCH_TEXT, MAX_TERMINAL_CHUNK,
+    MAX_MODEL_RECENTS, MAX_PINS, MAX_PUSH_SUBS, MAX_SCHEDULES, MAX_SCREENS, MAX_SCREEN_BYTES,
+    MAX_SEARCH_HITS, MAX_SEARCH_TEXT, MAX_TERMINAL_CHUNK,
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
@@ -107,6 +107,11 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
             // Свёрнутые размышления ленты — там же: после перезапуска агента
             // открытая сессия должна показать ту же свёрнутость.
             let _ = tx.try_send(ServerMsg::Folds {
+                session: session.clone(),
+            });
+            // Отложенные сообщения: без них календарик у поля ввода не узнал
+            // бы, что в сессии что-то ждёт отправки.
+            let _ = tx.try_send(ServerMsg::Schedules {
                 session: session.clone(),
             });
             let _ = tx.try_send(ServerMsg::Watch {
@@ -405,6 +410,22 @@ pub(crate) fn on_agent_msg(
             let states = aipanel_proto::clean_folds(states);
             let text = json!({
                 "t": "folds", "agent": agent, "session": session, "states": states,
+            })
+            .to_string();
+            for b in inner.browsers.values() {
+                if b.owner == owner
+                    && matches!(&b.watching, Some((a, s)) if a == agent && *s == session)
+                {
+                    let _ = b.tx.try_send(text.clone());
+                }
+            }
+        }
+        AgentMsg::Schedules { session, mut items } => {
+            // Список отложек общий для всех, у кого открыта эта сессия: его
+            // меняют и с телефона, и с компьютера.
+            items.truncate(MAX_SCHEDULES);
+            let text = json!({
+                "t": "schedules", "agent": agent, "session": session, "items": items,
             })
             .to_string();
             for b in inner.browsers.values() {
