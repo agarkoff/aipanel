@@ -835,7 +835,12 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   z-index: 41;
   width: max-content;
   min-width: 270px;
-  max-width: min(460px, calc(100vw - 16px));
+  /* Тему коммита и описание переносят по 80 символам — столько и должно влезать
+     в строку без лишних переносов. ch считает по основному шрифту плашки
+     (13.5px), а тема набрана крупнее (14.5px), поэтому её 80 символов — это
+     80 × 14.5 / 13.5 ≈ 86ch. 26px — внутренние отступы и рамка; в узком окне
+     плашка ужимается по экрану. */
+  max-width: min(calc(86ch + 26px), calc(100vw - 16px));
   max-height: min(70vh, 420px);
   overflow: hidden;
   padding: 10px 12px;
