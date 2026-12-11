@@ -6,3 +6,4 @@ agent*.toml
 *.log
 .local/
 .claude/
+artifacts/

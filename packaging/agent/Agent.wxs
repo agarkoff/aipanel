@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Установщик Windows-агента AiPanel.
+
+  В пакете нет ничего личного: ни токена, ни адреса панели, ни настроек. MSI
+  только заменяет exe по обычному пути агента и перезапускает его. Конфиг
+  `agent.toml` лежит вне пакета (`~/.aipanel`), поэтому обновление его не
+  трогает, а установщик ничего про пользователя не знает.
+
+  Все параметры приходят из `scripts/build-agent-msi.ps1`: версия, путь к exe,
+  имена каталогов и готовые команды PowerShell для действий установки.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="AiPanel Agent"
+           Manufacturer="AiPanel"
+           Version="$(var.Version)"
+           Language="1049"
+           Codepage="1251"
+           UpgradeCode="8A088C3D-C043-4D8B-9C68-6ACF61AA9605"
+           Scope="perUser"
+           Compressed="yes">
+
+    <SummaryInformation Description="AiPanel Agent" Manufacturer="AiPanel" Codepage="1251" />
+
+    <!-- Установка поверх прежней версии: MSI сам удаляет старую копию. Данные
+         агента (сессии, настройки) лежат вне установки и переживают обновление. -->
+    <MajorUpgrade DowngradeErrorMessage="На компьютере уже установлена более новая версия агента AiPanel. Удалите её или поставьте версию не ниже установленной." />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Тот же путь, что у архива с install.ps1: ~/.local/bin/aipanel-agent.exe.
+         Смена пути сломала бы уже настроенные задачи планировщика и задачу
+         администратора, которые указывают на exe по этому адресу.
+
+         Корень — профиль пользователя (`%USERPROFILE%`), а не PersonalFolder
+         из MSI: тот указывает на «Документы», который у части пользователей
+         перенесён на другой диск. SetDirectory подставляет переменную среды. -->
+    <StandardDirectory Id="TARGETDIR">
+      <Directory Id="AgentProfileDir" Name="Profile">
+        <Directory Id="AgentRootDir" Name="$(var.RootDirName)">
+          <Directory Id="AgentBinDir" Name="$(var.BinDirName)" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <SetDirectory Id="AgentProfileDir" Value="[%USERPROFILE]" Sequence="both" />
+
+    <Icon Id="AgentIcon" SourceFile="$(var.AgentIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="AgentIcon" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <Feature Id="AgentFeature" Title="AiPanel Agent" Level="1">
+      <ComponentGroupRef Id="AgentComponents" />
+    </Feature>
+
+    <ComponentGroup Id="AgentComponents" Directory="AgentBinDir">
+      <!-- GUID фиксированный: путь компонента задаётся от профиля через
+           SetDirectory, и автоматический GUID для такого пути WiX не выдаёт.
+           Путь один и тот же во всех версиях, иначе обновление сломается. -->
+      <Component Id="AgentExeComponent" Guid="D884A84D-3CF7-48C8-A22B-7F4D805421CD">
+        <File Id="AgentExeFile" Source="$(var.AgentExe)" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- Остановка агента: файл нельзя заменить, пока его держит работающий
+         процесс. Действие стоит до InstallValidate, поэтому срабатывает и при
+         обновлении (до удаления старой версии), и при удалении пакета.
+         Тип 34: Directory — рабочий каталог, ExeCommand — полная команда. -->
+    <CustomAction Id="StopAgent"
+                  Directory="SystemFolder"
+                  ExeCommand="&quot;[SystemFolder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $(var.StopCommand)"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="ignore" />
+
+    <!-- Автозапуск и запуск агента после установки файлов. -->
+    <CustomAction Id="ConfigureAgent"
+                  Directory="SystemFolder"
+                  ExeCommand="&quot;[SystemFolder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $(var.FinishCommand)"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="ignore" />
+
+    <!-- Удаление пакета: задача автозапуска убирается вместе с exe. Каталог
+         состояния ~/.aipanel не трогается — в нём настройки и сессии. -->
+    <CustomAction Id="UnregisterAgentTask"
+                  Directory="SystemFolder"
+                  ExeCommand="&quot;[SystemFolder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $(var.RemoveCommand)"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="StopAgent" Before="InstallValidate" />
+      <Custom Action="ConfigureAgent" After="InstallFinalize" Condition="NOT REMOVE" />
+      <Custom Action="UnregisterAgentTask" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>
