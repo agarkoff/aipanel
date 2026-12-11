@@ -1,0 +1,31 @@
+{
+  "provider": "eleven",
+  "voice": "George",
+  "total": 18.04,
+  "lines": [
+    {
+      "id": "01-hook",
+      "text": "Три агента. Одна панель.",
+      "file": "01-hook.wav",
+      "duration": 2.51
+    },
+    {
+      "id": "02-list",
+      "text": "Claude Code, opencode, Codex — в одном списке.",
+      "file": "02-list.wav",
+      "duration": 4.75
+    },
+    {
+      "id": "03-handoff",
+      "text": "Начал в Claude Code — продолжил в opencode: выписка из переписки и тот же каталог.",
+      "file": "03-handoff.wav",
+      "duration": 6.03
+    },
+    {
+      "id": "05-cta",
+      "text": "AiPanel. Три агента, одна панель. Ссылка в описании.",
+      "file": "05-cta.wav",
+      "duration": 4.75
+    }
+  ]
+}

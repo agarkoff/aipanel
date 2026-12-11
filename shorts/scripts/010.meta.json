@@ -1,0 +1,12 @@
+{
+  "cards": { "hook": "hook-three.png", "cta": "cta.png" },
+  "layout": { "bandY": 1660, "bandH": 260, "titleY": 1694, "noteY": 1782 },
+  "camera": "none",
+  "captions": {
+    "list": { "title": "Три инструмента — один список", "note": "у сессии — модель, ветка и статус" },
+    "menu": { "title": "Продолжить в другом агенте", "note": "Claude Code, opencode и Codex — на выбор" },
+    "pick": { "title": "Выбираю модель", "note": "переписка — выпиской, каталог тот же" },
+    "new": { "title": "Переход в opencode" },
+    "continued": { "title": "Сессия уже в opencode", "note": "та же задача, тот же каталог" }
+  }
+}
