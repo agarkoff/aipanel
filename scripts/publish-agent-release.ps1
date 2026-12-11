@@ -183,6 +183,7 @@ try {
         if ($listed) { $assets = @($listed) }
         foreach ($file in @($msiPath, $sumFile)) {
             $name = Split-Path -Leaf $file
+            $localSize = (Get-Item -LiteralPath $file).Length
             foreach ($asset in $assets) {
                 if ($asset.name -eq $name) {
                     # Rbit удаляет вложение по адресу из его поля url (у него
@@ -192,9 +193,32 @@ try {
                     Invoke-RestMethod -Method Delete -Uri $deleteUrl -Headers $headers | Out-Null
                 }
             }
-            Invoke-RestMethod -Method Post -Uri "$api/releases/$($release.id)/assets?name=$([uri]::EscapeDataString($name))" `
-                -Headers $headers -Form @{ attachment = Get-Item -LiteralPath $file } | Out-Null
-            Write-Host "Gitea: приложен $name"
+
+            # Rbit сохраняет тело запроса как есть и multipart не разбирает:
+            # с -Form вложение оказывается конвертом формы. Gitea, наоборот,
+            # ждёт multipart. Поэтому сначала шлём сырые байты и сверяем
+            # размер; если сервер понял иначе — отправляем форму.
+            $uploaded = $null
+            try {
+                $bytes = [System.IO.File]::ReadAllBytes($file)
+                $uploaded = Invoke-RestMethod -Method Post `
+                    -Uri "$api/releases/$($release.id)/assets?name=$([uri]::EscapeDataString($name))" `
+                    -Headers $headers -ContentType 'application/octet-stream' -Body $bytes
+            } catch {}
+            if (-not $uploaded -or $uploaded.size -ne $localSize) {
+                if ($uploaded) {
+                    $deleteUrl = "$api/releases/$($release.id)/assets/$($uploaded.id)"
+                    if ($uploaded.PSObject.Properties['url']) { $deleteUrl = $uploaded.url }
+                    Invoke-RestMethod -Method Delete -Uri $deleteUrl -Headers $headers | Out-Null
+                }
+                $uploaded = Invoke-RestMethod -Method Post `
+                    -Uri "$api/releases/$($release.id)/assets?name=$([uri]::EscapeDataString($name))" `
+                    -Headers $headers -Form @{ attachment = Get-Item -LiteralPath $file }
+            }
+            if ($uploaded.size -ne $localSize) {
+                throw "Вложение $name загрузилось размером $($uploaded.size) вместо $localSize — сервер сохранил не файл."
+            }
+            Write-Host "Gitea: приложен $name ($localSize байт)"
         }
         $tagPage = "https://$($gitea.Host)/$($gitea.Path)/releases/tag/$tag"
         Write-Host "Gitea: $tagPage" -ForegroundColor Green
