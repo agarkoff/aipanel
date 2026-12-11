@@ -313,6 +313,9 @@ let msgNavActive = '';
 // Что сейчас собрано в списке: его элементы и место черты копии. По этой подписи
 // видно, нужно ли пересобирать строки или достаточно обновить подписи.
 let msgNavKey = '';
+// Строка у верхней кромки списка, за которую держимся, когда к началу
+// догружаются ранние сообщения.
+let navAnchor = null;
 
 // Только свои сообщения и ответы агента: вызовы инструментов и размышления —
 // не то, к чему возвращаются списком.
@@ -433,9 +436,27 @@ function buildMsgNav() {
     if (after === -1) rows.unshift(navSeparator());
     list.replaceChildren(...rows);
     list.scrollTop = at;
+    // Догрузили ранние: строку, на которой читали, держим на месте — иначе
+    // список прыгнул бы вниз на высоту добавленных сверху строк.
+    if (navAnchor) {
+      const row = [...list.children].find((r) => r.dataset.id === navAnchor.id);
+      if (row) list.scrollTop = row.offsetTop - navAnchor.at;
+      navAnchor = null;
+    }
     msgNavKey = key;
   }
   markMsgNav();
+}
+
+// Строка у верхней кромки списка и её расстояние от кромки: за неё держимся,
+// когда к началу списка догружаются ранние сообщения.
+function navTopAnchor(list) {
+  for (const row of list.children) {
+    if (row.classList.contains('msg-nav-sep')) continue;
+    const at = row.offsetTop - list.scrollTop;
+    if (at >= 0) return { id: row.dataset.id || '', at };
+  }
+  return null;
 }
 
 // Открытый список показывает, где человек сейчас: его сообщение — в поле
@@ -586,6 +607,45 @@ document.addEventListener(
     setMsgNavOpen(false);
   },
   true,
+);
+
+// Прокрутка списка к самому верху просит более ранние сообщения — так же, как
+// прокрутка ленты. Догруженные строки встают выше, а место чтения не съезжает:
+// за него отвечает navAnchor в buildMsgNav.
+const navList = $('msg-nav-list');
+
+function askOlderFromNav() {
+  const list = navList;
+  if (!msgNavOpen || list.scrollTop > 0 || !olderMore || olderPending) return;
+  navAnchor = navTopAnchor(list);
+  if (!askOlder()) navAnchor = null;
+}
+
+navList.addEventListener('scroll', askOlderFromNav, { passive: true });
+// Короткий список не прокручивается, но жест «тяну вверх» на нём всё равно
+// должен просить ранние: колесо и палец идут мимо события прокрутки.
+navList.addEventListener(
+  'wheel',
+  (e) => {
+    if (e.deltaY < 0) askOlderFromNav();
+  },
+  { passive: true },
+);
+let navTouchY = null;
+navList.addEventListener(
+  'touchstart',
+  (e) => {
+    navTouchY = e.touches[0] ? e.touches[0].clientY : null;
+  },
+  { passive: true },
+);
+navList.addEventListener(
+  'touchmove',
+  (e) => {
+    if (navTouchY === null || !e.touches[0]) return;
+    if (e.touches[0].clientY - navTouchY > 16) askOlderFromNav();
+  },
+  { passive: true },
 );
 
 function nearEnd() {

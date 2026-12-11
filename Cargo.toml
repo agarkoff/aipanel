@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/proto", "crates/server", "crates/agent"]
 
 [workspace.package]
-version = "25.25.0"
+version = "25.26.0"
 edition = "2021"
 rust-version = "1.88"
 

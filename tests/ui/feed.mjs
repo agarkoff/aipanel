@@ -1153,6 +1153,31 @@ try {
   check('закреп теперь считает и ранние', olderAfter.count.endsWith('/ 4'), olderAfter);
   check('кнопка скрылась: ранних больше нет', olderAfter.hidden, olderAfter);
 
+  // Список сообщений догружает ранние так же, как лента: жест «тяну вверх» на
+  // его верху просит следующую страницу. Короткий список не прокручивается,
+  // поэтому проверяем колесом — им ходят и на телефоне, и на компьютере.
+  const listEarly = [
+    { id: 'le1', ts: now - 199000, role: 'user', kind: 'text', text: 'Самый ранний вопрос из списка' },
+  ];
+  await evaluate(`window.__more = true; window.__olderPages = [{ items: ${JSON.stringify(listEarly)}, more: false }]`);
+  await evaluate(`document.getElementById('back').click()`);
+  await waitFor(`!document.getElementById('app').classList.contains('viewing')`);
+  await evaluate(`document.querySelector('#sessions .session').click()`);
+  if (!(await waitFor(`document.querySelectorAll('#feed .item').length === ${items.length}`))) {
+    throw new Error('сессия не открылась для проверки списка');
+  }
+  await evaluate(`document.getElementById('msg-nav-toggle').click()`);
+  await sleep(250);
+  const listRowsBefore = await evaluate(`document.getElementById('msg-nav-list').children.length`);
+  const listAskedBefore = await evaluate(`window.__older.length`);
+  await evaluate(`document.getElementById('msg-nav-list').scrollTop = 0`);
+  const listRowsGrew = await waitFor(
+    `document.getElementById('msg-nav-list').children.length > ${listRowsBefore}`,
+    4000,
+  );
+  const listAskedAfter = await evaluate(`window.__older.length`);
+  check('список у верха догружает ранние', listRowsGrew && listAskedAfter === listAskedBefore + 1, { listRowsBefore, listAskedBefore, listAskedAfter });
+
   // ------------------------------------------------------------ закреп и ранние
   // Нажатие на самый старый закреп догружает ранние сообщения до предыдущего
   // своего и везёт к нему, а не перескакивает к последнему. Страницу без своих
