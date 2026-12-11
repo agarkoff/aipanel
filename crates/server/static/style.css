@@ -3434,6 +3434,10 @@ a.git-hash:hover { color: var(--accent); }
   position: absolute;
   top: 2px;
   right: 2px;
+  /* Крестик — SVG внутри, поэтому центр кружка задаёт раскладка, а не метрики шрифта. */
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 20px;
   height: 20px;
   min-height: 0;
@@ -3442,9 +3446,6 @@ a.git-hash:hover { color: var(--accent); }
   border-radius: 50%;
   background: rgba(0, 0, 0, .55);
   color: #fff;
-  font-size: 13px;
-  line-height: 20px;
-  text-align: center;
 }
 @keyframes attach-run { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) {

@@ -1439,6 +1439,9 @@ try {
     pasteMsg,
   );
   await waitFor(`!document.querySelector('#attachments .attachment.uploading')`);
+  // Крестик на миниатюре — значок, а не символ «×»: символ в кружке стоит по
+  // метрикам шрифта и съезжает вниз.
+  checkIcons(await iconOffsets(['.composer .attachment .remove']));
   const sentBeforeImage = await evaluate(`window.__sent.length`);
   await evaluate(`document.getElementById('composer').requestSubmit()`);
   await waitFor(`window.__sent.length === ${sentBeforeImage + 1}`);

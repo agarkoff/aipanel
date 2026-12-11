@@ -575,8 +575,11 @@ function renderAttachments() {
     const img = el('img');
     img.src = entry.url;
     img.alt = entry.name;
-    const remove = el('button', 'remove', '×');
+    const remove = el('button', 'remove');
     remove.type = 'button';
+    // Крестик рисуем путями, а не символом «×»: символ стоит по метрикам шрифта
+    // и в кружке съезжает вниз на полтора пикселя (см. icon в app.core.js).
+    remove.append(icon(['M5 5l6 6', 'M11 5l-6 6']));
     remove.setAttribute('aria-label', `Убрать «${entry.name}»`);
     remove.title = 'Убрать';
     remove.addEventListener('click', (e) => {
