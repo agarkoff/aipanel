@@ -81,7 +81,8 @@ function Get-ReleaseNotes([string]$versionNumber) {
     if (-not (Test-Path -LiteralPath $notes)) { return '' }
     $majorMinor = ($versionNumber -split '\.')[0..1] -join '.'
     $text = Get-Content -LiteralPath $notes -Raw -Encoding utf8
-    $match = [regex]::Match($text, "(?ms)^## $([regex]::Escape($majorMinor)) - [^\n]*\n(.*?)(?=^## |\z)")
+    # Заголовок раздела: `## 25.18 - …`, где тире может быть любым.
+    $match = [regex]::Match($text, "(?ms)^## $([regex]::Escape($majorMinor))\s+[^\n]*\n(.*?)(?=^## |\z)")
     if ($match.Success) { return $match.Groups[1].Value.Trim() }
     return ''
 }
@@ -122,6 +123,10 @@ try {
                 if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать релиз на GitHub.' }
             }
         }
+        # Заголовок и заметки обновляем и у существующего релиза: пересборка
+        # той же версии не должна оставлять старый текст.
+        & gh release edit $tag --repo $githubRepo --title $title --notes-file $bodyFile
+        if ($LASTEXITCODE -ne 0) { throw 'Не удалось обновить текст релиза GitHub.' }
         & gh release upload $tag $msiPath $sumFile --repo $githubRepo --clobber
         if ($LASTEXITCODE -ne 0) { throw 'Не удалось приложить файлы к релизу GitHub.' }
         $url = (& gh release view $tag --repo $githubRepo --json url --jq .url).Trim()
@@ -166,7 +171,14 @@ try {
         $release = $null
         try {
             $release = Invoke-RestMethod -Uri "$api/releases/tags/$tag" -Headers $headers
-        } catch {
+        } catch {}
+        if ($release) {
+            $patch = @{ name = $title; body = $body } | ConvertTo-Json
+            try {
+                $release = Invoke-RestMethod -Method Patch -Uri "$api/releases/$($release.id)" `
+                    -Headers $headers -ContentType 'application/json' -Body $patch
+            } catch {}
+        } else {
             $payload = @{
                 tag_name         = $tag
                 name             = $title
