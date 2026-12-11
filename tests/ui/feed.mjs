@@ -562,6 +562,33 @@ try {
   // Раньше этих сообщений ничего нет — кнопки догрузки быть не должно.
   check('кнопки ранних сообщений нет, когда раньше ничего нет', layout.olderHidden, layout);
 
+  // Верх ленты — одна строка: список сообщений и своё сообщение стоят рядом
+  // над лентой. Слово «Закреплено» и его значок убраны: полоса показывает
+  // текущее своё сообщение, а не закреплённое, и подпись обещала не то.
+  // Статус сессии остаётся в шапке: он нужен и в файле, и в подагенте.
+  const bar = await evaluate(`(() => {
+    const bar = document.getElementById('feed-bar');
+    const pin = document.getElementById('pin');
+    const nav = document.getElementById('msg-nav');
+    const status = document.getElementById('status');
+    const b = bar.getBoundingClientRect();
+    const p = pin.getBoundingClientRect();
+    const n = nav.getBoundingClientRect();
+    return {
+      hidden: bar.hidden,
+      together: bar.contains(pin) && bar.contains(nav),
+      row: Math.abs(p.top - n.top) < 2 && n.bottom <= b.bottom + 1 && p.bottom <= b.bottom + 1,
+      above: b.bottom <= document.getElementById('feed').getBoundingClientRect().top + 1,
+      word: pin.textContent.includes('Закреплено'),
+      icon: Boolean(pin.querySelector('svg')),
+      statusInBar: bar.contains(status),
+      statusInHeader: Boolean(status.closest('.top')),
+    };
+  })()`);
+  check('список и своё сообщение — одна строка над лентой', !bar.hidden && bar.together && bar.row && bar.above, bar);
+  check('у своего сообщения нет слова «Закреплено» и значка', !bar.word && !bar.icon, bar);
+  check('статус сессии остался в шапке', bar.statusInHeader && !bar.statusInBar, bar);
+
   // Регрессия: общее CSS-правило `.user` (имя в шапке) сжимало свои сообщения
   // в ленте в ноль — они оставались в DOM, но были не видны.
   const mine = await evaluate(`(() => {

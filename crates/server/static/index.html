@@ -214,23 +214,14 @@
             </svg>
           </button>
         </header>
-        <!-- Закреплённое сообщение — внутри вкладки «Сессия»: полоса стоит
-             под полосой вкладок и принадлежит ленте, а не шапке приложения. -->
-        <button id="pin" class="pin" type="button" hidden title="Перейти к закреплённому сообщению; следующее нажатие ведёт к более старому">
-          <svg class="pin-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M6.2 2h3.6l-.5 4 2.2 2.4H4.5L6.7 6z"></path>
-            <path d="M8 8.4V14"></path>
-          </svg>
-          <span class="pin-body">
-            <span class="pin-title">Закреплено</span>
-            <span id="pin-preview" class="pin-preview"></span>
-          </span>
-          <span id="pin-count" class="pin-count" hidden></span>
-        </button>
-        <div class="feed-body">
-          <!-- Список сообщений: полоса в левом верхнем углу ленты, под закрепом.
-               Свёрнутая — одна строка, по наведению раскрывается вниз списком
-               своих сообщений и ответов агента; нажатие на строку везёт ленту к
+        <!-- Верх ленты — одна строка внутри вкладки «Сессия»: список сообщений
+             и текущее своё сообщение. Стоит в потоке над лентой, поэтому
+             сообщений не перекрывает; раскрытый список висит над лентой.
+             Статус сессии здесь не живёт: он нужен и в файле, и в подагенте,
+             поэтому остаётся в шапке. -->
+        <div id="feed-bar" class="feed-bar" hidden>
+          <!-- Список сообщений: по наведению раскрывается вниз списком своих
+               сообщений и ответов агента; нажатие на строку везёт ленту к
                сообщению. Кнопка справа держит список открытым. -->
           <nav id="msg-nav" class="msg-nav" aria-label="Список сообщений" hidden>
             <div class="msg-nav-head">
@@ -252,6 +243,14 @@
             </div>
             <div id="msg-nav-list" class="msg-nav-list"></div>
           </nav>
+          <!-- Своё сообщение у верхней кромки ленты: видно, пока читаешь ответ.
+               Нажатие ведёт к нему, следующее — к более старому. -->
+          <button id="pin" class="pin" type="button" hidden title="Перейти к своему сообщению; следующее нажатие ведёт к более старому">
+            <span id="pin-preview" class="pin-preview"></span>
+            <span id="pin-count" class="pin-count" hidden></span>
+          </button>
+        </div>
+        <div class="feed-body">
           <div id="feed" class="feed">
             <button id="older" class="older" type="button" hidden>Загрузить ранние сообщения</button>
           </div>

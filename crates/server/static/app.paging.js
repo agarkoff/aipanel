@@ -182,6 +182,12 @@ function renderPin(list) {
   count.textContent = `${pinIdx + 1} / ${list.length}`;
 }
 
+// Полоса нужна, только когда в ней есть что показать: список сообщений или
+// своё сообщение. Иначе это пустая строка, отнимающая у ленты высоту.
+function syncFeedBar() {
+  $('feed-bar').hidden = $('pin').hidden && $('msg-nav').hidden;
+}
+
 // Лента изменилась: новое своё сообщение снова становится закрепом, а если
 // закреплённое пропало (сообщение ушло из очереди), индекс подтягиваем к концу.
 function syncPin() {
@@ -198,6 +204,7 @@ function syncPin() {
   if (pinIdx < 0 || pinIdx >= list.length) pinIdx = list.length - 1;
   $('pin').hidden = false;
   renderPin(list);
+  syncFeedBar();
 }
 
 function resetPin() {
@@ -213,6 +220,7 @@ function resetPin() {
   pinNewestId = '';
   pinOlderFrom = null;
   pinOlderPages = 0;
+  syncFeedBar();
 }
 
 function clearFlash() {
@@ -482,6 +490,7 @@ function syncMessageNav() {
   const count = navMessages().length;
   $('msg-nav').hidden = count === 0;
   $('msg-nav-count').textContent = count ? String(count) : '';
+  syncFeedBar();
   if (!count) {
     msgNavActive = '';
     if (msgNavOpen) setMsgNavOpen(false);

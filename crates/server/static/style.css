@@ -1091,53 +1091,70 @@ body.list-resizing { cursor: col-resize; user-select: none; }
 .badge.waiting { border-color: var(--wait); color: var(--wait); }
 .badge.limit { border-color: var(--limit); color: var(--limit); }
 
-/* Закреплённое сообщение: полоса внутри вкладки «Сессия», под полосой вкладок;
-   нажатие ведёт к нему в ленте. */
-.pin {
+/* Верх ленты: одна строка — список сообщений и своё сообщение у верхней
+   кромки. Стоит в потоке над лентой, поэтому сообщений не перекрывает;
+   раскрытый список висит над лентой и её ширины не отнимает.
+   Статус сессии сюда не переезжает: он нужен и в файле, и в подагенте,
+   поэтому остаётся в шапке приложения. */
+.feed-bar {
+  position: relative;
+  z-index: 2;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 16px;
-  border: 0;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 10px 0 4px;
   border-bottom: 1px solid var(--line);
-  border-radius: 0;
   background: var(--panel);
+}
+.feed-bar[hidden] { display: none; }
+/* Своё сообщение: текст обрезается, счётчик стоит справа. Значка и подписи
+   нет нарочно: это не закреплённое сообщение, а просто своё у кромки ленты —
+   подпись про закреп обещала бы то, чего лента не делает. */
+.pin {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
   color: var(--muted);
   text-align: left;
 }
 .pin:hover { background: var(--bg); }
-.pin-icon { flex: none; color: var(--accent); }
-.pin-body { display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; }
-.pin-title { flex: none; color: var(--accent); font-size: 12px; font-weight: 600; }
-.pin-preview { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+/* Список и своё сообщение — два разных действия в одной строке: тонкая черта
+   между ними говорит, где кончается одно и начинается другое. Без списка
+   (одни ответы агента) черты нет. */
+.feed-bar .msg-nav:not([hidden]) + .pin {
+  border-left: 1px solid var(--line);
+  border-radius: 0 7px 7px 0;
+  padding-left: 12px;
+}
+.pin-preview { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
 .pin-count { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
 
-/* Список сообщений: одна строка в левом верхнем углу ленты, под закрепом. По
-   наведению под ней раскрывается выпадающий список своих сообщений и ответов
-   агента. Свёрнутая полоса стоит в потоке — своей строкой над лентой, поэтому
-   сообщений не перекрывает; список висит над лентой и её ширину не отнимает. */
-.feed-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.feed-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .feed-body > .feed { min-width: 0; }
+
+/* Список сообщений — первая кнопка полосы. Свёрнутый занимает одну строку,
+   по наведению под полосой раскрывается списком своих сообщений и ответов
+   агента. */
 .msg-nav {
   position: relative;
-  z-index: 2;
+  z-index: 3;
   flex: none;
-  align-self: flex-start;
-  /* Значок полосы встаёт на одну вертикаль со значками закрепа и шапки. */
-  margin: 6px 0 0 6px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--panel);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, .06);
 }
 .msg-nav[hidden] { display: none; }
-.msg-nav-head { display: flex; align-items: center; gap: 2px; padding: 2px 3px 2px 4px; }
+.msg-nav-head { display: flex; align-items: center; gap: 2px; }
 .msg-nav-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  height: 28px;
   padding: 4px 6px;
   border: 0;
   border-radius: 6px;
@@ -1801,10 +1818,10 @@ body.files-resizing { cursor: col-resize; user-select: none; }
    и без правила пустая заняла бы половину высоты — файл и дифф показывались
    бы половинной высоты, с пустотой сверху. */
 .feed-wrap.file-open .feed-body { display: none; }
+.feed-wrap.file-open .feed-bar { display: none; }
 .feed-wrap.file-open .to-end { display: none; }
-.app.file-open .pin { display: none; }
-/* Панель выехала поверх ленты: закреп сообщения ведёт в скрытую ленту. */
-.app.files-cover .pin { display: none; }
+/* Панель выехала поверх ленты: своё сообщение вело бы в скрытую ленту. */
+.app.files-cover .feed-bar { display: none; }
 @media (min-width: 1200px) {
   .feed-wrap.files-pinned { flex-direction: row; }
   .feed-wrap.files-pinned .feed-main { min-width: 0; }
@@ -3894,9 +3911,10 @@ button .icon { display: none; }
   .composer button { font-size: 22px; font-weight: 600; }
 
   .feed { padding: 12px 12px 16px 26px; gap: 10px; }
-  /* На узком экране у закрепа остаются значок, текст сообщения и счётчик. */
-  .pin { padding: 7px 12px; }
-  .pin-title { display: none; }
+  /* Верх ленты — одна строка, по ней ходят пальцем: ниже 44 пикселей не делаем. */
+  .feed-bar { min-height: 44px; padding: 0 6px 0 2px; gap: 2px; }
+  .feed-bar .msg-nav-toggle { height: 40px; }
+  .pin { padding: 8px 6px; }
   .pin-preview { font-size: 14px; }
   .to-end { right: 14px; bottom: 12px; width: 44px; height: 44px; }
   .prompts { padding: 8px 12px; max-height: 45dvh; gap: 6px; }
