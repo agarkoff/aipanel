@@ -249,12 +249,12 @@ function setScheduleMenu(open) {
   }
 }
 
-// Что мешает отложить: картинки живут на сервере до отправки и в файл агента не
-// попадают, а пустое сообщение откладывать незачем.
+// Что мешает отложить: пустое сообщение откладывать незачем. Картинки можно:
+// при откладывании они, как и при обычной отправке, сначала сохраняются в
+// каталог проекта, а в сообщение попадают их пути — дальше это обычный текст.
 function scheduleBlocked() {
   if (!selected) return 'Сессия не открыта.';
-  if (pendingImages.length) return 'Отложить можно только текст: картинки отправляются сразу.';
-  if (!$('text').value.trim()) return 'Напишите сообщение, чтобы отложить его.';
+  if (!$('text').value.trim() && !pendingImages.length) return 'Напишите сообщение, чтобы отложить его.';
   return '';
 }
 
@@ -272,13 +272,33 @@ function openScheduleDialog() {
   }
   const at = Date.now() + 60 * 60 * 1000;
   $('schedule-at').value = scheduleInputValue(Math.ceil(at / 300_000) * 300_000);
-  $('schedule-preview').textContent = firstLine($('text').value) || 'Сообщение';
+  const text = $('text').value.trim();
+  $('schedule-preview').textContent = text ? firstLine(text) : 'Сообщение с картинками';
   $('schedule-hint').textContent = '';
   $('schedule-dialog').showModal();
 }
 
+// Убирает из поля только те картинки, которые ушли в отложку: если человек
+// успел вставить новую, пока шёл ответ агента, её трогать нельзя.
+function forgetScheduledImages(entries) {
+  if (!entries.length) return;
+  const keep = [];
+  for (const entry of pendingImages) {
+    if (entries.includes(entry)) {
+      URL.revokeObjectURL(entry.url);
+      continue;
+    }
+    keep.push(entry);
+  }
+  pendingImages = keep;
+  renderAttachments();
+}
+
 // Добавляет отложку. Время проверяет диалог, «после конца хода» его не требует.
-function addScheduled(kind, at) {
+// Картинки до отправки живут на сервере в памяти, поэтому сначала сохраняем их
+// в проект — так же, как при обычной отправке, — и откладываем уже пути к ним.
+async function addScheduled(kind, at) {
+  if (imageSending) return;
   const blocked = scheduleBlocked();
   if (blocked) {
     setHint(blocked, true);
@@ -286,14 +306,40 @@ function addScheduled(kind, at) {
   }
   const cur = scheduleCurrent();
   if (!cur) return;
+  const agent = cur.agent;
+  const session = cur.session;
+  const images = pendingImages.slice();
+  let paths = [];
+  if (images.length) {
+    imageSending = true;
+    const wasDisabled = $('send').disabled;
+    $('send').disabled = true;
+    try {
+      paths = await saveImagesForSend(agent, session);
+    } catch (err) {
+      setHint(err.message || 'Картинки не сохранились.', true);
+      return;
+    } finally {
+      imageSending = false;
+      $('send').disabled = wasDisabled;
+      updateSendButton();
+    }
+    if (!selected || selected.agent !== agent || selected.session !== session) {
+      setHint('Картинки сохранены в проект, но открыта другая сессия — сообщение не отложено.', true);
+      return;
+    }
+  }
+  // Текст читаем после сохранения картинок: пока шла передача, его могли
+  // дополнить, и терять напечатанное нельзя.
   const text = $('text').value;
+  const outgoing = composeOutgoing(text, paths);
   const id = String(++cmdSeq);
   const msg = {
     t: 'schedule_add',
     id,
-    agent: cur.agent,
-    session: cur.session,
-    text,
+    agent,
+    session,
+    text: outgoing,
     kind,
   };
   if (kind === 'time') msg.at = at;
@@ -303,9 +349,10 @@ function addScheduled(kind, at) {
   }
   rememberScheduleReq(id, {
     kind: 'add',
-    agent: cur.agent,
-    session: cur.session,
+    agent,
+    session,
     text,
+    images,
     afterTurn: kind === 'turn',
   });
   setHint(kind === 'turn' ? 'Уйдёт после конца хода.' : 'Откладываю…');
@@ -329,19 +376,19 @@ function onScheduleResult(msg) {
   }
   // Поле очищаем, только если это всё ещё та сессия и тот же текст: пока шёл
   // ответ, человек мог уйти в другую или продолжить печатать.
-  if (
-    selected
-    && selected.agent === req.agent
-    && selected.session === req.session
-    && $('text').value === req.text
-  ) {
-    $('text').value = '';
-    resetHistoryNav();
-    autoGrow();
-    updateSendButton();
-    // Отправленный текст черновиком больше не считается — как при обычной отправке.
-    saveDraft();
-    flushDraft();
+  if (selected && selected.agent === req.agent && selected.session === req.session) {
+    if ($('text').value === req.text) {
+      $('text').value = '';
+      resetHistoryNav();
+      autoGrow();
+      updateSendButton();
+      // Отправленный текст черновиком больше не считается — как при обычной отправке.
+      saveDraft();
+      flushDraft();
+    }
+    // Картинки, которые ушли в отложку, из поля убираем: они уже в проекте, а
+    // повторно в следующем сообщении не нужны.
+    forgetScheduledImages(req.images || []);
   }
   setHint(req.afterTurn ? 'Отложено: уйдёт после конца хода.' : 'Сообщение отложено.');
 }
@@ -354,7 +401,7 @@ $('scheduled-back').addEventListener('click', closeScheduled);
 $('send-later').addEventListener('click', openScheduleDialog);
 $('send-after-turn').addEventListener('click', () => {
   setScheduleMenu(false);
-  addScheduled('turn', 0);
+  addScheduled('turn', 0).catch((err) => setHint(err.message || 'Не удалось отложить.', true));
 });
 
 // Правая кнопка на кнопке отправки — меню, как в Telegram. На телефоне то же
@@ -430,7 +477,7 @@ $('schedule-form').addEventListener('submit', (e) => {
     return;
   }
   $('schedule-dialog').close();
-  addScheduled('time', at);
+  addScheduled('time', at).catch((err) => setHint(err.message || 'Не удалось отложить.', true));
 });
 $('schedule-cancel').addEventListener('click', () => $('schedule-dialog').close());
 

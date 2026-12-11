@@ -91,6 +91,9 @@ const stub = `
             items: [{ id: 's1', session: msg.session, text: msg.text, after_turn: msg.kind === 'turn', at: msg.at || 0, created: Date.now(), error: '' }],
           });
         }, 0);
+      } else if (msg.t === 'attach_staged') {
+        window.__staged = msg;
+        setTimeout(() => this.emit({ t: 'attached', id: msg.id, path: '.aipanel-uploads/pic.png' }), 0);
       } else if (msg.t === 'schedule_now' || msg.t === 'schedule_delete') {
         setTimeout(() => this.emit({ t: 'result', id: msg.id, ok: true }), 0);
       } else if (msg.t === 'send') {
@@ -321,6 +324,42 @@ await waitFor(`window.__sent.filter((m) => m.t === 'schedule_add' && m.kind === 
 const timeAdd = await evaluate(`window.__sent.find((m) => m.t === 'schedule_add' && m.kind === 'time')`);
 check('выбор времени ушёл с at', timeAdd.at === at && timeAdd.text === 'Позже', { sent: timeAdd, at });
 check('диалог закрылся', await evaluate(`!document.getElementById('schedule-dialog').open`));
+
+// Картинка из буфера до отправки живёт на сервере в памяти. При откладывании
+// она, как и при обычной отправке, сначала сохраняется в проект, а отложка
+// получает путь к файлу — поэтому картинки тоже можно откладывать.
+await evaluate(`(() => {
+  pendingImages.push({
+    name: 'pic.png',
+    url: URL.createObjectURL(new Blob(['x'], { type: 'image/png' })),
+    staged: 'st1',
+    path: '',
+    removed: false,
+    ready: Promise.resolve('st1'),
+  });
+  renderAttachments();
+  const t = document.getElementById('text');
+  t.value = 'С картинкой';
+  t.dispatchEvent(new Event('input', { bubbles: true }));
+})()`);
+await evaluate(`document.getElementById('send').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+await evaluate(`document.getElementById('send-later').click()`);
+await evaluate(`(() => {
+  const input = document.getElementById('schedule-at');
+  const d = new Date(Date.now() + 3 * 3600000);
+  const p = (n) => String(n).padStart(2, '0');
+  input.value = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+  document.getElementById('schedule-form').requestSubmit();
+})()`);
+await waitFor(`window.__sent.some((m) => m.t === 'attach_staged') && window.__sent.filter((m) => m.t === 'schedule_add' && m.text.includes('pic.png')).length === 1`);
+const imageAdd = await evaluate(`window.__sent.find((m) => m.t === 'schedule_add' && m.text.includes('pic.png'))`);
+check(
+  'картинка сохранена в проект, отложка несёт путь',
+  imageAdd.text === 'С картинкой\n\n.aipanel-uploads/pic.png',
+  imageAdd,
+);
+await waitFor(`pendingImages.length === 0`);
+check('миниатюра убрана из поля после откладывания', await evaluate(`document.getElementById('attachments').hidden`));
 
 // Долгое нажатие открывает меню и не отправляет сообщение.
 await evaluate(`document.getElementById('send-menu').hidden = true`);
