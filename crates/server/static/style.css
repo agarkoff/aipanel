@@ -1227,6 +1227,43 @@ body.list-resizing { cursor: col-resize; user-select: none; }
    отметка у ленты. Разрядность не пляшет при прокрутке. */
 .msg-nav-when { flex: none; margin-left: 8px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .msg-nav-empty { padding: 6px; color: var(--muted); font-size: 12px; }
+/* Догрузка ранних в списке: строка ожидания с кружком, пока агент отвечает. */
+.msg-nav-loading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 6px 6px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  /* Строка ожидания въезжает, а не толкает список рывком. */
+  animation: nav-load-in .16s ease-out;
+}
+@keyframes nav-load-in {
+  from { max-height: 0; padding-top: 0; padding-bottom: 0; opacity: 0; }
+  to { max-height: 40px; opacity: 1; }
+}
+.msg-nav-spinner {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: nav-spin .8s linear infinite;
+}
+@keyframes nav-spin { to { transform: rotate(360deg); } }
+/* Догруженная строка появляется мягко: она встаёт над прочитанным, и без
+   анимации список выглядел бы дёрнувшимся. */
+.msg-nav-new { animation: nav-row-in .2s ease-out; }
+@keyframes nav-row-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-nav-new { animation: none; }
+  .msg-nav-spinner { animation-duration: 2s; }
+}
 /* Черта копии в списке: то же место, где в ленте кончилась скопированная
    история. Тонкая линия с подписью, чтобы не читалась как ещё одна строка. */
 .msg-nav-sep {

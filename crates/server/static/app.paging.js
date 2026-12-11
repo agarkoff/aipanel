@@ -21,6 +21,8 @@ function updateOlder() {
   olderBtn.hidden = !olderMore || !nodes.size;
   olderBtn.disabled = olderPending;
   olderBtn.textContent = olderPending ? 'Загрузка…' : 'Загрузить ранние сообщения';
+  // Ждём ранние — в открытом списке наверху крутится строка ожидания.
+  setNavLoading(olderPending);
 }
 
 function resetOlder() {
@@ -80,8 +82,7 @@ function applyOlder(msg) {
   }
   olderMore = msg.more !== false;
   msg.items = (msg.items || []).map(plainItem);
-  cachePrepend('', msg.items || []);
-  mountOlder();
+  cachePrepend('', msg.items || []);  mountOlder();
   const feed = $('feed');
   const pinned = myMessages()[pinIdx] || null;
   // Держимся за первый элемент ленты: после вставки выше он же должен остаться
@@ -123,6 +124,9 @@ function applyOlder(msg) {
   syncPin();
   syncForkLine();
   syncMessageNav();
+  // Открытый список показывает догруженное сразу, не дожидаясь паузы: строки
+  // появляются с короткой анимацией, а не «прыгают» через четверть секунды.
+  if (msgNavOpen) buildMsgNav();
   updateToEnd();
   // Продолжение нажатия на самый старый закреп: догруженное могло принести
   // предыдущее своё сообщение.
@@ -313,9 +317,6 @@ let msgNavActive = '';
 // Что сейчас собрано в списке: его элементы и место черты копии. По этой подписи
 // видно, нужно ли пересобирать строки или достаточно обновить подписи.
 let msgNavKey = '';
-// Строка у верхней кромки списка, за которую держимся, когда к началу
-// догружаются ранние сообщения.
-let navAnchor = null;
 
 // Только свои сообщения и ответы агента: вызовы инструментов и размышления —
 // не то, к чему возвращаются списком.
@@ -396,6 +397,21 @@ function navSeparator() {
   return sep;
 }
 
+// Строка ожидания в открытом списке: догрузка ранних — это запрос агенту, и
+// без неё список молчал бы до ответа.
+function setNavLoading(on) {
+  const list = $('msg-nav-list');
+  if (!list) return;
+  const here = list.querySelector('.msg-nav-loading');
+  if (on && !here) {
+    const row = el('div', 'msg-nav-loading');
+    row.append(el('span', 'msg-nav-spinner'), el('span', '', 'Загрузка…'));
+    list.prepend(row);
+  } else if (!on && here) {
+    here.remove();
+  }
+}
+
 function buildMsgNav() {
   clearTimeout(msgNavTimer);
   msgNavTimer = null;
@@ -417,7 +433,7 @@ function buildMsgNav() {
     // месте, иначе прокрутка списка под мышью сбивалась бы на каждом куске.
     let i = 0;
     for (const row of list.children) {
-      if (row.classList.contains('msg-nav-sep')) continue;
+      if (row.classList.contains('msg-nav-sep') || row.classList.contains('msg-nav-loading')) continue;
       const text = messageText(items[i]);
       const span = row.querySelector('.msg-nav-text');
       if (span && span.textContent !== (text || '…')) span.textContent = text || '…';
@@ -428,35 +444,27 @@ function buildMsgNav() {
     }
   } else {
     const at = list.scrollTop;
+    const prev = new Set();
+    for (const row of list.children) if (row.dataset.id) prev.add(row.dataset.id);
     const rows = [];
     items.forEach((node, i) => {
       rows.push(navRow(node));
       if (i === after) rows.push(navSeparator());
     });
     if (after === -1) rows.unshift(navSeparator());
-    list.replaceChildren(...rows);
-    list.scrollTop = at;
-    // Догрузили ранние: строку, на которой читали, держим на месте — иначе
-    // список прыгнул бы вниз на высоту добавленных сверху строк.
-    if (navAnchor) {
-      const row = [...list.children].find((r) => r.dataset.id === navAnchor.id);
-      if (row) list.scrollTop = row.offsetTop - navAnchor.at;
-      navAnchor = null;
+    // Догруженные ранние встают над прочитанным: без анимации это выглядело
+    // как рывок списка, поэтому новые строки появляются мягко.
+    if (prev.size) {
+      for (const row of rows) {
+        if (row.dataset.id && !prev.has(row.dataset.id)) row.classList.add('msg-nav-new');
+      }
     }
+    list.replaceChildren(...rows);
+    setNavLoading(olderPending);
+    list.scrollTop = at;
     msgNavKey = key;
   }
   markMsgNav();
-}
-
-// Строка у верхней кромки списка и её расстояние от кромки: за неё держимся,
-// когда к началу списка догружаются ранние сообщения.
-function navTopAnchor(list) {
-  for (const row of list.children) {
-    if (row.classList.contains('msg-nav-sep')) continue;
-    const at = row.offsetTop - list.scrollTop;
-    if (at >= 0) return { id: row.dataset.id || '', at };
-  }
-  return null;
 }
 
 // Открытый список показывает, где человек сейчас: его сообщение — в поле
@@ -617,8 +625,7 @@ const navList = $('msg-nav-list');
 function askOlderFromNav() {
   const list = navList;
   if (!msgNavOpen || list.scrollTop > 0 || !olderMore || olderPending) return;
-  navAnchor = navTopAnchor(list);
-  if (!askOlder()) navAnchor = null;
+  askOlder();
 }
 
 navList.addEventListener('scroll', askOlderFromNav, { passive: true });

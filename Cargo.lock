@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "aipanel-agent"
-version = "25.26.0"
+version = "25.27.0"
 dependencies = [
  "aipanel-proto",
  "encoding_rs",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "aipanel-proto"
-version = "25.26.0"
+version = "25.27.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "aipanel-server"
-version = "25.26.0"
+version = "25.27.0"
 dependencies = [
  "aes-gcm",
  "aipanel-proto",

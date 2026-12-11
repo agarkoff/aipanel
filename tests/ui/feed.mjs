@@ -221,7 +221,7 @@ const stub = `
         window.__older.push(msg);
         // Страницы задаёт тест: пустой список — ранних сообщений не осталось.
         const page = window.__olderPages.length ? window.__olderPages.shift() : { items: [], more: false };
-        setTimeout(() => this.emit({ t: 'older', agent: msg.agent, session: msg.session, items: page.items, more: page.more }), 0);
+        setTimeout(() => this.emit({ t: 'older', agent: msg.agent, session: msg.session, items: page.items, more: page.more }), window.__olderDelay || 0);
       } else if (msg.t === 'watch_sub' || msg.t === 'unwatch_sub') {
         // Ленту подагента тест присылает сам: здесь только запоминаем подписку.
         window.__subWatched.push(msg);
@@ -1152,31 +1152,6 @@ try {
   check('читаемое место не съехало', Math.abs(movedTop - keepTop) <= 2, { keepTop, movedTop });
   check('закреп теперь считает и ранние', olderAfter.count.endsWith('/ 4'), olderAfter);
   check('кнопка скрылась: ранних больше нет', olderAfter.hidden, olderAfter);
-
-  // Список сообщений догружает ранние так же, как лента: жест «тяну вверх» на
-  // его верху просит следующую страницу. Короткий список не прокручивается,
-  // поэтому проверяем колесом — им ходят и на телефоне, и на компьютере.
-  const listEarly = [
-    { id: 'le1', ts: now - 199000, role: 'user', kind: 'text', text: 'Самый ранний вопрос из списка' },
-  ];
-  await evaluate(`window.__more = true; window.__olderPages = [{ items: ${JSON.stringify(listEarly)}, more: false }]`);
-  await evaluate(`document.getElementById('back').click()`);
-  await waitFor(`!document.getElementById('app').classList.contains('viewing')`);
-  await evaluate(`document.querySelector('#sessions .session').click()`);
-  if (!(await waitFor(`document.querySelectorAll('#feed .item').length === ${items.length}`))) {
-    throw new Error('сессия не открылась для проверки списка');
-  }
-  await evaluate(`document.getElementById('msg-nav-toggle').click()`);
-  await sleep(250);
-  const listRowsBefore = await evaluate(`document.getElementById('msg-nav-list').children.length`);
-  const listAskedBefore = await evaluate(`window.__older.length`);
-  await evaluate(`document.getElementById('msg-nav-list').scrollTop = 0`);
-  const listRowsGrew = await waitFor(
-    `document.getElementById('msg-nav-list').children.length > ${listRowsBefore}`,
-    4000,
-  );
-  const listAskedAfter = await evaluate(`window.__older.length`);
-  check('список у верха догружает ранние', listRowsGrew && listAskedAfter === listAskedBefore + 1, { listRowsBefore, listAskedBefore, listAskedAfter });
 
   // ------------------------------------------------------------ закреп и ранние
   // Нажатие на самый старый закреп догружает ранние сообщения до предыдущего
@@ -3679,6 +3654,42 @@ try {
     !turnScroll.middle.followEnd && !turnScroll.middleAfter.followEnd &&
       Math.abs(turnScroll.middleAfter.top - turnScroll.middle.top) <= 1,
     turnScroll);
+
+  // Список сообщений догружает ранние так же, как лента: жест вверх на его
+  // верху просит следующую страницу. Пока агент отвечает, в списке видно
+  // ожидание, а догруженные строки появляются мягко, не рывком.
+  await send('Page.navigate', { url: pageUrl });
+  if (!(await waitFor(`document.querySelectorAll('#sessions .session').length === 1`))) {
+    throw new Error('сессия не появилась для проверки списка');
+  }
+  await evaluate(`window.__more = true; window.__olderDelay = 350; window.__olderPages = [{
+    items: [{ id: 'le1', ts: Date.now() - 199000, role: 'user', kind: 'text', text: 'Самый ранний вопрос из списка' }],
+    more: false,
+  }]`);
+  await evaluate(`document.querySelector('#sessions .session').click()`);
+  if (!(await waitFor(`document.querySelectorAll('#feed .item').length === ${items.length}`))) {
+    throw new Error('лента не заполнилась для проверки списка');
+  }
+  await evaluate(`document.getElementById('msg-nav-toggle').click()`);
+  await sleep(250);
+  const listAskedBefore = await evaluate(`window.__older.length`);
+  await evaluate(`document.getElementById('msg-nav-list').scrollTop = 0`);
+  const listSpinner = await waitFor(`Boolean(document.querySelector('#msg-nav-list .msg-nav-loading'))`, 2000);
+  const listRowSeen = await waitFor(
+    `Boolean(document.querySelector('#msg-nav-list .msg-nav-row[data-id="le1"]'))`,
+    4000,
+  );
+  const listAskedAfter = await evaluate(`window.__older.length`);
+  const listLook = await evaluate(`(() => {
+    const row = document.querySelector('#msg-nav-list .msg-nav-row[data-id="le1"]');
+    return {
+      spinner: !document.querySelector('#msg-nav-list .msg-nav-loading'),
+      animated: Boolean(row && row.classList.contains('msg-nav-new')),
+    };
+  })()`);
+  check('список у верха догружает ранние', listRowSeen && listAskedAfter === listAskedBefore + 1, { listAskedBefore, listAskedAfter });
+  check('во время догрузки в списке видно ожидание', listSpinner && listLook.spinner, { listSpinner, listLook });
+  check('догруженная строка появляется с анимацией', listLook.animated, listLook);
 
   // Телефон: первый тап по списку открывает его, а не только второй. Кнопка
   // получает фокус, focusin открывал список, а следом клик закрывал — со
