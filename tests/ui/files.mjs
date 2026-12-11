@@ -725,7 +725,13 @@ try {
       nums: lines.map((l) => l.querySelector('.code-num').textContent.trim()),
       text: lines.map((l) => l.querySelector('.code-text').textContent).join('\\n'),
       highlighted: Boolean(document.querySelector('#file-body .hl-k')),
-      feedHidden: getComputedStyle(document.getElementById('feed')).display === 'none',
+      feedHidden: document.getElementById('feed').getClientRects().length === 0,
+      // Файл занимает всю высоту под вкладками: скрытая лента не оставляет
+      // после себя пустое место сверху на половину окна.
+      viewTop: Math.round(view.getBoundingClientRect().top),
+      headBottom: Math.round(document.getElementById('file-head').getBoundingClientRect().bottom),
+      wrapBottom: Math.round(document.querySelector('.feed-wrap').getBoundingClientRect().bottom),
+      viewBottom: Math.round(view.getBoundingClientRect().bottom),
       dockHidden: document.getElementById('files-view').hidden,
       composerHidden: document.getElementById('composer').hidden,
     };
@@ -736,6 +742,11 @@ try {
   check('текст файла на месте', tab.text === 'fn main() {\n    println!("hi");\n}\n', tab.text);
   check('ключевые слова подсвечены', tab.highlighted);
   check('лента уступила место файлу', tab.feedHidden);
+  check(
+    'файл занимает всю высоту под вкладками',
+    tab.viewTop - tab.headBottom <= 1 && tab.wrapBottom - tab.viewBottom <= 1,
+    tab,
+  );
   check('выезжающая панель убралась, когда файл открыли', tab.dockHidden);
   // Из диффа копируют строки и спрашивают о них в чате: поле ввода остаётся.
   check('поле ввода не пропало на вкладке файла', tab.composerHidden === false, tab);

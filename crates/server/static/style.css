@@ -1791,9 +1791,11 @@ body.files-resizing { cursor: col-resize; user-select: none; }
 .diff-side .code-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* Открытый файл занимает место ленты, а закреплённая панель остаётся
-   колонкой справа: лента скрыта, вкладки и дерево делят ширину. */
-.feed-wrap.file-open #feed { display: none; }
-.feed-wrap.file-open .msg-nav { display: none; }
+   колонкой справа: лента скрыта, вкладки и дерево делят ширину.
+   Скрывать нужно обёртку ленты, а не саму ленту: обёртка тянется (`flex: 1`),
+   и без правила пустая заняла бы половину высоты — файл и дифф показывались
+   бы половинной высоты, с пустотой сверху. */
+.feed-wrap.file-open .feed-body { display: none; }
 .feed-wrap.file-open .to-end { display: none; }
 .app.file-open .pin { display: none; }
 /* Панель выехала поверх ленты: закреп сообщения ведёт в скрытую ленту. */
