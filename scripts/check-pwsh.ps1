@@ -49,8 +49,8 @@
 Код возврата: 0 — чисто, 1 — нарушения, 2 — не удалось прочитать дерево git.
 
 .PARAMETER Path
-Проверить только эти файлы или каталоги (по умолчанию — всё дерево). Без git
-(другой проект, каталог скриптов) — обязателен.
+Проверить только эти файлы или каталоги (по умолчанию — всё дерево репозитория,
+а вне git — текущий каталог).
 
 .PARAMETER Command
 Проверить одну строку-команду, как её набрали бы в консоли (правила 1, 3–5;
@@ -375,18 +375,22 @@ if ($Command) {
 
 # Гит, запустивший скрипт из хука, оставляет в окружении GIT_DIR и
 # GIT_WORK_TREE; с ними `-C` считает деревом каталог скрипта, а не репозиторий.
-# Корень ищем по каталогу скрипта, без подсказок окружения.
+# Подсказки окружения убираем.
 foreach ($v in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY') {
   Remove-Item "Env:$v" -ErrorAction SilentlyContinue
 }
+# Корень — у текущего каталога. Каталог скрипта для этого не годится: гейт
+# бывает системным инструментом (`~/.local/bin/check-pwsh.ps1`), и тогда его
+# каталог — не проект, а домашний репозиторий. Из хука git всё равно запускает
+# из корня, а вручную скрипт зовут из проекта, который проверяют.
 $root = $null
 if (Get-Command git -ErrorAction SilentlyContinue) {
-  $top = & git -C $PSScriptRoot rev-parse --show-toplevel 2>$null
+  $top = & git -C (Get-Location).Path rev-parse --show-toplevel 2>$null
   if ($top) { $root = ($top | Select-Object -First 1).Trim() }
 }
 
 # Гейт переносится в другой проект как есть, поэтому работает и без git: тогда
-# проверяется то, что указали в -Path.
+# проверяется то, что указали в -Path, а без -Path — текущий каталог.
 $base = if ($root) { $root } else { (Get-Location).Path }
 $wanted = @()
 foreach ($p in $Path) {
@@ -423,6 +427,7 @@ function Add-FromDisk([string]$wanted) {
   foreach ($f in @(Get-ChildItem -LiteralPath $wanted -Recurse -File -ErrorAction SilentlyContinue)) {
     if ([System.IO.Path]::GetExtension($f.Name).ToLowerInvariant() -notin $exts) { continue }
     $full = $f.FullName.Replace('\', '/')
+    if ($full -match '(^|/)(target[^/]*|node_modules|\.git)/') { continue }
     $name = if ($full.StartsWith("$cwd/")) { $full.Substring($cwd.Length + 1) } else { $full }
     Add-File $full $name
   }
@@ -445,8 +450,9 @@ if ($wanted.Count -gt 0) {
     Add-File (Join-Path $root $rel) $rel
   }
 } else {
-  Write-Host 'Не удалось определить корень репозитория (git не отвечает): укажите -Path.'
-  exit 2
+  # Ни git, ни -Path: проверяем текущий каталог. Гейт — системный инструмент, и
+  # в простом каталоге скриптов он должен работать без всякой подготовки.
+  Add-FromDisk (Get-Location).Path
 }
 
 if ($files.Count -eq 0) {
