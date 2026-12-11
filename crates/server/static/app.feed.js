@@ -134,6 +134,9 @@ function renderHeader() {
     titleEl.tabIndex = -1;
     $('subtitle').textContent = '';
     $('subtitle').removeAttribute('title');
+    $('sync').hidden = true;
+    $('sync').replaceChildren();
+    gitSyncSig = '';
     $('sm-total').hidden = true;
     $('session-id').hidden = true;
     $('copy-id').hidden = true;
@@ -158,7 +161,12 @@ function renderHeader() {
     titleEl.tabIndex = 0;
   }
   $('subtitle').textContent = `${agent.name} · ${session.tool} · ${placeFull(session)}`;
-  $('subtitle').title = placeHint(session);
+  // Подсказка шапки дополняется расхождением с remote: по ней видно, с чем
+  // сравнивают стрелки и когда смотрели.
+  $('subtitle').title = [placeHint(session), gitSyncHint(session.repo)]
+    .filter(Boolean)
+    .join('\n');
+  renderGitSync();
   renderTotal(session);
   $('session-id').hidden = false;
   $('session-id').textContent = sessionId(session.key);

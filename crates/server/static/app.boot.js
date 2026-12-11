@@ -425,6 +425,8 @@ function onMessage(msg) {
     onCommit(msg);
   } else if (msg.t === 'cherry_pick') {
     onCherryPick(msg);
+  } else if (msg.t === 'git_sync') {
+    onGitSync(msg);
   } else if (msg.t === 'commit_diff') {
     onCommitDiff(msg);
   } else if (msg.t === 'terminal') {
@@ -473,7 +475,9 @@ function onMessage(msg) {
               if (!onCommitDiffError(msg.id, msg.error)) {
                 if (!onCommitFileError(msg.id, msg.error)) {
                   if (!onDefinitionError(msg.id, msg.error)) {
-                    if (!onCherryPickError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+                    if (!onCherryPickError(msg.id, msg.error)) {
+                      if (!onGitSyncError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+                    }
                   }
                 }
               }

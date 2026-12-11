@@ -485,9 +485,17 @@ function syncGitButton() {
 // общая на машину. Панель, открытую у прежней сессии, на новую не переносим.
 function applyGitAgents() {
   syncGitButton();
-  if (!selected) return;
+  if (!selected) {
+    renderGitSync(true);
+    renderGitSyncButtons();
+    return;
+  }
   const state = gitStateOf(selected.agent);
-  if (!state) return;
+  if (!state) {
+    renderGitSync();
+    renderGitSyncButtons();
+    return;
+  }
   // Недавние запросы поиска — часть состояния у агента, одна на машину.
   if (Array.isArray(state.queries)) {
     gitPanel.recent = state.queries.map((q) => String(q)).filter(Boolean).slice(0, 20);
@@ -513,6 +521,11 @@ function applyGitAgents() {
   } else if (!open && gitPanel.shown) {
     hideGitPanel(false);
   }
+  renderGitSync();
+  renderGitSyncButtons();
+  // Открылась сессия — поинтересоваться origin. Время fetch помнит `gitSync`:
+  // частые обновления списка не превращаются в запросы к сети.
+  syncMaybeFetch();
 }
 
 function saveGitState() {
@@ -760,6 +773,8 @@ function showGitPanel(sync) {
   // в репозитории могли появиться коммиты. Ветки нужны выпадающему фильтру.
   loadCommits();
   loadGitBranches();
+  renderGitSyncButtons();
+  syncMaybeFetch();
   if (sync) saveGitState();
 }
 
@@ -773,6 +788,7 @@ function hideGitPanel(sync) {
   $('git-view').hidden = true;
   syncGitResize();
   syncGitButton();
+  renderGitSyncButtons();
   if (sync) saveGitState();
 }
 
@@ -2654,6 +2670,475 @@ function onGitKey(e) {
   }
 }
 
+// ------------------------------------------------------------ remote
+//
+// Расхождение ветки с origin и четыре операции над ней. Цифры приходят от
+// агента в `repo` открытой сессии: `git status --porcelain=v2 --branch -uno`
+// считается только для неё. Состояние одно на сессию, поэтому стрелки в шапке
+// ленты и три кнопки панели Git включаются и гасятся вместе.
+
+const GIT_SYNC_EVERY = 3 * 60 * 1000;
+const GIT_SYNC_WAIT = 75 * 1000;
+const GIT_SYNC_LABEL = {
+  fetch: 'Fetch',
+  pull_ff: 'Pull',
+  pull_rebase: 'Pull (rebase)',
+  pull_merge: 'Pull (merge)',
+  push: 'Push',
+};
+const GIT_SYNC_BUSY = {
+  fetch: 'обновляем…',
+  pull_ff: 'подтягиваем…',
+  pull_rebase: 'подтягиваем…',
+  pull_merge: 'подтягиваем…',
+  push: 'отправляем…',
+};
+
+const gitSync = {
+  pending: '', // id команды, ответа на которую ждём
+  action: '', // что именно выполняется
+  agent: '',
+  session: '',
+  key: '', // «компьютер\nкаталог»: очередь одной операции на каталог
+  before: null, // цифры до операции: по ним видно `↑2 → 0`
+  timer: null,
+  lastFetch: new Map(), // «компьютер\nкаталог» -> время последнего fetch
+  busy: new Map(), // тот же ключ -> сколько операций в пути
+};
+let gitSyncAsk = null;
+let gitSyncSig = '';
+
+// Сессия по сохранённым при отправке имени компьютера и ключу: человек мог
+// переключиться на другую, пока fetch ждал сети.
+function gitSyncSession(agentName, sessionKey) {
+  const agent = agents.find((a) => a.name === agentName);
+  return agent ? agent.sessions.find((s) => s.key === sessionKey) || null : null;
+}
+
+function gitSyncKey(agent, session) {
+  return `${agent}\n${session || ''}`;
+}
+
+// Состояние ветки есть только у нового агента: старый полей не присылает, и
+// выдумывать по ним `✎` или стрелки нельзя.
+function gitSyncReady(repo) {
+  return Boolean(repo && Number(repo.checked_at) > 0);
+}
+
+function gitSyncSelected() {
+  const cur = current();
+  return cur && cur.session.repo ? cur.session.repo : null;
+}
+
+function gitSyncAge(ts) {
+  const at = Number(ts) || 0;
+  if (!at) return 'состояние ещё не считали';
+  const min = Math.max(0, Math.floor((Date.now() - at) / 60_000));
+  if (min < 1) return 'обновлено только что';
+  if (min < 60) return `обновлено ${min} мин назад`;
+  return `обновлено ${Math.floor(min / 60)} ч назад`;
+}
+
+// Подсказка шапки: с чем сравниваем, что делаем и когда смотрели.
+function gitSyncHint(repo) {
+  if (!repo) return '';
+  const parts = [];
+  if (repo.detached) parts.push('HEAD отсоединён — выберите ветку');
+  else if (repo.upstream) parts.push(repo.upstream);
+  else if (repo.url) parts.push('upstream не настроен');
+  if (repo.empty) parts.push('в репозитории нет коммитов');
+  if (repo.state) parts.push(`${repo.state} идёт`);
+  if (repo.locked) parts.push('идёт операция git в другом окне');
+  if (gitSyncReady(repo)) parts.push(gitSyncAge(repo.checked_at));
+  return parts.join(' · ');
+}
+
+// Стрелки в шапке: `↑2 ↓3 ·`. Нули не рисуются; отсоединённый HEAD и отсутствие
+// upstream показываются подсказкой и ✎, а не выдуманными нулями.
+function renderGitSync(force) {
+  const box = $('sync');
+  if (!box) return;
+  const repo = gitSyncSelected();
+  const age = gitSyncReady(repo) ? Math.floor(Math.max(0, Date.now() - repo.checked_at) / 60_000) : -1;
+  const sig = [
+    selected ? selected.session.key : '',
+    repo ? `${repo.ahead || 0}/${repo.behind || 0}/${repo.dirty ? 1 : 0}/${repo.upstream || ''}/${repo.detached ? 1 : 0}/${repo.empty ? 1 : 0}/${repo.state || ''}/${repo.locked ? 1 : 0}` : '',
+    gitSync.pending ? `${gitSync.pending}:${gitSync.action}` : '',
+    age,
+  ].join('|');
+  if (!force && sig === gitSyncSig) return;
+  gitSyncSig = sig;
+  box.replaceChildren();
+  if (!repo || !gitSyncReady(repo)) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  box.title = gitSyncHint(repo);
+  if (gitSync.pending) {
+    box.append(el('span', 'sync-busy', GIT_SYNC_BUSY[gitSync.action] || 'выполняем…'));
+    return;
+  }
+  if (repo.state) box.append(el('span', 'sync-state', `${repo.state} идёт`));
+  if (Number(repo.ahead) > 0) {
+    const ahead = el('button', 'sync-push sync-ahead', `↑${repo.ahead}`);
+    ahead.type = 'button';
+    ahead.title = `Отправить ${repo.ahead} ${commitWord(repo.ahead)} в ${repo.upstream || 'origin'}`;
+    ahead.addEventListener('click', confirmGitSyncPush);
+    box.append(ahead);
+  }
+  if (Number(repo.behind) > 0) {
+    const behind = el('button', 'sync-pull sync-behind', `↓${repo.behind}`);
+    behind.type = 'button';
+    behind.id = 'sync-behind';
+    behind.title = repo.upstream
+      ? `Подтянуть ${repo.behind} ${commitWord(repo.behind)} из ${repo.upstream}`
+      : 'Upstream не настроен';
+    behind.addEventListener('click', () => onGitSyncPull('sync-behind'));
+    box.append(behind);
+  }
+  if (repo.dirty) {
+    const dirty = el('button', 'sync-dirty', '·');
+    dirty.type = 'button';
+    dirty.title = 'Есть незакоммиченные изменения: открыть панель Git';
+    dirty.addEventListener('click', () => showGitPanel(true));
+    box.append(dirty);
+  }
+  if (!repo.detached && !repo.upstream && repo.url) {
+    const up = el('button', 'sync-up', '✎');
+    up.type = 'button';
+    up.id = 'sync-up';
+    up.title = repo.empty
+      ? 'Upstream не настроен; отправлять пока нечего'
+      : 'Upstream не настроен: Push (-u origin HEAD)';
+    // Меню из одного пункта, как в ТЗ: у ✎ нет второй трактовки, но нажатие
+    // сначала показывает, что именно уйдёт в origin.
+    up.addEventListener('click', () => {
+      showGitMenu('sync-up', [
+        repo.empty
+          ? { label: 'Отправлять нечего: в репозитории нет коммитов' }
+          : { label: 'Push (-u origin HEAD)', action: confirmGitSyncPush },
+      ]);
+    });
+    box.append(up);
+  }
+}
+
+// Кнопки панели Git. Причина в подсказке кнопки — та же, что не даёт нажать.
+function renderGitSyncButtons() {
+  const repo = gitSyncSelected();
+  const pending = Boolean(gitSync.pending);
+  const set = (id, disabled, title) => {
+    const button = $(id);
+    if (!button) return;
+    button.disabled = disabled;
+    button.title = title;
+  };
+  const fetch = $('git-fetch');
+  const push = $('git-push');
+  if (!repo) {
+    if (fetch) fetch.hidden = true;
+    if (push) push.hidden = true;
+    set('git-pull', true, 'Нет репозитория');
+    return;
+  }
+  if (fetch) fetch.hidden = !repo.url;
+  if (push) push.hidden = !repo.url;
+  const base = !gitSyncReady(repo)
+    ? 'Агент не умеет синхронизацию: обновите агента'
+    : pending
+      ? 'Идёт операция…'
+      : repo.locked
+        ? 'Идёт операция git в другом окне'
+        : '';
+  let fetchReason = base;
+  if (!fetchReason && !repo.url) fetchReason = 'Нет remote';
+  if (!fetchReason && !repo.upstream) fetchReason = 'Upstream не настроен';
+  set('git-fetch', Boolean(fetchReason), fetchReason || `Fetch: обновить ${repo.url}`);
+  let pullReason = base;
+  if (!pullReason && !repo.url) pullReason = 'Нет remote';
+  if (!pullReason && repo.detached) pullReason = 'HEAD отсоединён — выберите ветку';
+  if (!pullReason && repo.empty) pullReason = 'В репозитории нет коммитов';
+  if (!pullReason && !repo.upstream) pullReason = 'Upstream не настроен';
+  if (!pullReason && repo.state) pullReason = `Идёт ${repo.state}`;
+  if (!pullReason && Number(repo.behind) === 0) pullReason = 'Нечего подтягивать';
+  if (!pullReason && Number(repo.ahead) > 0 && repo.dirty) {
+    pullReason = 'Сначала закоммитьте или спрячьте изменения';
+  }
+  set('git-pull', Boolean(pullReason), pullReason || `Pull: ${repo.behind} из ${repo.upstream}`);
+  let pushReason = base;
+  if (!pushReason && !repo.url) pushReason = 'Нет remote';
+  if (!pushReason && repo.detached) pushReason = 'HEAD отсоединён — выберите ветку';
+  if (!pushReason && repo.empty) pushReason = 'В репозитории нет коммитов';
+  if (!pushReason && repo.upstream && Number(repo.ahead) === 0) {
+    pushReason = repo.dirty
+      ? 'Нечего отправлять: изменения не закоммичены'
+      : 'Нечего отправлять: своих коммитов нет';
+  }
+  set(
+    'git-push',
+    Boolean(pushReason),
+    pushReason || (repo.upstream ? `Push: ${repo.ahead} в ${repo.upstream}` : 'Push (-u origin HEAD)'),
+  );
+}
+
+function showGitSyncDialog(title, text, hint, label, action) {
+  gitSyncAsk = action;
+  $('git-sync-title').textContent = title;
+  $('git-sync-text').textContent = text;
+  $('git-sync-hint').textContent = hint;
+  $('git-sync-ok').textContent = label;
+  $('git-sync').showModal();
+}
+
+function confirmGitSyncPush() {
+  const repo = gitSyncSelected();
+  if (!repo || gitSync.pending) return;
+  if (!gitSyncReady(repo)) {
+    setHint('Агент не умеет синхронизацию: обновите агента.', true);
+    return;
+  }
+  if (repo.locked) {
+    setHint('Идёт операция git в другом окне: дождитесь её конца.', true);
+    return;
+  }
+  if (repo.empty) {
+    setHint('В репозитории ещё нет коммитов: отправлять нечего.', true);
+    return;
+  }
+  const where = repo.upstream || 'origin';
+  if (repo.upstream) {
+    const ahead = Number(repo.ahead) || 0;
+    if (ahead === 0) {
+      setHint(
+        repo.dirty
+          ? 'Нечего отправлять: изменения не закоммичены.'
+          : 'Нечего отправлять: своих коммитов нет.',
+        true,
+      );
+      return;
+    }
+    showGitSyncDialog(
+      'Отправить коммиты?',
+      `Отправить ${ahead} ${commitWord(ahead)} в ${where}?`,
+      repo.dirty ? 'Уйдут только коммиты, незакоммиченные изменения останутся локально.' : '',
+      'Push',
+      'push',
+    );
+    return;
+  }
+  showGitSyncDialog(
+    'Отправить ветку?',
+    `Upstream не настроен. Ветка ${repo.branch || 'сессии'} уйдёт в origin и станет отслеживать его.`,
+    'Команда: git push -u origin HEAD. Незакоммиченные изменения останутся локально.',
+    'Push (-u origin HEAD)',
+    'push',
+  );
+}
+
+function confirmGitSyncPull(action) {
+  const repo = gitSyncSelected();
+  if (!repo || gitSync.pending) return;
+  const rebase = action === 'pull_rebase';
+  showGitSyncDialog(
+    rebase ? 'Подтянуть с перебазированием?' : 'Подтянуть слиянием?',
+    `Ветка ${repo.branch || 'сессии'} разошлась с ${repo.upstream}: ${repo.ahead} ${commitWord(repo.ahead)} своих и ${repo.behind} ${commitWord(repo.behind)} чужих.`,
+    rebase
+      ? 'Свои коммиты будут перенесены поверх чужих. Рабочая копия должна быть чистой.'
+      : 'Останется коммит слияния. Рабочая копия должна быть чистой.',
+    rebase ? 'Pull (rebase)' : 'Pull (merge)',
+    action,
+  );
+}
+
+// Клик по ↓N: fast-forward без подтверждения; разошедшаяся ветка — меню из
+// rebase и merge, как решил владелец.
+function onGitSyncPull(anchorId) {
+  const repo = gitSyncSelected();
+  if (!repo || gitSync.pending) return;
+  if (!gitSyncReady(repo)) {
+    setHint('Агент не умеет синхронизацию: обновите агента.', true);
+    return;
+  }
+  if (repo.locked) {
+    setHint('Идёт операция git в другом окне: дождитесь её конца.', true);
+    return;
+  }
+  if (!repo.upstream) {
+    setHint('Upstream не настроен: сначала Push (-u origin HEAD).', true);
+    return;
+  }
+  if (repo.state) {
+    setHint(`${repo.state} идёт: pull не предлагается, закончите его в терминале.`, true);
+    return;
+  }
+  if (Number(repo.behind) === 0) {
+    setHint('Подтягивать нечего: ветка не отстаёт.', true);
+    return;
+  }
+  if (Number(repo.ahead) > 0) {
+    if (repo.dirty) {
+      setHint('Ветка разошлась, а в рабочей копии есть незакоммиченное: сначала закоммитьте или спрячьте изменения.', true);
+      return;
+    }
+    showGitMenu(anchorId, [
+      { label: 'Pull (rebase)', action: () => confirmGitSyncPull('pull_rebase') },
+      { label: 'Pull (merge)', action: () => confirmGitSyncPull('pull_merge') },
+    ]);
+    return;
+  }
+  startGitSync('pull_ff');
+}
+
+function startGitSync(action, force = true) {
+  const cur = current();
+  if (!cur) return false;
+  const repo = cur.session.repo;
+  if (!repo) return false;
+  if (!gitSyncReady(repo)) {
+    setHint('Агент не умеет синхронизацию: обновите агента.', true);
+    return false;
+  }
+  if (gitSync.pending) return false;
+  const agent = cur.agent.name;
+  const key = gitSyncKey(agent, cur.session.cwd || '');
+  const busy = gitSync.busy.get(key) || 0;
+  if (busy > 0) setHint('Идёт операция в другой сессии этого каталога: ждём её конца…');
+  const id = String(++cmdSeq);
+  gitSync.pending = id;
+  gitSync.action = action;
+  gitSync.agent = agent;
+  gitSync.session = cur.session.key;
+  gitSync.key = key;
+  gitSync.before = { ahead: Number(repo.ahead) || 0, behind: Number(repo.behind) || 0 };
+  gitSync.busy.set(key, busy + 1);
+  if (action === 'fetch') gitSync.lastFetch.set(key, Date.now());
+  clearTimeout(gitSync.timer);
+  gitSync.timer = setTimeout(() => {
+    if (gitSync.pending !== id) return;
+    finishGitSync();
+    setHint(`${GIT_SYNC_LABEL[action] || 'Синхронизация'}: агент не ответил.`, true);
+  }, GIT_SYNC_WAIT);
+  renderGitSync(true);
+  renderGitSyncButtons();
+  if (
+    !send({
+      t: 'git_sync',
+      id,
+      agent,
+      session: cur.session.key,
+      action,
+      force,
+    })
+  ) {
+    finishGitSync();
+    setHint('Нет соединения с панелью.', true);
+    return false;
+  }
+  return true;
+}
+
+// Очередь каталога считается по каждой операции: снимаем одну и не трогаем
+// чужую, которая ещё идёт.
+function finishGitSync() {
+  clearTimeout(gitSync.timer);
+  gitSync.timer = null;
+  const key = gitSync.key;
+  if (key) {
+    const busy = gitSync.busy.get(key) || 0;
+    if (busy <= 1) gitSync.busy.delete(key);
+    else gitSync.busy.set(key, busy - 1);
+  }
+  gitSync.pending = '';
+  gitSync.action = '';
+  gitSync.agent = '';
+  gitSync.session = '';
+  gitSync.key = '';
+  gitSync.before = null;
+  renderGitSync(true);
+  renderGitSyncButtons();
+}
+
+function applyGitSyncRepo(repo, msg) {
+  if (!repo || !msg) return;
+  const checked = Number(msg.checked_at) || 0;
+  if (checked > 0) {
+    repo.ahead = Number(msg.ahead) || 0;
+    repo.behind = Number(msg.behind) || 0;
+    repo.upstream = msg.upstream || '';
+    repo.dirty = Boolean(msg.dirty);
+    repo.detached = Boolean(msg.detached);
+    repo.empty = Boolean(msg.empty);
+    repo.state = msg.state || '';
+    repo.locked = Boolean(msg.locked);
+    repo.checked_at = checked;
+  }
+  if (msg.branch) repo.branch = msg.branch;
+}
+
+function gitSyncError(text) {
+  const lines = String(text || '')
+    .trim()
+    .split(/\r?\n/)
+    .slice(0, 3);
+  return lines.join('\n') || 'git не смог выполнить операцию';
+}
+
+function gitSyncDone(action, before, msg) {
+  const ahead = Number(msg.ahead) || 0;
+  const behind = Number(msg.behind) || 0;
+  if (action === 'push') return `Push: ↑${(before && before.ahead) || 0} → ${ahead}`;
+  if (action === 'fetch') return `Fetch: ${msg.upstream || 'origin'} · ↑${ahead} ↓${behind}`;
+  return `Pull: ↓${(before && before.behind) || 0} → ${behind}`;
+}
+
+function onGitSync(msg) {
+  if (!gitSync.pending || msg.id !== gitSync.pending) return false;
+  const action = gitSync.action;
+  const before = gitSync.before;
+  const agent = gitSync.agent;
+  const sessionKey = gitSync.session;
+  finishGitSync();
+  const session = gitSyncSession(agent, sessionKey);
+  if (session) applyGitSyncRepo(session.repo, msg);
+  const cur = current();
+  if (cur && cur.agent.name === agent && cur.session.key === sessionKey) {
+    renderGitSync(true);
+    renderGitSyncButtons();
+    if (msg.error) setHint(`${GIT_SYNC_LABEL[action] || 'Синхронизация'}: ${gitSyncError(msg.error)}`, true);
+    else setHint(gitSyncDone(action, before, msg));
+  }
+  if (gitPanel.shown && gitPanel.agent === agent && gitPanel.session === sessionKey) {
+    loadCommits();
+    loadGitBranches();
+  }
+  return true;
+}
+
+function onGitSyncError(id, error) {
+  if (!gitSync.pending || id !== gitSync.pending) return false;
+  const action = gitSync.action;
+  finishGitSync();
+  setHint(`${GIT_SYNC_LABEL[action] || 'Синхронизация'}: ${error || 'агент не ответил'}`, true);
+  return true;
+}
+
+// Fetch на открытии сессии и раз в три минуты при открытой панели Git. Ответ
+// на fetch, pull и push сбрасывает кеш у агента, поэтому сразу после операции
+// повторный fetch не нужен: время запоминается и здесь.
+function syncMaybeFetch() {
+  const cur = current();
+  if (!cur) return;
+  const repo = cur.session.repo;
+  if (!repo || !gitSyncReady(repo)) return;
+  if (gitSync.pending) return;
+  if (!repo.url || !repo.upstream || repo.detached || repo.empty) return;
+  const key = gitSyncKey(cur.agent.name, cur.session.cwd || '');
+  const last = gitSync.lastFetch.get(key) || 0;
+  if (Date.now() - last < GIT_SYNC_EVERY) return;
+  startGitSync('fetch', false);
+}
+
 // ------------------------------------------------------------ события
 
 // Список коммитов — выбираемое поле, а не просто список: выбранных бывает
@@ -2661,7 +3146,14 @@ function onGitKey(e) {
 $('git-body').setAttribute('role', 'listbox');
 $('git-body').setAttribute('aria-multiselectable', 'true');
 $('git-btn').addEventListener('click', toggleGitPanel);
-$('git-refresh').addEventListener('click', loadCommits);
+// Обновить — значит и сходить в origin: цифры стрелок устаревают так же, как
+// история. Если fetch отсюда начать нельзя, хотя бы перечитываем коммиты.
+$('git-refresh').addEventListener('click', () => {
+  if (!startGitSync('fetch')) loadCommits();
+});
+$('git-fetch').addEventListener('click', () => startGitSync('fetch'));
+$('git-pull').addEventListener('click', () => onGitSyncPull('git-pull'));
+$('git-push').addEventListener('click', confirmGitSyncPush);
 $('git-close').addEventListener('click', () => hideGitPanel(true));
 // Поиск и фильтры истории: поле с лупой, `.*`, `Cc`, недавние запросы и
 // выпадающие Branch / User / Date — как в окне Git в IDEA.
@@ -2724,6 +3216,27 @@ $('git-date-reset').addEventListener('click', () => {
 $('git-cherry-pick').addEventListener('click', openGitCherry);
 $('git-cherry-form').addEventListener('submit', onGitCherrySubmit);
 $('git-cherry-cancel').addEventListener('click', () => $('git-cherry').close());
+// Подтверждение push и pull: одно окно на все операции, текст и кнопка свои.
+$('git-sync-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  $('git-sync').close();
+  const action = gitSyncAsk;
+  gitSyncAsk = null;
+  if (action) startGitSync(action);
+});
+$('git-sync-cancel').addEventListener('click', () => {
+  gitSyncAsk = null;
+  $('git-sync').close();
+});
+$('git-sync').addEventListener('cancel', () => {
+  gitSyncAsk = null;
+});
+// Относительное «обновлено N назад» и fetch раз в три минуты, пока панель Git
+// открыта: сеть молчит, когда на цифры не смотрят.
+setInterval(() => {
+  renderGitSync();
+  if (gitPanel.shown) syncMaybeFetch();
+}, 15000);
 // Догрузка истории: у нижнего края просим следующую порцию заранее, чтобы к
 // моменту прокрутки коммиты уже были на месте.
 $('git-body').addEventListener('scroll', () => {

@@ -90,6 +90,9 @@
         </div>
         <div class="subtitle">
           <span id="subtitle"></span>
+          <!-- Расхождение с remote: ↑N ↓N, · у незакоммиченного, ✎ без upstream.
+               Живёт только в шапке открытой сессии: список сессий не меняется. -->
+          <span id="sync" class="sync" hidden></span>
           <code id="session-id" class="session-id" hidden></code>
           <button id="copy-id" class="copy-id" type="button" aria-label="Скопировать идентификатор сессии" title="Скопировать идентификатор" hidden>
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4">
@@ -474,6 +477,11 @@
         </button>
         <span id="git-meta" class="git-meta"></span>
         <div class="git-actions">
+          <!-- Те же три операции, что и у стрелок в шапке: состояние одно на
+               сессию, поэтому кнопки и шапка включаются вместе. -->
+          <button id="git-fetch" class="git-sync-btn" type="button" aria-label="Fetch" title="Fetch: обновить origin">Fetch</button>
+          <button id="git-pull" class="git-sync-btn" type="button" aria-label="Pull" title="Pull" disabled>Pull</button>
+          <button id="git-push" class="git-sync-btn" type="button" aria-label="Push" title="Push" disabled>Push</button>
           <button id="git-refresh" class="git-refresh" type="button" aria-label="Обновить историю" title="Обновить историю">
             <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12.7 6.2a5 5 0 0 0-8.9-1.5"></path>
@@ -656,6 +664,18 @@
     <div class="actions">
       <button id="git-cherry-cancel" class="link" type="button">Отмена</button>
       <button type="submit">Cherry-pick</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="git-sync" class="launch confirm" aria-labelledby="git-sync-title">
+  <form id="git-sync-form">
+    <h2 id="git-sync-title">Синхронизировать ветку?</h2>
+    <p id="git-sync-text" class="confirm-text"></p>
+    <p id="git-sync-hint" class="hint"></p>
+    <div class="actions">
+      <button id="git-sync-cancel" class="link" type="button">Отмена</button>
+      <button id="git-sync-ok" type="submit">Pull</button>
     </div>
   </form>
 </dialog>

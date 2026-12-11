@@ -744,7 +744,7 @@ fn git_bytes(cwd: &str, args: &[&str]) -> Result<Vec<u8>, String> {
 
 /// Команда git в каталоге `cwd` с общими ключами. Раньше `-C`, чем подкоманда:
 /// так git понимает, чей это репозиторий.
-fn git_cmd(cwd: &str) -> Command {
+pub(crate) fn git_cmd(cwd: &str) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(cwd).arg("-c").arg("core.quotepath=false");
     // Агент живёт в фоне без консоли: без этого флага окно git мигало бы на
@@ -807,7 +807,7 @@ fn run_git_limited(mut cmd: Command, limit: usize) -> Result<(Vec<u8>, bool), St
 
 /// Чтение потока блоками: память ограничена `limit`, всё лишнее только
 /// дочитывается и выбрасывается. Второе значение — предел был достигнут.
-fn read_limited(mut reader: impl Read, limit: usize) -> std::io::Result<(Vec<u8>, bool)> {
+pub(crate) fn read_limited(mut reader: impl Read, limit: usize) -> std::io::Result<(Vec<u8>, bool)> {
     let mut bytes = Vec::new();
     let mut truncated = false;
     let mut buffer = [0u8; 8192];

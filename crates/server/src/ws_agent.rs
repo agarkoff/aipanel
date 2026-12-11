@@ -982,6 +982,52 @@ pub(crate) fn on_agent_msg(
                 }
             }
         }
+        AgentMsg::GitSync {
+            id,
+            branch,
+            ahead,
+            behind,
+            upstream,
+            dirty,
+            detached,
+            empty,
+            state,
+            locked,
+            checked_at,
+            output,
+            error,
+        } => {
+            // Итог операции и новые цифры — только тому браузеру, который её
+            // запустил: он один обновит по ним шапку и панель Git.
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if allowed {
+                if let Some(p) = inner.pending.remove(&id) {
+                    if let Some(b) = inner.browsers.get(&p.browser) {
+                        let _ = b.tx.try_send(
+                            json!({
+                                "t": "git_sync", "id": p.id,
+                                "branch": truncate(branch, 300),
+                                "ahead": ahead,
+                                "behind": behind,
+                                "upstream": truncate(upstream, 300),
+                                "dirty": dirty,
+                                "detached": detached,
+                                "empty": empty,
+                                "state": truncate(state, 40),
+                                "locked": locked,
+                                "checked_at": checked_at,
+                                "output": truncate(output, 8000),
+                                "error": error.map(|e| truncate(e, 8000)),
+                            })
+                            .to_string(),
+                        );
+                    }
+                }
+            }
+        }
         AgentMsg::CommitDiff {
             id,
             text,

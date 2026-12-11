@@ -26,6 +26,7 @@ mod perm;
 mod platform;
 mod procs;
 mod push;
+mod remote;
 mod repo;
 mod scheduled;
 mod screen;
@@ -1022,6 +1023,61 @@ impl Agent {
                         None => Some("каталог сессии неизвестен".into()),
                     };
                     let _ = out.send(AgentMsg::CherryPick { id, error });
+                });
+            }
+            ServerMsg::GitSync {
+                id,
+                session,
+                action,
+                force,
+            } => {
+                // Каталог сессии знает только агент: панель его не присылает.
+                // Операция идёт в отдельной задаче, потому что fetch и push
+                // могут ждать сети, а цикл сообщений ждать не должен.
+                let cwd = self.cwds.lock().unwrap().get(&session).cloned();
+                let out = self.out.clone();
+                let rescan = Arc::clone(&self.rescan);
+                tokio::task::spawn_blocking(move || {
+                    let msg = match cwd.as_deref() {
+                        Some(cwd) => {
+                            let run = remote::sync(cwd, action, force);
+                            let state = run.status.unwrap_or_default();
+                            AgentMsg::GitSync {
+                                id,
+                                branch: state.branch,
+                                ahead: state.ahead,
+                                behind: state.behind,
+                                upstream: state.upstream,
+                                dirty: state.dirty,
+                                detached: state.detached,
+                                empty: state.empty,
+                                state: state.state,
+                                locked: state.locked,
+                                checked_at: state.checked_at,
+                                output: run.output,
+                                error: run.error,
+                            }
+                        }
+                        None => AgentMsg::GitSync {
+                            id,
+                            branch: String::new(),
+                            ahead: 0,
+                            behind: 0,
+                            upstream: String::new(),
+                            dirty: false,
+                            detached: false,
+                            empty: false,
+                            state: String::new(),
+                            locked: false,
+                            checked_at: 0,
+                            output: String::new(),
+                            error: Some("каталог сессии неизвестен".into()),
+                        },
+                    };
+                    let _ = out.send(msg);
+                    // Список сессий должен получить новые цифры сразу, не
+                    // дожидаясь обычного сканирования: по ним рисуется шапка.
+                    rescan.notify_one();
                 });
             }
             ServerMsg::Commit {
@@ -2140,12 +2196,26 @@ async fn scanner(agent: Arc<Agent>) {
                     s.fork_at = points.get(&s.key).copied();
                 }
             }
+            // Расхождение с remote считается только для открытых сессий: это
+            // одна-две ветки, а не весь список. Без открытой сессии шапке оно
+            // всё равно не нужно.
+            let watched: std::collections::HashSet<String> = {
+                let keys = agent.watchers.lock().unwrap().keys().cloned().collect();
+                keys
+            };
             // Репозитории читаются с диска (`.git` каждого каталога сессии):
             // такая работа уходит в отдельный поток, чтобы медленный диск не
             // останавливал ни пинги серверу, ни файл состояния.
             list = tokio::task::spawn_blocking(move || {
                 for s in &mut list {
                     s.repo = repo::info(&s.cwd);
+                    // `git status` запускается только для открытой сессии:
+                    // список остаётся тем же, что и был.
+                    if watched.contains(&s.key) {
+                        if let Some(info) = s.repo.as_mut() {
+                            remote::apply(info, &s.cwd);
+                        }
+                    }
                 }
                 list
             })

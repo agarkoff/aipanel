@@ -67,7 +67,10 @@ const sessions = () => [
     live: true,
     updated_at: now,
     delivery: 'headless',
-    repo: { name: 'api', url: 'host/o/api', branch: 'master', worktree: false, root: WORK },
+    repo: {
+      name: 'api', url: 'host/o/api', branch: 'master', worktree: false, root: WORK,
+      ahead: 2, behind: 3, upstream: 'origin/master', dirty: true, checked_at: now,
+    },
   },
   {
     key: 'claude:c',
@@ -326,6 +329,22 @@ const stub = `
         this.emit({ t: 'branches', id: msg.id, remote: 'git@host:o/api.git', branches, error: null });
       } else if (msg.t === 'cherry_pick') {
         this.emit({ t: 'cherry_pick', id: msg.id, error: window.__cherryError || null });
+      } else if (msg.t === 'git_sync') {
+        window.__syncAsks.push(msg);
+        // Ответ по умолчанию повторяет состояние первой сессии: fetch при
+        // открытии не должен стирать стрелки, которые проверяет тест.
+        const repo = ((sessions.find((s) => s.key === 'claude:a') || {}).repo) || {};
+        this.emit({
+          t: 'git_sync',
+          id: msg.id,
+          branch: repo.branch || 'master',
+          ahead: repo.ahead || 0,
+          behind: repo.behind || 0,
+          upstream: repo.upstream || '',
+          dirty: Boolean(repo.dirty),
+          checked_at: Date.now(),
+          ...(window.__syncReply || {}),
+        });
       } else if (msg.t === 'commit') {
         const commit = details[msg.hash] || {
           hash: msg.hash,
@@ -425,6 +444,16 @@ const stub = `
   };
   window.__sent = sent;
   window.__state = state;
+  // Запросы синхронизации и ответ на них: тест подставляет цифры, какие ему
+  // нужны, не пересобирая весь список сессий.
+  window.__syncAsks = [];
+  window.__syncReply = null;
+  window.__setRepo = (fields) => {
+    sessions = sessions.map((s) =>
+      s.key === 'claude:a' ? { ...s, repo: { ...s.repo, ...fields } } : s,
+    );
+    window.__socket.emitAgents();
+  };
   window.fetch = (url) => {
     const href = String(url);
     if (href === '/api/me') {
@@ -894,6 +923,158 @@ try {
       Math.abs(toolbar.actionsRight - toolbar.headRight) <= 10,
     toolbar,
   );
+
+  // ------------------------------------------------------ расхождение с remote
+  // Цифры относятся к открытой сессии: в шапке они есть, в строках списка — нет.
+  const listBefore = await evaluate(`Array.from(document.querySelectorAll('#sessions .session-row .name, #sessions .session-row .meta'))
+    .map((n) => n.textContent).join('|')`);
+  await evaluate(`window.__setRepo({ ahead: 2, behind: 3, dirty: true, upstream: 'origin/master', checked_at: Date.now() })`);
+  await sleep(150);
+  let sync = await evaluate(`({
+    text: document.getElementById('sync').textContent,
+    hidden: document.getElementById('sync').hidden,
+    title: document.getElementById('sync').title,
+  })`);
+  check(
+    'в шапке ленты ↑2 ↓3 и незакоммиченное',
+    !sync.hidden && sync.text.includes('↑2') && sync.text.includes('↓3') && sync.text.includes('·'),
+    sync,
+  );
+  check(
+    'подсказка шапки называет upstream и время',
+    sync.title.includes('origin/master') && sync.title.includes('обновлено'),
+    sync,
+  );
+  const listAfter = await evaluate(`Array.from(document.querySelectorAll('#sessions .session-row .name, #sessions .session-row .meta'))
+    .map((n) => n.textContent).join('|')`);
+  check('в списке сессий ничего не изменилось', listBefore === listAfter, { listBefore, listAfter });
+
+  // Клик по ↑ спрашивает подтверждение и говорит про незакоммиченное.
+  await evaluate(`document.querySelector('.sync-ahead').click()`);
+  await sleep(100);
+  const pushDialog = await evaluate(`({
+    open: document.getElementById('git-sync').open,
+    text: document.getElementById('git-sync-text').textContent,
+    hint: document.getElementById('git-sync-hint').textContent,
+    label: document.getElementById('git-sync-ok').textContent,
+  })`);
+  check(
+    'клик по ↑ спрашивает подтверждение',
+    pushDialog.open &&
+      pushDialog.text.includes('2 коммита') &&
+      pushDialog.label === 'Push' &&
+      pushDialog.hint.includes('незакоммиченные'),
+    pushDialog,
+  );
+  await evaluate(`window.__syncReply = { ahead: 0, checked_at: Date.now() }`);
+  await evaluate(`document.getElementById('git-sync-form').requestSubmit()`);
+  await sleep(150);
+  const pushAsk = await evaluate(`window.__syncAsks.filter((m) => m.action === 'push').slice(-1)[0] || {}`);
+  check('push ушёл агенту с этой сессией', pushAsk.t === 'git_sync' && pushAsk.session === 'claude:a', pushAsk);
+  sync = await evaluate(`({
+    text: document.getElementById('sync').textContent,
+    repo: (() => { const c = current(); return c && c.session.repo; })(),
+  })`);
+  check('после push ↑ пропала', !sync.text.includes('↑'), sync);
+  let hintText = await evaluate(`document.getElementById('hint').textContent`);
+  check('успех показан коротко: ↑2 → 0', hintText.includes('Push: ↑2 → 0'), hintText);
+
+  // Ошибка git показывается дословно, кнопки снова активны.
+  await evaluate(`window.__setRepo({ ahead: 1, behind: 0, dirty: false })`);
+  await evaluate(`window.__syncReply = { ahead: 1, error: 'error: failed to push some refs\\nto origin', checked_at: Date.now() }`);
+  await sleep(100);
+  await evaluate(`document.querySelector('.sync-ahead').click()`);
+  await sleep(80);
+  await evaluate(`document.getElementById('git-sync-form').requestSubmit()`);
+  await sleep(150);
+  hintText = await evaluate(`document.getElementById('hint').textContent`);
+  check(
+    'ошибка git видна в подсказке дословно',
+    hintText.includes('Push:') && hintText.includes('failed to push some refs'),
+    hintText,
+  );
+
+  // Разошедшаяся ветка: ↓ открывает меню из rebase и merge.
+  await evaluate(`window.__syncReply = null`);
+  await evaluate(`window.__setRepo({ ahead: 2, behind: 3, dirty: false })`);
+  await sleep(100);
+  await evaluate(`document.getElementById('sync-behind').click()`);
+  await sleep(100);
+  const menu = await evaluate(`Array.from(document.querySelectorAll('.git-menu-item .git-menu-text'))
+    .map((n) => n.textContent)`);
+  check(
+    'расхождение предлагает Pull (rebase) и Pull (merge)',
+    menu.includes('Pull (rebase)') && menu.includes('Pull (merge)'),
+    menu,
+  );
+  await evaluate(`document.querySelectorAll('.git-menu-item')[0].click()`);
+  await sleep(100);
+  const pullDialog = await evaluate(`({
+    open: document.getElementById('git-sync').open,
+    text: document.getElementById('git-sync-text').textContent,
+    label: document.getElementById('git-sync-ok').textContent,
+  })`);
+  check(
+    'Pull (rebase) подтверждается и называет upstream',
+    pullDialog.open &&
+      pullDialog.label === 'Pull (rebase)' &&
+      pullDialog.text.includes('origin/master'),
+    pullDialog,
+  );
+  await evaluate(`window.__syncReply = { ahead: 0, behind: 0, checked_at: Date.now() }`);
+  await evaluate(`document.getElementById('git-sync-form').requestSubmit()`);
+  await sleep(150);
+  const pullAsk = await evaluate(`window.__syncAsks.filter((m) => m.action === 'pull_rebase').slice(-1)[0] || {}`);
+  check('rebase ушёл агенту', pullAsk.action === 'pull_rebase' && pullAsk.session === 'claude:a', pullAsk);
+
+  // Те же цифры включают кнопки панели: свои коммиты отправляются, отставания нет.
+  await evaluate(`window.__syncReply = null`);
+  await evaluate(`window.__setRepo({ ahead: 2, behind: 0, dirty: true, upstream: 'origin/master' })`);
+  await sleep(100);
+  const buttons = await evaluate(`({
+    fetch: document.getElementById('git-fetch').disabled,
+    pull: document.getElementById('git-pull').disabled,
+    push: document.getElementById('git-push').disabled,
+    pullTitle: document.getElementById('git-pull').title,
+  })`);
+  check(
+    'панель: Push доступен, Pull — нет',
+    !buttons.fetch && buttons.pull && !buttons.push && buttons.pullTitle.includes('подтягивать'),
+    buttons,
+  );
+
+  // Узкая шапка: сначала пропадает ·, потом вторая стрелка.
+  await evaluate(`window.__setRepo({ ahead: 2, behind: 3, dirty: true })`);
+  await send('Emulation.setDeviceMetricsOverride', { width: 600, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(120);
+  let narrow = await evaluate(`({
+    dirty: getComputedStyle(document.querySelector('.sync-dirty')).display,
+    behind: getComputedStyle(document.querySelector('.sync-behind')).display,
+    ahead: getComputedStyle(document.querySelector('.sync-ahead')).display,
+  })`);
+  check(
+    'узко: сначала прячется незакоммиченное',
+    narrow.dirty === 'none' && narrow.behind !== 'none' && narrow.ahead !== 'none',
+    narrow,
+  );
+  await send('Emulation.setDeviceMetricsOverride', { width: 460, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(120);
+  narrow = await evaluate(`({
+    behind: getComputedStyle(document.querySelector('.sync-behind')).display,
+    ahead: getComputedStyle(document.querySelector('.sync-ahead')).display,
+    fit: (() => {
+      const box = document.getElementById('sync').getBoundingClientRect();
+      return { right: Math.round(box.right), width: innerWidth };
+    })(),
+    branch: document.getElementById('subtitle').getBoundingClientRect().width,
+  })`);
+  check(
+    'уже: остаётся одна стрелка и ветка влезает',
+    narrow.behind === 'none' && narrow.ahead !== 'none' && narrow.fit.right <= narrow.fit.width && narrow.branch > 0,
+    narrow,
+  );
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(150);
 
   // Поиск по тексту: Enter отправляет фильтр агенту и сужает историю.
   await gitSearch('Агент');

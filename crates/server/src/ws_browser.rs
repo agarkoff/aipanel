@@ -464,6 +464,17 @@ pub(crate) enum BrowserMsg {
         session: String,
         hash: String,
     },
+    /// Сверить ветку сессии с upstream и выполнить `action`. Ответ — `git_sync`
+    /// с новыми `ahead`/`behind`/`dirty`.
+    GitSync {
+        id: String,
+        agent: String,
+        session: String,
+        action: aipanel_proto::GitSyncAction,
+        /// `fetch` по кнопке: не ждать трёхминутного шага.
+        #[serde(default)]
+        force: bool,
+    },
     /// Подробности коммита `hash` для панели справа от истории. `base` —
     /// родитель самого старого коммита, когда выбрано несколько: тогда `hash` —
     /// последний по дате из них, а подробности — общий дифф выбора. Ответ —
@@ -1305,6 +1316,32 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     id: cmd,
                     session,
                     hash,
+                },
+            );
+        }
+        BrowserMsg::GitSync {
+            id,
+            agent,
+            session,
+            action,
+            force,
+        } => {
+            if !valid_session(&session) {
+                reply(&inner, browser, &id, "некорректная сессия");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::GitSync {
+                    id: cmd,
+                    session,
+                    action,
+                    force,
                 },
             );
         }

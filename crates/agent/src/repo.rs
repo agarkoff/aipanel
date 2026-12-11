@@ -40,9 +40,12 @@ pub fn info(cwd: &str) -> Option<RepoInfo> {
     v
 }
 
-fn detect(cwd: &Path) -> Option<RepoInfo> {
+/// Каталоги git для `cwd`: свой (`gitdir`) и общий с основной копией (`common`).
+/// У worktree первый — `.git/worktrees/<имя>`, второй — `.git` основной копии.
+/// Ими пользуется [`crate::remote`], которой нужны `HEAD`, `refs` и замок
+/// индекса, — без повторного разбора файла `.git`.
+pub(crate) fn git_dirs(cwd: &Path) -> Option<(PathBuf, PathBuf)> {
     let (work, git) = find_git(cwd)?;
-    // Свой каталог git: у основной копии это `.git`, у worktree — `.git/worktrees/<имя>`.
     let gitdir = if git.is_dir() {
         git.clone()
     } else {
@@ -52,6 +55,12 @@ fn detect(cwd: &Path) -> Option<RepoInfo> {
         Ok(s) => resolve(&gitdir, s.trim()),
         Err(_) => gitdir.clone(),
     };
+    Some((gitdir, common))
+}
+
+fn detect(cwd: &Path) -> Option<RepoInfo> {
+    let (work, _) = find_git(cwd)?;
+    let (gitdir, common) = git_dirs(cwd)?;
     let worktree = !same_path(&gitdir, &common);
     // Основная копия — каталог над общим `.git`; у голого репозитория — сам он.
     let root = if common.file_name().is_some_and(|n| n == ".git") {
@@ -84,6 +93,7 @@ fn detect(cwd: &Path) -> Option<RepoInfo> {
         branch,
         worktree,
         root: display(&root),
+        ..RepoInfo::default()
     })
 }
 

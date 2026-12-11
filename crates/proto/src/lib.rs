@@ -47,6 +47,10 @@ pub struct SessionInfo {
 /// (`.claude/worktrees/…`, `~/.local/share/opencode/worktree/…`) иначе выглядит
 /// как посторонний каталог.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+// Поля — зеркало `git status`: работа, отсоединённый HEAD, пустой репозиторий,
+// незакоммиченное и замок индекса. Собирать их в перечисление пришлось бы
+// вместе с `state`, а панели они нужны порознь.
+#[allow(clippy::struct_excessive_bools)]
 pub struct RepoInfo {
     /// Короткое имя: последний сегмент адреса `origin`, без него — имя основного каталога.
     pub name: String,
@@ -62,6 +66,51 @@ pub struct RepoInfo {
     /// Основная рабочая копия репозитория.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub root: String,
+    /// Свои коммиты, которых нет на upstream. 0 — стрелка не рисуется.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub ahead: u32,
+    /// Коммиты upstream, которых нет у нас. 0 — стрелка не рисуется.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub behind: u32,
+    /// Upstream ветки: `origin/main`. Пусто — upstream не настроен.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub upstream: String,
+    /// В рабочей копии есть незакоммиченные изменения.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dirty: bool,
+    /// HEAD отсоединён: ветки нет, сравнивать не с чем.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub detached: bool,
+    /// В репозитории ещё нет ни одного коммита.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub empty: bool,
+    /// Идущая операция git: `merge`, `rebase`, `cherry-pick` или `revert`. Пусто —
+    /// репозиторий в обычном состоянии.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub state: String,
+    /// В `.git` лежит `index.lock`: операцию не начать, пока её не отпустят.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+    /// Когда состояние снято, мс с эпохи Unix: по нему панель считает
+    /// «обновлено N назад». 0 — ещё не считали.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub checked_at: i64,
+}
+
+/// Что сделать с веткой в её удалённой копией (`ServerMsg::GitSync`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitSyncAction {
+    /// Обновить удалённые ссылки, не трогая рабочую копию.
+    Fetch,
+    /// Подтянуть, только если это fast-forward.
+    PullFf,
+    /// Подтянуть с перебазированием своих коммитов.
+    PullRebase,
+    /// Подтянуть слиянием.
+    PullMerge,
+    /// Отправить свои коммиты; без upstream — первым `push -u origin HEAD`.
+    Push,
 }
 
 /// Что транскрипт сообщает о текущем ходе: от последнего запроса пользователя
@@ -945,6 +994,37 @@ pub enum AgentMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Ветка сессии сверена с upstream и операция над ней закончилась. Одно
+    /// сообщение обновляет и стрелки в шапке, и шапку панели Git: `ahead` —
+    /// свои коммиты, `behind` — чужие, `dirty` — незакоммиченное. `output` —
+    /// что сказал git; `error` — первые строки его stderr.
+    GitSync {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        branch: String,
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        ahead: u32,
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        behind: u32,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        upstream: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        dirty: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        detached: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        empty: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        state: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        locked: bool,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        checked_at: i64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        output: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// Состояние нижней панели Git, сохранённое у агента. Приходит после
     /// `Hello` и после каждого изменения, как и состояние панели файлов.
     GitState {
@@ -1811,6 +1891,67 @@ mod push_tests {
 }
 
 #[cfg(test)]
+mod git_sync_tests {
+    use super::*;
+
+    #[test]
+    fn git_sync_round_trip() {
+        let msg = ServerMsg::GitSync {
+            id: "1".into(),
+            session: "claude:a".into(),
+            action: GitSyncAction::PullRebase,
+            force: false,
+        };
+        let text = serde_json::to_string(&msg).unwrap();
+        assert!(text.contains("\"action\":\"pull_rebase\""), "{text}");
+        let back: ServerMsg = serde_json::from_str(&text).unwrap();
+        assert!(matches!(
+            back,
+            ServerMsg::GitSync {
+                action: GitSyncAction::PullRebase,
+                ..
+            }
+        ));
+
+        let reply = AgentMsg::GitSync {
+            id: "1".into(),
+            branch: "main".into(),
+            ahead: 2,
+            behind: 3,
+            upstream: "origin/main".into(),
+            dirty: true,
+            detached: false,
+            empty: false,
+            state: "rebase".into(),
+            locked: false,
+            checked_at: 10,
+            output: "Updating".into(),
+            error: None,
+        };
+        let text = serde_json::to_string(&reply).unwrap();
+        let back: AgentMsg = serde_json::from_str(&text).unwrap();
+        assert!(matches!(
+            back,
+            AgentMsg::GitSync { ahead: 2, behind: 3, dirty: true, .. }
+        ));
+    }
+
+    #[test]
+    fn repo_info_omits_empty_sync_fields() {
+        let info = RepoInfo {
+            name: "api".into(),
+            ..RepoInfo::default()
+        };
+        let text = serde_json::to_string(&info).unwrap();
+        assert_eq!(text, "{\"name\":\"api\"}");
+        // Старый агент этих полей не присылает: разбор остаётся прежним.
+        let back: RepoInfo = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.ahead, 0);
+        assert!(!back.dirty);
+    }
+}
+
+#[cfg(test)]
 mod tasks_tests {
     use super::*;
 
@@ -2463,6 +2604,19 @@ pub enum ServerMsg {
         id: String,
         session: String,
         hash: String,
+    },
+    /// Сверить ветку сессии `session` с upstream и выполнить над ней `action`:
+    /// `fetch`, `pull_ff`, `pull_rebase`, `pull_merge` или `push`. Всё
+    /// выполняется в каталоге сессии (`git -C`), поэтому worktree тянет и
+    /// отправляет только свою ветку и свои файлы. Ответ — `AgentMsg::GitSync`.
+    GitSync {
+        id: String,
+        session: String,
+        action: GitSyncAction,
+        /// `fetch` по кнопке: не соблюдать трёхминутный шаг автоматических
+        /// обновлений. Остальным действиям не нужен.
+        #[serde(default, skip_serializing_if = "is_false")]
+        force: bool,
     },
     /// Прислать подробности коммита `hash` репозитория сессии `session` — для
     /// панели справа от истории. `base` — родитель самого старого коммита,
