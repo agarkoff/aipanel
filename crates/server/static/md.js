@@ -209,7 +209,12 @@ const renderMarkdown = (() => {
     if (!gitHash || !root || !/[0-9a-f]{7,64}/.test(root.textContent || '')) return;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const texts = [];
-    while (walker.nextNode()) texts.push(walker.currentNode);
+    while (walker.nextNode()) {
+      // Уже готовую ссылку (например, в подписи вывода) второй раз не разбираем:
+      // вложение `<a>` в `<a>` браузер не покажет, а переход сломается.
+      if (walker.currentNode.parentElement.closest('a')) continue;
+      texts.push(walker.currentNode);
+    }
     for (const text of texts) {
       const value = text.nodeValue || '';
       if (!value) continue;
@@ -249,6 +254,10 @@ const renderMarkdown = (() => {
             parent.append(code);
           }
         } else {
+          // Хеш в `коде` бывает не один: агент пишет `646871d — тема коммита`.
+          // Разбираем такой фрагмент по тексту, а ссылку кладём внутрь `code`,
+          // чтобы фон и шрифт остались у всего куска.
+          linkifyGitHashes(code);
           parent.append(code);
         }
       }
@@ -533,6 +542,20 @@ const renderMarkdown = (() => {
       localImage = null;
       windowsAgent = false;
     }
+  };
+
+  // Хеши в готовом узле, собранном не разбором Markdown: вывод инструмента,
+  // подпись его строки. Возвращает тот же узел; без `opts.gitHash` ничего не
+  // меняет, поэтому вызывать можно не проверяя репозиторий.
+  render.gitHashes = (root, opts = {}) => {
+    if (!root) return root;
+    gitHash = typeof opts.gitHash === 'function' ? opts.gitHash : null;
+    try {
+      linkifyGitHashes(root);
+    } finally {
+      gitHash = null;
+    }
+    return root;
   };
 
   render.keepOpenImages = (from, to) => {

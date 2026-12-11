@@ -663,6 +663,9 @@ function highlightOnOpen(details, body, build) {
       console.error('подсветка:', e);
     }
     if (view) {
+      // Собранное подсветкой тоже отдаём разбору хешей: ссылка на коммит
+      // остаётся и в раскрытом выводе, а не только в свёрнутом тексте.
+      renderMarkdown.gitHashes(view, mdOptions());
       body.replaceChildren(view);
       body.classList.add('hl');
     }
@@ -888,12 +891,20 @@ function buildItem(item, call, opts = {}) {
       body.append(renderMarkdown(item.text, mdOptions()));
     } else {
       body = el('div', 'body', ask ? ask.text : item.text);
+      // Хеш в выводе инструмента (`git log`, `git status`) — такая же ссылка,
+      // как в ответе: подсказка при наведении и панель Git по клику.
+      if (!ask && (item.kind === 'tool_use' || item.kind === 'tool_result')) {
+        renderMarkdown.gitHashes(body, mdOptions());
+      }
     }
     // Вызов инструмента: строка — название и аргументы, а время справа от неё
     // при наведении; пока команда идёт, под строкой тикает таймер. Вопрос
     // Claude не измеряем: он ждёт ответа человека, а не работает.
     const timed = item.kind === 'tool_use' && !ask;
     const summary = el('summary', '', label);
+    // Свёрнутый вывод часто начинается с хеша (`git log --oneline`): в подписи
+    // он тоже ссылка с подсказкой, а не просто текст.
+    if (!ask) renderMarkdown.gitHashes(summary, mdOptions());
     if (timed) {
       const time = el('span', 'call-time');
       time.hidden = true;

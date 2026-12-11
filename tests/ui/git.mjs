@@ -2491,6 +2491,91 @@ try {
       JSON.stringify([COMMITS[1].short, COMMITS[2].short, COMMITS[0].hash]),
     thinkLinks,
   );
+  // Хеш в `коде` не один: агент пишет `646871d — тема коммита`. Ссылкой должен
+  // стать и такой хеш, иначе в ответе он остаётся мёртвым текстом.
+  const codeHash = await evaluate(`(() => {
+    const text = 'Готово: \`${COMMITS[1].short} Агент: история коммитов\` — проверки прошли.';
+    const box = document.createElement('div');
+    box.className = 'md';
+    box.append(renderMarkdown(text, mdOptions()));
+    document.body.append(box);
+    const links = [...box.querySelectorAll('a.git-hash')];
+    const style = links.length ? getComputedStyle(links[0]) : null;
+    const res = {
+      count: links.length,
+      texts: links.map((a) => a.textContent),
+      inCode: links.length === 1 && !!links[0].closest('code'),
+      underline: style
+        ? { line: style.textDecorationLine, style: style.textDecorationStyle }
+        : null,
+    };
+    box.remove();
+    return res;
+  })()`);
+  check(
+    'хеш в коде вместе с текстом — ссылка внутри кода',
+    codeHash.count === 1 &&
+      codeHash.texts[0] === COMMITS[1].short &&
+      codeHash.inCode &&
+      codeHash.underline !== null &&
+      codeHash.underline.line.includes('underline') &&
+      codeHash.underline.style === 'dashed',
+    codeHash,
+  );
+  // Вывод инструмента: `git log --oneline` показывает хеш в первой строке, и
+  // он же стоит в подписи свёрнутого результата. Ссылка нужна в обоих местах,
+  // свёрнутом и раскрытом.
+  const resultHash = await evaluate(`(() => {
+    const text = '${COMMITS[1].short} Агент: история коммитов\\n';
+    const call = { id: 'call-out', kind: 'tool_use', tool: 'shell', text: 'git log --oneline -1' };
+    const node = buildItem({ id: 'call-out:r', ts: 0, role: 'assistant', kind: 'tool_result', text }, call);
+    document.body.append(node);
+    const links = [...node.querySelectorAll('a.git-hash')];
+    const style = links.length ? getComputedStyle(links[0]) : null;
+    const res = {
+      count: links.length,
+      texts: links.map((a) => a.textContent),
+      inSummary: links.some((a) => a.closest('summary') !== null),
+      inBody: links.some((a) => a.closest('.body') !== null),
+      underline: style
+        ? { line: style.textDecorationLine, style: style.textDecorationStyle }
+        : null,
+    };
+    node.remove();
+    return res;
+  })()`);
+  check(
+    'хеш в выводе инструмента — ссылка и в подписи, и в теле',
+    resultHash.count === 2 &&
+      JSON.stringify(resultHash.texts) ===
+        JSON.stringify([COMMITS[1].short, COMMITS[1].short]) &&
+      resultHash.inSummary &&
+      resultHash.inBody &&
+      resultHash.underline !== null &&
+      resultHash.underline.style === 'dashed',
+    resultHash,
+  );
+  const openedHash = await evaluate(`(() => {
+    const text = '${COMMITS[1].short} Агент: история коммитов\\n';
+    const call = { id: 'call-open', kind: 'tool_use', tool: 'shell', text: 'git log --oneline -1' };
+    const node = buildItem({ id: 'call-open:r', ts: 0, role: 'assistant', kind: 'tool_result', text }, call);
+    document.body.append(node);
+    const details = node.querySelector('details');
+    details.open = true;
+    details.dispatchEvent(new Event('toggle'));
+    const body = node.querySelector('.body');
+    const res = {
+      texts: [...body.querySelectorAll('a.git-hash')].map((a) => a.textContent),
+      hl: body.classList.contains('hl'),
+    };
+    node.remove();
+    return res;
+  })()`);
+  check(
+    'раскрытый вывод инструмента хеш не теряет',
+    JSON.stringify(openedHash.texts) === JSON.stringify([COMMITS[1].short]),
+    openedHash,
+  );
   // Пока подробностей нет, плашки не видно: она не должна мелькнуть маленькой
   // внизу, а потом переехать выше хеша, когда ответ агента вырастет.
   const slowHash = 'f'.repeat(40);
@@ -2550,6 +2635,27 @@ try {
       hashJump.focused === COMMITS[1].hash &&
       hashJump.subject === 'Агент: история коммитов',
     hashJump,
+  );
+  // Подпись результата — сама по себе кнопка раскрытия. Хеш в ней ведёт в
+  // панель Git и не должен заодно разворачивать вывод.
+  const summaryClick = await evaluate(`(() => {
+    const text = '${COMMITS[1].short} Агент: история коммитов\\n';
+    const call = { id: 'call-sum', kind: 'tool_use', tool: 'shell', text: 'git log --oneline -1' };
+    const node = buildItem({ id: 'call-sum:r', ts: 0, role: 'assistant', kind: 'tool_result', text }, call);
+    document.body.append(node);
+    const details = node.querySelector('details');
+    node.querySelector('summary a.git-hash').click();
+    const res = {
+      open: details.open,
+      subject: document.querySelector('#git-detail .git-detail-subject')?.textContent,
+    };
+    node.remove();
+    return res;
+  })()`);
+  check(
+    'клик по хешу в подписи вывода открыл панель, а вывод не развернулся',
+    summaryClick.open === false && summaryClick.subject === 'Агент: история коммитов',
+    summaryClick,
   );
   await evaluate(`document.getElementById('hash-test').remove()`);
 

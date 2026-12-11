@@ -3026,13 +3026,14 @@ body.term-height-resizing { cursor: row-resize; user-select: none; }
 .md a { color: var(--accent); }
 /* Хеш коммита — ссылка на строку панели Git: чёрточки вместо сплошной черты,
    как у ветки в шапке панели файлов. Цвет текста не меняем: это не ссылка
-   наружу, а переход внутри панели. */
-.md a.git-hash {
+   наружу, а переход внутри панели. Правило общее: хеш бывает и в ответе, и в
+   подписи вывода инструмента — не только внутри `.md`. */
+a.git-hash {
   color: inherit;
   text-decoration: underline dashed;
   text-underline-offset: 3px;
 }
-.md a.git-hash:hover { color: var(--accent); }
+a.git-hash:hover { color: var(--accent); }
 /* Ссылка на картинку: по клику под ней раскрывается сама картинка. */
 .md a.img-link::before { content: '▸ '; font-size: .85em; }
 .md a.img-link[aria-expanded="true"]::before { content: '▾ '; }
