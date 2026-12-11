@@ -1396,6 +1396,13 @@ impl Agent {
                         let _ = me.terminal.lock().unwrap().remove_session(&session);
                         // Ширина панели файлов у неё тоже больше не нужна.
                         let _ = me.files.lock().unwrap().remove_session(&session);
+                        // Отложки в удалённую сессию отправлять больше некуда, а
+                        // открыть их в панели уже негде — календарик живёт в сессии.
+                        if me.schedules.lock().unwrap().remove_session(&session) {
+                            util::log(&format!(
+                                "отложки: удалены вместе с сессией {session}"
+                            ));
+                        }
                     }
                     me.finish(id, result.map(|()| None));
                 });

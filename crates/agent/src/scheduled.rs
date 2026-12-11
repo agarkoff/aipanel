@@ -217,6 +217,21 @@ impl Store {
         self.save(&file)
     }
 
+    /// Сессию удалили: её отложки отправлять больше некуда, а в панели их уже не
+    /// открыть — календарик живёт в сессии. `true` — что-то удалено.
+    pub fn remove_session(&mut self, session: &str) -> bool {
+        let Ok(_guard) = self.lock_file() else {
+            return false;
+        };
+        let mut file = self.load();
+        let before = file.items.len();
+        file.items.retain(|i| i.session != session);
+        if file.items.len() == before {
+            return false;
+        }
+        self.save(&file).is_ok()
+    }
+
     /// Забирает отложку на отправку, если время пришло и её не забрала другая
     /// копия агента. `after_turn` проверяет планировщик по состоянию сессии.
     pub fn claim(&mut self, id: &str, token: &str, now: i64) -> Option<Item> {
@@ -443,6 +458,21 @@ mod tests {
         assert!(store.remove("s", &item.id, 0).is_err());
         // Метка протухла — убрать можно.
         assert!(store.remove("s", &item.id, CLAIM_TTL_MS + 1).is_ok());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn removing_session_takes_its_schedules() {
+        let path = tmp("session");
+        let mut store = Store::at(path.clone());
+        add(&mut store, "claude:a", "раз", false, 100);
+        add(&mut store, "claude:b", "два", false, 200);
+        assert!(store.remove_session("claude:a"));
+        assert!(store.list("claude:a").is_empty());
+        assert_eq!(store.list("claude:b").len(), 1);
+        // Повторное удаление ничего не находит и не трогает чужое.
+        assert!(!store.remove_session("claude:a"));
+        assert_eq!(store.list("claude:b")[0].text, "два");
         let _ = std::fs::remove_file(&path);
     }
 
