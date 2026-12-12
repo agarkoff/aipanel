@@ -12,6 +12,7 @@ mod ws_browser;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    net::SocketAddr,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -204,8 +205,9 @@ struct Inner {
     /// после первой.
     terminals: HashMap<String, TerminalWait>,
     next_id: u64,
-    fail_window: Option<Instant>,
-    fail_count: u32,
+    /// Ограничение входа: счётчик неудач у каждого адреса свой, поэтому
+    /// перебор с одного адреса не закрывает вход остальным.
+    login: auth::LoginLimiter,
     /// Подписки устройств на push-уведомления по пользователям. Хранят их
     /// агенты, сервер собирает их при подключении агентов.
     push: HashMap<String, Vec<PushSub>>,
@@ -683,6 +685,8 @@ struct App {
     vapid: Option<push::Vapid>,
     /// Контакт для VAPID из `PANEL_VAPID_SUB` (`mailto:…` или `https://…`).
     vapid_contact: Option<String>,
+    /// Пауза ответа на неверный пароль; в тестах нулевая.
+    login_delay: Duration,
 }
 
 impl App {
@@ -783,6 +787,7 @@ async fn main() {
             .ok()
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty()),
+        login_delay: auth::LOGIN_DELAY,
     });
     let bind = std::env::var("BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
 
@@ -806,7 +811,10 @@ async fn main() {
     };
     eprintln!("aipanel-server listening on {bind}");
     tokio::select! {
-        r = axum::serve(listener, router) => {
+        r = axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        ) => {
             if let Err(e) = r {
                 eprintln!("server error: {e}");
             }
@@ -819,9 +827,16 @@ async fn main() {
 mod tests {
     use super::*;
 
-    use aipanel_proto::{AgentMsg, FoldState, ServerMsg, MAX_FAVORITE_TEXT};
+    use std::net::{IpAddr, Ipv4Addr};
 
-    use crate::auth::{hex_decode, hex_encode, parse_users, release_version, session_cookie};
+    use aipanel_proto::{AgentMsg, FoldState, ServerMsg, MAX_FAVORITE_TEXT};
+    use axum::http::{HeaderValue, StatusCode};
+    use axum::Json;
+
+    use crate::auth::{
+        client_ip, hex_decode, hex_encode, parse_users, release_version, session_cookie, LoginLimiter,
+        LOGIN_BLOCK, LOGIN_LIMIT, LOGIN_WINDOW,
+    };
     use crate::ws_agent::on_agent_msg;
     use crate::ws_browser::{on_browser_msg, BrowserMsg};
 
@@ -891,7 +906,164 @@ mod tests {
             users: parse_users(raw).unwrap(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         }
+    }
+
+    fn shared_app(raw: &str) -> Arc<App> {
+        Arc::new(app_with(raw))
+    }
+
+    fn ip4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::new(a, b, c, d))
+    }
+
+    /// Вход от имени конкретного адреса; за прокси адрес берётся из заголовка.
+    async fn login_from(
+        app: &Arc<App>,
+        ip: [u8; 4],
+        forwarded: Option<&str>,
+        password: &str,
+    ) -> StatusCode {
+        let mut headers = HeaderMap::new();
+        if let Some(value) = forwarded {
+            headers.insert("x-forwarded-for", HeaderValue::from_str(value).unwrap());
+        }
+        auth::login(
+            axum::extract::State(Arc::clone(app)),
+            axum::extract::ConnectInfo(SocketAddr::from((ip, 40000))),
+            headers,
+            Json(auth::Login {
+                password: password.to_owned(),
+            }),
+        )
+        .await
+        .status()
+    }
+
+    /// Блокировка одного адреса не должна закрывать вход остальным: раньше
+    /// счётчик был общий, и десять неверных паролей закрывали вход всем.
+    #[tokio::test]
+    async fn login_lockout_is_per_client() {
+        let app = shared_app(SESSION_USERS);
+        let attacker = [10, 0, 0, 1];
+        let neighbor = [10, 0, 0, 2];
+        for _ in 0..LOGIN_LIMIT {
+            assert_eq!(
+                login_from(&app, attacker, None, "wrong-pass").await,
+                StatusCode::UNAUTHORIZED
+            );
+        }
+        assert_eq!(
+            login_from(&app, attacker, None, "alice-pass").await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "адрес, исчерпавший попытки, должен ждать"
+        );
+        assert_eq!(
+            login_from(&app, neighbor, None, "bob-pass").await,
+            StatusCode::NO_CONTENT,
+            "соседний адрес не должен страдать от чужого перебора"
+        );
+    }
+
+    #[tokio::test]
+    async fn login_success_forgets_failures() {
+        let app = shared_app(SESSION_USERS);
+        let ip = [10, 0, 0, 3];
+        for _ in 0..LOGIN_LIMIT - 1 {
+            assert_eq!(
+                login_from(&app, ip, None, "wrong-pass").await,
+                StatusCode::UNAUTHORIZED
+            );
+        }
+        assert_eq!(
+            login_from(&app, ip, None, "alice-pass").await,
+            StatusCode::NO_CONTENT
+        );
+        for _ in 0..LOGIN_LIMIT - 1 {
+            assert_eq!(
+                login_from(&app, ip, None, "wrong-pass").await,
+                StatusCode::UNAUTHORIZED,
+                "после успешного входа счётчик начинается заново"
+            );
+        }
+        assert_eq!(
+            login_from(&app, ip, None, "alice-pass").await,
+            StatusCode::NO_CONTENT
+        );
+    }
+
+    /// За прокси адреса различаются по X-Forwarded-For: перебор с одного
+    /// клиентского адреса блокирует только его.
+    #[tokio::test]
+    async fn login_limits_each_forwarded_address() {
+        let app = shared_app(SESSION_USERS);
+        // Клиент подставляет свой адрес слева; прокси дописывает настоящий справа.
+        for i in 0..LOGIN_LIMIT {
+            let forwarded = format!("198.51.100.{i}, 203.0.113.7");
+            assert_eq!(
+                login_from(&app, [10, 0, 0, 1], Some(&forwarded), "wrong-pass").await,
+                StatusCode::UNAUTHORIZED
+            );
+        }
+        assert_eq!(
+            login_from(&app, [10, 0, 0, 1], Some("198.51.100.99, 203.0.113.7"), "alice-pass").await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "подставленный слева адрес не создаёт новый счётчик"
+        );
+        assert_eq!(
+            login_from(&app, [10, 0, 0, 1], Some("198.51.100.99, 203.0.113.8"), "bob-pass").await,
+            StatusCode::NO_CONTENT,
+            "другой клиент за тем же прокси входит"
+        );
+    }
+
+    #[test]
+    fn client_ip_is_the_address_the_proxy_added() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("198.51.100.66, 203.0.113.7"),
+        );
+        let peer = ip4(127, 0, 0, 1);
+        assert_eq!(
+            client_ip(&headers, peer),
+            ip4(203, 0, 113, 7),
+            "берём последний адрес: его дописал прокси, левый клиент подставил сам"
+        );
+        assert_eq!(client_ip(&HeaderMap::new(), peer), peer);
+        headers.insert("x-forwarded-for", HeaderValue::from_static("not-an-ip"));
+        assert_eq!(client_ip(&headers, peer), peer, "неразобранный заголовок — адрес соединения");
+    }
+
+    #[test]
+    fn login_limiter_block_grows_and_window_expires() {
+        let mut limiter = LoginLimiter::default();
+        let ip = ip4(10, 0, 0, 1);
+        let t0 = Instant::now();
+        for _ in 0..LOGIN_LIMIT - 1 {
+            limiter.failure(ip, t0);
+        }
+        assert_eq!(limiter.check(ip, t0), Ok(()), "предел ещё не исчерпан");
+        limiter.failure(ip, t0);
+        assert_eq!(limiter.check(ip, t0), Err(LOGIN_BLOCK));
+        // Пауза кончилась, но окно ещё идёт: вторая серия подряд даёт паузу вдвое длиннее.
+        let t1 = t0 + LOGIN_BLOCK;
+        assert_eq!(limiter.check(ip, t1), Ok(()));
+        for _ in 0..LOGIN_LIMIT {
+            limiter.failure(ip, t1);
+        }
+        assert_eq!(limiter.check(ip, t1), Err(LOGIN_BLOCK * 2));
+
+        // Окно истекло — старые неудачи не считаются, пауза снова первая.
+        let later = t1 + LOGIN_WINDOW + Duration::from_secs(1);
+        limiter.success(ip);
+        for _ in 0..LOGIN_LIMIT - 1 {
+            limiter.failure(ip, later);
+        }
+        assert_eq!(limiter.check(ip, later), Ok(()), "старые неудачи не в счёт");
+        limiter.failure(ip, later);
+        assert_eq!(limiter.check(ip, later), Err(LOGIN_BLOCK));
     }
 
     #[test]
@@ -1003,6 +1175,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
         on_agent_msg(
             &app,
@@ -1047,6 +1220,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -1131,6 +1305,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -1247,6 +1422,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -1318,6 +1494,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -1363,6 +1540,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -1464,6 +1642,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -1572,6 +1751,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -1682,6 +1862,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -1836,6 +2017,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -1965,6 +2147,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -2075,6 +2258,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -2160,6 +2344,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -2227,6 +2412,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -2271,6 +2457,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -2352,6 +2539,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -2432,6 +2620,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
         let key = ("alice".to_string(), "pc".to_string());
 
@@ -2552,6 +2741,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         // Панель только что перезапустилась, агента в таблице ещё нет: браузер
@@ -2616,6 +2806,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         // Панель вернулась в окно и спрашивает, жива ли связь: ответ нужен
@@ -2735,6 +2926,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         let mut bad = push_sub("evil");
@@ -2833,6 +3025,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_agent_msg(
@@ -2884,6 +3077,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_agent_msg(
@@ -2944,6 +3138,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -3012,6 +3207,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -3067,6 +3263,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(&app, 1, BrowserMsg::ListWidth { width: 420 });
@@ -3136,6 +3333,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         let toggle = |role: &str, text: &str| BrowserMsg::Favorite {
@@ -3224,6 +3422,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_agent_msg(
@@ -3298,6 +3497,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_agent_msg(
@@ -3369,6 +3569,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         // Агент прислал первую страницу — сервер её запомнил.
@@ -3519,6 +3720,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -3580,6 +3782,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -3669,6 +3872,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -3712,6 +3916,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         // Пустой каталог до агента не доходит: панель сразу получает ошибку.
@@ -3780,6 +3985,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         // Пустой текст до агента не доходит: панель сразу получает ошибку.
@@ -3856,6 +4062,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_agent_msg(
@@ -3913,6 +4120,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -3994,6 +4202,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
         let png = AgentMsg::Image {
             id: "img:1".into(),
@@ -4093,6 +4302,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         // Тот же владелец, но не та машина: текст не пересылается.
@@ -4166,6 +4376,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         // Та же машина, но чужой владелец: путь не пересылается.
@@ -4264,6 +4475,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -4349,6 +4561,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         on_browser_msg(
@@ -4478,6 +4691,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[0u8; 32]].concat();
@@ -4550,6 +4764,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         // Три части: две уйдут сразу, третья — после подтверждения первой.
@@ -4683,6 +4898,7 @@ mod tests {
             users: BTreeMap::new(),
             vapid: None,
             vapid_contact: None,
+            login_delay: Duration::ZERO,
         };
 
         let prefs = AgentMsg::LaunchState {

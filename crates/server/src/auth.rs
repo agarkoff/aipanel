@@ -3,12 +3,13 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    net::{IpAddr, SocketAddr},
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use axum::{
-    extract::State,
+    extract::{ConnectInfo, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -118,31 +119,152 @@ pub(crate) fn hex_decode(s: &str) -> Option<Vec<u8>> {
 }
 #[derive(Deserialize)]
 pub(crate) struct Login {
-    password: String,
+    pub(crate) password: String,
+}
+
+/// Сколько неудачных попыток с одного адреса закрывают вход на время.
+pub(crate) const LOGIN_LIMIT: u32 = 10;
+/// Окно, за которое считаются неудачные попытки.
+pub(crate) const LOGIN_WINDOW: Duration = Duration::from_secs(60);
+/// Первая пауза после исчерпания попыток; каждая следующая вдвое длиннее.
+pub(crate) const LOGIN_BLOCK: Duration = Duration::from_secs(30);
+/// Предел роста паузы.
+pub(crate) const LOGIN_BLOCK_MAX: Duration = Duration::from_secs(15 * 60);
+/// Пауза ответа на неверный пароль: перебор с одного адреса почти бесполезен.
+pub(crate) const LOGIN_DELAY: Duration = Duration::from_millis(700);
+/// Запись об адресе, который давно не пытался войти, забывается.
+const LOGIN_IDLE: Duration = Duration::from_secs(15 * 60);
+/// Сколько адресов помним одновременно: за прокси адрес приходит заголовком,
+/// поэтому число адресов ничем не ограничено.
+const LOGIN_CLIENTS: usize = 4096;
+
+#[derive(Clone, Copy)]
+struct Attempt {
+    /// Неудачных попыток в текущем окне.
+    fails: u32,
+    /// Начало окна подсчёта.
+    window: Instant,
+    /// Сколько раз адрес подряд упирался в предел: от этого растёт пауза.
+    blocks: u32,
+    /// До какого времени вход с этого адреса закрыт.
+    blocked_until: Option<Instant>,
+    /// Когда адрес последний раз пытался войти.
+    seen: Instant,
+}
+
+/// Ограничение входа по адресу клиента. Счётчик свой у каждого адреса:
+/// неудачные попытки одного клиента не закрывают вход остальным. Раньше
+/// счётчик был один на сервер, и десять неверных паролей от кого угодно
+/// закрывали вход всем — это и было отказом в обслуживании.
+#[derive(Default)]
+pub(crate) struct LoginLimiter {
+    clients: HashMap<IpAddr, Attempt>,
+}
+
+impl LoginLimiter {
+    /// Можно ли сейчас пробовать войти; `Err` — сколько ещё ждать.
+    pub(crate) fn check(&mut self, ip: IpAddr, now: Instant) -> Result<(), Duration> {
+        let Some(attempt) = self.clients.get(&ip) else {
+            return Ok(());
+        };
+        match attempt.blocked_until {
+            Some(until) if until > now => Err(until.duration_since(now)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Пароль верный: адрес снова чист.
+    pub(crate) fn success(&mut self, ip: IpAddr) {
+        self.clients.remove(&ip);
+    }
+
+    /// Пароль неверный: считаем попытку и, если предел исчерпан, закрываем
+    /// вход с этого адреса. Каждая следующая серия неудач даёт паузу длиннее.
+    pub(crate) fn failure(&mut self, ip: IpAddr, now: Instant) {
+        self.prune(now);
+        let attempt = self.clients.entry(ip).or_insert(Attempt {
+            fails: 0,
+            window: now,
+            blocks: 0,
+            blocked_until: None,
+            seen: now,
+        });
+        attempt.seen = now;
+        if now.saturating_duration_since(attempt.window) > LOGIN_WINDOW {
+            attempt.window = now;
+            attempt.fails = 0;
+            attempt.blocks = 0;
+        }
+        attempt.fails += 1;
+        if attempt.fails >= LOGIN_LIMIT {
+            attempt.blocks += 1;
+            let factor = 1u32 << attempt.blocks.saturating_sub(1).min(5);
+            let block = LOGIN_BLOCK.saturating_mul(factor).min(LOGIN_BLOCK_MAX);
+            attempt.blocked_until = Some(now + block);
+            attempt.fails = 0;
+            attempt.window = now;
+        }
+    }
+
+    /// Не даём карте расти без предела: при доверии прокси адреса приходят
+    /// из заголовка, то есть их может быть сколько угодно.
+    fn prune(&mut self, now: Instant) {
+        if self.clients.len() < LOGIN_CLIENTS {
+            return;
+        }
+        self.clients.retain(|_, attempt| {
+            now.saturating_duration_since(attempt.seen) < LOGIN_IDLE
+                || attempt.blocked_until.is_some_and(|until| until > now)
+        });
+        while self.clients.len() >= LOGIN_CLIENTS {
+            let oldest = self
+                .clients
+                .iter()
+                .min_by_key(|(_, attempt)| attempt.seen)
+                .map(|(ip, _)| *ip);
+            let Some(oldest) = oldest else { break };
+            self.clients.remove(&oldest);
+        }
+    }
+}
+
+/// Адрес, с которого пришёл вход. Панель стоит за прокси, и настоящий адрес
+/// клиента — последний в `X-Forwarded-For`: его дописывает ближайший прокси, а
+/// всё, что клиент прислал сам, остаётся левее. Без прокси заголовок подделывается,
+/// поэтому панель должна быть доступна только через него.
+pub(crate) fn client_ip(headers: &HeaderMap, peer: IpAddr) -> IpAddr {
+    header_str(headers, "x-forwarded-for")
+        .and_then(|value| {
+            value
+                .split(',')
+                .rev()
+                .map(str::trim)
+                .find_map(|part| part.parse().ok())
+        })
+        .unwrap_or(peer)
 }
 
 pub(crate) async fn login(
     State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(body): Json<Login>,
 ) -> Response {
-    {
+    let ip = client_ip(&headers, peer.ip());
+    let blocked = {
         let mut inner = app.lock();
-        let now = Instant::now();
-        if inner
-            .fail_window
-            .is_none_or(|t| now.duration_since(t) > Duration::from_secs(60))
-        {
-            inner.fail_window = Some(now);
-            inner.fail_count = 0;
+        inner.login.check(ip, Instant::now())
+    };
+    if let Err(wait) = blocked {
+        let mut resp = (
+            StatusCode::TOO_MANY_REQUESTS,
+            "слишком много попыток, подождите",
+        )
+            .into_response();
+        if let Ok(secs) = HeaderValue::from_str(&wait.as_secs().max(1).to_string()) {
+            resp.headers_mut().insert(header::RETRY_AFTER, secs);
         }
-        if inner.fail_count >= 10 {
-            return (
-                StatusCode::TOO_MANY_REQUESTS,
-                "слишком много попыток, подождите минуту",
-            )
-                .into_response();
-        }
+        return resp;
     }
     // Вход по одному полю: пользователь определяется по паролю. Перебираем всех,
     // чтобы время ответа не зависело от порядка пользователей в конфиге.
@@ -153,10 +275,19 @@ pub(crate) async fn login(
         }
     }
     let Some(user) = user else {
-        app.lock().fail_count += 1;
-        tokio::time::sleep(Duration::from_millis(700)).await;
+        {
+            let mut inner = app.lock();
+            inner.login.failure(ip, Instant::now());
+        }
+        if !app.login_delay.is_zero() {
+            tokio::time::sleep(app.login_delay).await;
+        }
         return (StatusCode::UNAUTHORIZED, "неверный пароль").into_response();
     };
+    {
+        let mut inner = app.lock();
+        inner.login.success(ip);
+    }
     let token = session_cookie(&app.users[&user], &user, unix_now());
     let secure =
         header_str(&headers, "x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https"));
