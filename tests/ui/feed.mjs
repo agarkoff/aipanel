@@ -3660,6 +3660,32 @@ try {
   check('список сообщений шире прежней колонки в полтора раза',
     Math.abs(navLook.width - navLook.want) <= 1, navLook);
 
+  // Нажатие на строку открытого списка подсвечивает именно её: пока лента
+  // плавно едет к выбранному сообщению, оно стоит на 120px ниже кромки, и
+  // пересчёт по кромке иначе выделял бы предыдущее сообщение.
+  await evaluate(`(() => {
+    document.getElementById('msg-nav-pin').click();
+    const row = document.querySelector('#msg-nav-list .msg-nav-row[data-id="m12"]');
+    row.click();
+  })()`);
+  await sleep(900);
+  const navClick = await evaluate(`(() => {
+    const row = document.querySelector('#msg-nav-list .msg-nav-row[data-id="m12"]');
+    const active = document.querySelector('#msg-nav-list .msg-nav-row.active');
+    return {
+      active: active ? active.dataset.id : '',
+      clicked: row ? row.dataset.id : '',
+      open: document.getElementById('msg-nav').classList.contains('open'),
+    };
+  })()`);
+  check('в списке сообщений выделяется выбранная строка',
+    navClick.open && navClick.active === navClick.clicked && navClick.active === 'm12', navClick);
+  await evaluate(`(() => {
+    const pin = document.getElementById('msg-nav-pin');
+    if (pin.getAttribute('aria-pressed') === 'true') pin.click();
+    setMsgNavOpen(false);
+  })()`);
+
   // Строка хода — то, что человек видит сразу после отправки: время с запроса и
   // токены. Она стоит под лентой и занимает у неё высоту. Раньше прокрутка при
   // этом стояла на месте, и низ последнего сообщения уезжал под кромку: лента

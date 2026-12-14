@@ -151,7 +151,6 @@ function continuePinOlder(list) {
     pinIdx = Math.max(0, at - 2);
     renderPin(list);
     jumpToNode(list[at - 1]);
-    holdPinJump();
     return;
   }
   if (at === 0 && pinOlderPages < PIN_OLDER_MAX && askOlder()) {
@@ -252,6 +251,10 @@ function jumpToNode(node) {
   flashId = node.dataset.id || '';
   node.classList.add('flash');
   flashTimer = setTimeout(clearFlash, 1600);
+  // Сообщение стоит ниже кромки, чтобы был виден ответ; пока лента едет,
+  // закреп и список сообщений не должны пересчитывать выбор по кромке — иначе
+  // подсветится предыдущее сообщение, а не выбранное.
+  holdPinJump();
 }
 
 // Пока лента едет к сообщению, закреп не пересчитываем по положению: он уже
@@ -274,7 +277,6 @@ function jumpToPin() {
   jumpToNode(node);
   pinIdx = pinIdx === 0 ? list.length - 1 : pinIdx - 1;
   renderPin(list);
-  holdPinJump();
 }
 
 $('pin').addEventListener('click', () => {
