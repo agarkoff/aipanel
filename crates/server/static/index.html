@@ -329,14 +329,17 @@
         </svg>
       </button>
     </div>
-    <p id="turn" class="turn" hidden></p>
+    <!-- Строка хода: слева — время и токены, у самого правого края — новости
+         сессии («Доставлено агенту.», ход синхронизации и ошибки). Раньше они
+         висели плашкой над полем ввода и закрывали ленту. -->
+    <div id="turn" class="turn" hidden><span id="turn-main" class="turn-main"></span><span id="hint"></span></div>
     <details id="tasks" class="bg-tasks" hidden>
       <summary><span class="turn-mark" aria-hidden="true">●</span> <span id="tasks-title"></span></summary>
       <ul id="tasks-list" class="bg-tasks-list"></ul>
     </details>
     <div id="prompts" class="prompts" role="region" aria-label="Запросы opencode" aria-live="polite"></div>
-    <!-- Поле ввода и плашка-подсказка над ним делят одну систему координат:
-         подсказка висит поверх ленты и места в раскладке не занимает. -->
+    <!-- Поле ввода и его меню делят одну систему координат: меню висит над
+         полем и места в раскладке не занимает. -->
     <div class="composer-dock">
       <form id="composer" class="composer" hidden>
         <!-- Вставленные картинки до отправки: миниатюры под полем, как в Claude.
@@ -419,7 +422,6 @@
           </span>
         </button>
       </div>
-      <p id="hint" class="hint"></p>
     </div>
     <!-- Панель Git: история коммитов внизу окна, под полем ввода и запросами
          агента, как окно Git в IDEA. Открывается кнопкой в шапке, состояние

@@ -2845,7 +2845,7 @@ try {
   const turnLine = await evaluate(`(() => {
     const load = (patch) => window.__sock.emit({ t: 'agents', agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test',
       sessions: [{ ...window.__session, ...patch }] }] });
-    const read = () => { const b = document.getElementById('turn'); return b.hidden ? null : b.textContent; };
+    const read = () => { const b = document.getElementById('turn'); return b.hidden ? null : document.getElementById('turn-main').textContent; };
     // Блок уведомлений закрыл открытую сессию: открываем её снова.
     load({});
     document.querySelector('#sessions .session').click();
@@ -2887,6 +2887,41 @@ try {
   check('строка хода: зависшая без цифр тоже видна',
     /^✻висит 2д 0[01]ч$/.test(turnLine.stalledNoData || '') && turnLine.stalledNoDataClass, turnLine);
   check('строка хода: сессия не работает — строки нет', turnLine.idle === null, turnLine);
+
+  // Новость сессии («Доставлено агенту.», ход синхронизации) живёт в той же
+  // полосе, что и время с токенами, у самого правого края — простым текстом,
+  // без плашки. Исчезла новость и сессия молчит — полоса прячется.
+  const news = await evaluate(`(() => {
+    const load = (patch) => window.__sock.emit({ t: 'agents', agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test',
+      sessions: [{ ...window.__session, ...patch }] }] });
+    load({ status: 'busy', turn: { started_at: Date.now() - 5000, input: 1000, output: 200 } });
+    const turn = document.getElementById('turn');
+    const hint = document.getElementById('hint');
+    const main = document.getElementById('turn-main');
+    setHint('Доставлено агенту.');
+    const box = turn.getBoundingClientRect();
+    const hb = hint.getBoundingClientRect();
+    const mb = main.getBoundingClientRect();
+    const cs = getComputedStyle(hint);
+    const pad = parseFloat(getComputedStyle(turn).paddingRight);
+    const busy = {
+      visible: !turn.hidden,
+      inside: turn.contains(hint),
+      text: hint.textContent,
+      atRight: Math.abs((box.right - hb.right) - pad) < 2,
+      sameRow: Math.abs(hb.top - mb.top) < 6 && mb.width > 0 && hb.width > 0,
+      plain: cs.borderTopWidth === '0px' && cs.backgroundColor === 'rgba(0, 0, 0, 0)' && cs.position === 'static',
+    };
+    load({});
+    const idleVisible = !turn.hidden;
+    setHint('');
+    return { busy, idleVisible, hiddenAfter: turn.hidden, emptyAfter: hint.textContent };
+  })()`);
+  check('новость сессии — справа в полосе хода простым текстом',
+    news.busy.visible && news.busy.inside && news.busy.text === 'Доставлено агенту.' &&
+    news.busy.atRight && news.busy.sameRow && news.busy.plain, news);
+  check('новость держит полосу видимой, пока сессия молчит, и исчезает пустой',
+    news.idleVisible && news.hiddenAfter && news.emptyAfter === '', news);
 
   // Токены сессии за всё время: строка под идентификатором в панели под стрелкой —
   // сумма, вход и выход. Чисел нет — строки нет (агент старой версии, сессия без

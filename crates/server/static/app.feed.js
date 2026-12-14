@@ -48,30 +48,37 @@ const whenText = (ts) =>
   new Date(ts).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
 
 // Строка хода: время с запроса и токены, записанные в транскрипт. Токены
-// подагента показывает его панель: у открытой ленты своя шапка.
+// подагента показывает его панель: у открытой ленты своя шапка. Справа в этой
+// же полосе живёт новость сессии (`#hint`): она видна у самого края и не
+// сдвигает ни ленту, ни поле ввода.
 function renderTurn() {
   const box = $('turn');
+  const main = $('turn-main');
   box.classList.remove('done', 'stalled');
   const cur = current();
   const busy = Boolean(cur && cur.agent.online && BUSY_STATUSES.has(cur.session.status));
   const turn = busy ? cur.session.turn : null;
+  // Новость — причина показать полосу даже тогда, когда сессия молчит.
+  const hasHint = Boolean($('hint').textContent);
   // Цифры хода бывают неизвестны: запрос к opencode не удался или ответил не то.
   // Прятать из-за этого всю строку нельзя — занятая сессия становится
   // неотличимой от простаивающей. Показываем хотя бы возраст последней
   // активности, как у зависшей.
   if (!turn) {
     if (!busy) {
-      box.hidden = true;
+      main.replaceChildren();
+      main.removeAttribute('title');
+      box.hidden = !hasHint;
       return;
     }
     const stalled = cur.session.status === 'stalled';
     if (stalled) box.classList.add('stalled');
     const age = cur.session.updated_at ? fmtElapsed(Date.now() - cur.session.updated_at) : '';
     const label = age ? `${stalled ? 'висит' : 'тихо'} ${age}` : stalled ? 'висит' : 'работает';
-    box.title = stalled
+    main.title = stalled
       ? 'Сессия приняла запрос, но ничего не выполняет: время с последней активности'
       : 'Сессия работает: время с последней активности, токены хода не получены';
-    box.replaceChildren(el('span', 'turn-mark', '✻'), el('span', '', label));
+    main.replaceChildren(el('span', 'turn-mark', '✻'), el('span', '', label));
     box.hidden = false;
     return;
   }
@@ -84,20 +91,22 @@ function renderTurn() {
     const since = cur.session.updated_at || turn.started_at;
     box.classList.add('stalled');
     if (since) parts.push(el('span', '', `висит ${fmtElapsed(Date.now() - since)}`));
-    box.title =
+    main.title =
       'Сессия приняла запрос, но ничего не выполняет: время с последней активности и токены хода, ' +
       '↑ контекст последнего ответа, ↓ выход за ход';
   } else {
     parts.push(el('span', '', fmtElapsed(Date.now() - turn.started_at)));
-    box.title = 'Время с запроса и токены, записанные в транскрипт: ↑ контекст последнего ответа, ↓ выход за ход';
+    main.title = 'Время с запроса и токены, записанные в транскрипт: ↑ контекст последнего ответа, ↓ выход за ход';
   }
   if (turn.input) parts.push(el('span', '', `↑ ${fmtTokens(turn.input)}`));
   if (turn.output) parts.push(el('span', '', `↓ ${fmtTokens(turn.output)}`));
   if (!parts.length) {
-    box.hidden = true;
+    main.replaceChildren();
+    main.removeAttribute('title');
+    box.hidden = !hasHint;
     return;
   }
-  box.replaceChildren(el('span', 'turn-mark', '✻'), ...parts);
+  main.replaceChildren(el('span', 'turn-mark', '✻'), ...parts);
   box.hidden = false;
 }
 setInterval(() => {
@@ -222,12 +231,14 @@ function renderHeader() {
   // Стрелка истории подчиняется тем же правилам, что поле: без отправки не нужна.
   syncHistoryNav();
   if (!$('hint').dataset.sticky) {
-    $('hint').className = 'hint';
+    $('hint').classList.remove('error');
     $('hint').textContent = !agent.online
       ? ''
       : session.status === 'stalled'
         ? STALLED_HINT
         : DELIVERY[session.delivery] || '';
+    // Текст подсказки сменился — полоса хода решает, показывать ли себя.
+    renderTurn();
   }
 }
 
@@ -479,7 +490,7 @@ function limitHint(agent, session) {
 function setHint(text, isError, opts) {
   const hint = $('hint');
   hint.textContent = text;
-  hint.className = isError ? 'hint error' : 'hint';
+  hint.classList.toggle('error', Boolean(isError));
   if (opts && opts.action) {
     const action = el('button', 'hint-action', opts.action.label);
     action.type = 'button';
@@ -502,6 +513,8 @@ function setHint(text, isError, opts) {
   } else {
     delete hint.dataset.sticky;
   }
+  // Полоса хода показывает новость справа и прячется, когда сказать нечего.
+  renderTurn();
 }
 
 // Кнопка в шапке (компьютер) и строка в панели под стрелкой (телефон) копируют одно и то же.

@@ -3488,7 +3488,8 @@ a.git-hash:hover { color: var(--accent); }
   .sub-card.running .sub-card-dot { animation: none; }
 }
 
-/* Строка хода: время и токены, пока сессия работает. Одна и та же на любом экране. */
+/* Строка хода: слева время и токены, справа у края — новости сессии. Одна и та
+   же на любом экране. */
 .turn {
   margin: 0;
   padding: 6px 16px;
@@ -3498,10 +3499,30 @@ a.git-hash:hover { color: var(--accent); }
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   display: flex;
+  align-items: baseline;
   gap: 12px;
   flex-wrap: wrap;
 }
 .turn[hidden] { display: none; }
+/* Время и токены держатся вместе и переносятся одной группой: новость справа
+   не должна вставать между ними. */
+.turn-main {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+/* Новость сессии — простой текст у правого края полосы, без плашки: она
+   появляется и пропадает сама, а место в ленте не занимает. */
+#hint {
+  margin-left: auto;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+#hint:empty { display: none; }
+#hint.error { color: var(--wait); }
 .turn .turn-mark { color: var(--busy); animation: turn-pulse 1.6s ease-in-out infinite; }
 /* У завершённого подагента и у зависшей сессии идти нечему: точка не пульсирует. */
 .turn.done .turn-mark,
@@ -3703,35 +3724,11 @@ a.git-hash:hover { color: var(--accent); }
 .composer textarea.has-history-nav { padding-right: 76px; }
 .hint { margin: 0; padding: 0 16px 8px; background: var(--panel); color: var(--muted); font-size: 12px; min-height: 0; }
 .hint.error { color: var(--wait); }
-/* Поле ввода и подсказка над ним: подсказка висит в этой системе координат. */
+/* Меню отправки позиционируется от формы: она — его система координат. */
 .composer-dock { position: relative; }
-/* Подсказка — небольшая плашка справа над полем ввода, а не строка в потоке:
-   иначе «Доставлено агенту.» и другие новости меняли высоту ленты, поле ввода
-   подпрыгивало, а прокрутка сбивалась. Плашка ничего не сдвигает и не ловит
-   нажатия — они проходят к ленте под ней. */
-#hint {
-  position: absolute;
-  right: 16px;
-  bottom: calc(100% + 8px);
-  z-index: 3;
-  max-width: min(520px, calc(100% - 16px));
-  margin: 0;
-  padding: 5px 10px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--panel);
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, .14);
-  pointer-events: none;
-}
-#hint.error { color: var(--wait); }
-/* Действие в подсказке («Приложить файлом»): сама плашка нажатий не ловит,
-   иначе они уходили бы в ленту под ней, поэтому кнопка включает их себе. */
+/* Действие в подсказке («Приложить файлом»): новость лежит полосой хода, и
+   кнопка рядом с её текстом должна ловить нажатия. */
 #hint .hint-action {
-  pointer-events: auto;
   margin-left: 4px;
   padding: 1px 8px;
   border: 1px solid var(--line);
@@ -4134,9 +4131,8 @@ button .icon { display: none; }
   .md pre code { font-size: 12px; }
   .md ul, .md ol { padding-left: 1.25em; }
 
-  /* Плашка подсказки висит над полем ввода — ближе к краю экрана, чем на
-     компьютере: поля формы на телефоне уже. */
-  #hint { right: 12px; bottom: calc(100% + 6px); max-width: min(520px, calc(100% - 24px)); }
+  /* Полоса хода на телефоне — по краям поля ввода, а не шире него. */
+  .turn { padding: 6px 12px; }
   .composer-dock { order: 2; }
   .composer {
     padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
