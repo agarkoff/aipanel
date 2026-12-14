@@ -19,9 +19,11 @@
   --diff-del: #fbe9e7;
   /* Выделенная строка дерева файлов — светло-сиреневая, как в IDEA. */
   --select: #e9e4ff;
-  /* Поиск по файлу: все совпадения жёлтым, текущее — оранжевее. */
+  /* Поиск по файлу: все совпадения жёлтым, текущее — оранжевее, строка
+     текущего совпадения — светло-жёлтым. */
   --find: #ffe066;
   --find-current: #ffb347;
+  --find-line: rgba(255, 224, 102, .34);
   /* Скопированная история копии сессии: лента подчёркивает её еле заметным фоном. */
   --fork-bg: rgba(47, 111, 222, .045);
   /* Подсветка синтаксиса (hl.js) */
@@ -53,6 +55,7 @@
     --select: #332e4d;
     --find: #e2bd35;
     --find-current: #f0a126;
+    --find-line: rgba(226, 189, 53, .22);
     --fork-bg: rgba(110, 160, 255, .05);
     --hl-k: #d197e8;
     --hl-t: #e5b567;
@@ -2014,6 +2017,19 @@ mark.file-find-mark {
 mark.file-find-mark.file-find-current {
   background: var(--find-current);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--find-current) 75%, #000 25%);
+}
+/* Строка с текущим совпадением, найденным поиском по файлу, подсвечивается
+   светло-жёлтым целиком — её видно, даже если совпадение короткое. */
+.code-line.file-find-line,
+.diff-side.file-find-line,
+.file-doc .file-find-line {
+  background: var(--find-line);
+}
+.file-code:not(.diff-code) .code-line.file-find-line .code-num,
+.file-find-line .diff-nums { background: var(--find-line); }
+.file-doc .file-find-line {
+  border-radius: 4px;
+  box-shadow: 0 0 0 3px var(--find-line);
 }
 /* Заголовок хунка (`@@ ... @@`) нужен только разбору патча, человеку он не
    показывается: номера строк и разделители скрытых кусков дают контекст. */

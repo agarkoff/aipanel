@@ -907,14 +907,20 @@ try {
       current: marks.filter((m) => m.classList.contains('file-find-current')).length,
       label: document.getElementById('file-find-count').textContent,
       bg: marks[0] ? getComputedStyle(marks[0]).backgroundColor : '',
+      line: Boolean(marks[0]?.closest('.code-line.file-find-line')),
+      lineBg: marks[0]
+        ? getComputedStyle(marks[0].closest('.code-line') || marks[0]).backgroundColor
+        : '',
       disabled: document.getElementById('file-find-prev').disabled,
     };
   })()`);
   check(
-    'поиск сразу выделяет найденное жёлтым',
+    'поиск сразу выделяет найденное жёлтым и подсвечивает строку',
     foundOne.count === 1 && foundOne.texts[0] === 'main' &&
       foundOne.current === 1 && foundOne.label === '1 из 1' &&
-      foundOne.bg !== '' && foundOne.bg !== 'rgba(0, 0, 0, 0)' && !foundOne.disabled,
+      foundOne.bg !== '' && foundOne.bg !== 'rgba(0, 0, 0, 0)' &&
+      foundOne.line && foundOne.lineBg !== '' && foundOne.lineBg !== 'rgba(0, 0, 0, 0)' &&
+      !foundOne.disabled,
     foundOne,
   );
   await fileFind('i');
@@ -924,11 +930,13 @@ try {
       count: marks.length,
       current: marks.findIndex((m) => m.classList.contains('file-find-current')),
       label: document.getElementById('file-find-count').textContent,
+      line: document.querySelector('#file-body .code-line.file-find-line .code-text')?.textContent || '',
     };
   })()`);
   check(
-    'все совпадения выделены, текущее одно',
-    foundMany.count === 3 && foundMany.current === 0 && foundMany.label === '1 из 3',
+    'все совпадения выделены, текущее одно, его строка — светло-жёлтая',
+    foundMany.count === 3 && foundMany.current === 0 && foundMany.label === '1 из 3' &&
+      foundMany.line === 'fn main() {',
     foundMany,
   );
   await evaluate(`document.getElementById('file-find-next').click()`);
@@ -937,18 +945,58 @@ try {
     return {
       current: marks.findIndex((m) => m.classList.contains('file-find-current')),
       label: document.getElementById('file-find-count').textContent,
+      line: document.querySelector('#file-body .code-line.file-find-line .code-text')?.textContent || '',
     };
   })()`);
-  check('стрелка вниз ведёт ко второму совпадению', nextTwo.current === 1 && nextTwo.label === '2 из 3', nextTwo);
+  check(
+    'стрелка вниз ведёт ко второму совпадению и выделяет его строку',
+    nextTwo.current === 1 && nextTwo.label === '2 из 3' &&
+      nextTwo.line.includes('println!'),
+    nextTwo,
+  );
+  await evaluate(`document.querySelectorAll('#file-body mark.file-find-mark')[2].click()`);
+  const clickedMatch = await evaluate(`(() => {
+    const marks = [...document.querySelectorAll('#file-body mark.file-find-mark')];
+    return {
+      current: marks.findIndex((m) => m.classList.contains('file-find-current')),
+      label: document.getElementById('file-find-count').textContent,
+      line: document.querySelector('#file-body .code-line.file-find-line .code-text')?.textContent || '',
+    };
+  })()`);
+  check(
+    'нажатие на результат поиска выделяет его строку светло-жёлтым',
+    clickedMatch.current === 2 && clickedMatch.label === '3 из 3' &&
+      clickedMatch.line.includes('println!'),
+    clickedMatch,
+  );
+  await evaluate(`document.getElementById('file-find-prev').click()`);
+  const prevTwo = await evaluate(`(() => {
+    const marks = [...document.querySelectorAll('#file-body mark.file-find-mark')];
+    return {
+      current: marks.findIndex((m) => m.classList.contains('file-find-current')),
+      label: document.getElementById('file-find-count').textContent,
+      line: document.querySelector('#file-body .code-line.file-find-line .code-text')?.textContent || '',
+    };
+  })()`);
+  check(
+    'стрелка вверх ведёт к предыдущему совпадению и его строке',
+    prevTwo.current === 1 && prevTwo.label === '2 из 3' && prevTwo.line.includes('println!'),
+    prevTwo,
+  );
   await evaluate(`document.getElementById('file-find-prev').click()`);
   const prevOne = await evaluate(`(() => {
     const marks = [...document.querySelectorAll('#file-body mark.file-find-mark')];
     return {
       current: marks.findIndex((m) => m.classList.contains('file-find-current')),
       label: document.getElementById('file-find-count').textContent,
+      line: document.querySelector('#file-body .code-line.file-find-line .code-text')?.textContent || '',
     };
   })()`);
-  check('стрелка вверх возвращает к первому совпадению', prevOne.current === 0 && prevOne.label === '1 из 3', prevOne);
+  check(
+    'стрелка вверх возвращает к первому совпадению и его строке',
+    prevOne.current === 0 && prevOne.label === '1 из 3' && prevOne.line === 'fn main() {',
+    prevOne,
+  );
 
   await fileFind('FN');
   await evaluate(`document.getElementById('file-find-case').click()`);
@@ -1080,10 +1128,12 @@ try {
   const mdFind = await evaluate(`(() => ({
     marks: [...document.querySelectorAll('#file-body .file-doc mark.file-find-mark')].map((m) => m.textContent),
     label: document.getElementById('file-find-count').textContent,
+    line: document.querySelector('#file-body .file-doc .file-find-line')?.textContent || '',
   }))()`);
   check(
-    'поиск в «Чтении» Markdown находит текст внутри разметки',
-    mdFind.marks.join(',') === 'код' && mdFind.label === '1 из 1',
+    'поиск в «Чтении» Markdown находит текст внутри разметки и выделяет блок',
+    mdFind.marks.join(',') === 'код' && mdFind.label === '1 из 1' &&
+      mdFind.line.includes('код'),
     mdFind,
   );
 
@@ -1354,10 +1404,12 @@ try {
     scroll: Math.round(document.querySelector('#file-body .diff-code').scrollTop),
     current: [...document.querySelectorAll('#file-body mark.file-find-mark.file-find-current')]
       .map((m) => m.textContent).join(''),
+    line: document.querySelector('#file-body .file-find-line .code-text')?.textContent || '',
   }))()`);
   check(
-    'стрелки вниз листают результаты поиска по патчу и прокручивают к ним',
-    diffFindLast.label === '3 из 3' && diffFindLast.scroll > 0 && diffFindLast.current === 'new ',
+    'стрелки вниз листают результаты поиска по патчу, прокручивают и выделяют строку',
+    diffFindLast.label === '3 из 3' && diffFindLast.scroll > 0 &&
+      diffFindLast.current === 'new ' && diffFindLast.line === 'new 118',
     diffFindLast,
   );
   await fileFindKey('Escape');

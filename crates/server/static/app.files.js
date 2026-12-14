@@ -2723,6 +2723,9 @@ function fileFindView(tab) {
 // разметка снова такая же, какой её построили для файла или диффа.
 function clearFileFindMarks(root) {
   if (!root) return;
+  for (const line of root.querySelectorAll('.file-find-line')) {
+    line.classList.remove('file-find-line');
+  }
   const marks = [...root.querySelectorAll('mark.file-find-mark')];
   if (!marks.length) return;
   const parents = new Set();
@@ -2892,14 +2895,32 @@ function scrollToFileFindMatch(tab, mark, center) {
   }
 }
 
-// Сделать совпадение `index` текущим: оно выделяется сильнее жёлтого и
-// прокручивается в окно вкладки.
+// Строка или блок, к которому относится найденный кусок: в строках файла и
+// патча это строка (в side-by-side — своя колонка), в документе — абзац,
+// заголовок, пункт списка или ячейка таблицы.
+function fileFindLineOf(mark, view) {
+  if (!mark || !view) return null;
+  if (view.read) {
+    let block = mark.parentElement;
+    while (block && block !== view.root && !FILE_FIND_BLOCKS.has(block.tagName)) {
+      block = block.parentElement;
+    }
+    return block && block !== view.root ? block : null;
+  }
+  return mark.closest('.diff-side, .code-line');
+}
+
+// Сделать совпадение `index` текущим: оно выделяется сильнее жёлтого, его
+// строка — светло-жёлтым, и строка прокручивается в окно вкладки.
 function showFileFindMatch(tab, index, opts = {}) {
   const state = fileFindState(tab);
   const view = fileFindView(tab);
   if (view) {
     for (const mark of view.root.querySelectorAll('mark.file-find-mark.file-find-current')) {
       mark.classList.remove('file-find-current');
+    }
+    for (const line of view.root.querySelectorAll('.file-find-line')) {
+      line.classList.remove('file-find-line');
     }
   }
   const total = state.matches.length;
@@ -2910,7 +2931,13 @@ function showFileFindMatch(tab, index, opts = {}) {
   }
   state.index = ((index % total) + total) % total;
   const marks = state.matches[state.index] || [];
-  for (const mark of marks) mark.classList.add('file-find-current');
+  const lines = new Set();
+  for (const mark of marks) {
+    mark.classList.add('file-find-current');
+    const line = fileFindLineOf(mark, view);
+    if (line) lines.add(line);
+  }
+  for (const line of lines) line.classList.add('file-find-line');
   if (view && marks.length && opts.scroll !== false) {
     scrollToFileFindMatch(tab, marks[0], Boolean(opts.center));
   }
@@ -3467,6 +3494,19 @@ $('file-find-case').addEventListener('click', () => toggleFileFindFlag('caseSens
 $('file-find-recent').addEventListener('click', showFileFindRecent);
 $('file-find-prev').addEventListener('click', () => stepFileFind(findFileTab(fileTab), -1));
 $('file-find-next').addEventListener('click', () => stepFileFind(findFileTab(fileTab), 1));
+// Клик по подсвеченному совпадению в файле тоже делает его текущим: строка
+// выделяется светло-жёлтым, как после стрелок поиска.
+$('file-body').addEventListener('click', (e) => {
+  if (e.ctrlKey || e.metaKey) return;
+  const tab = findFileTab(fileTab);
+  if (!tab) return;
+  const mark = e.target instanceof Element ? e.target.closest('mark.file-find-mark') : null;
+  if (!mark || !$('file-body').contains(mark)) return;
+  const state = fileFindState(tab);
+  const id = Number(mark.dataset.find);
+  if (!Number.isInteger(id) || id < 0 || id >= state.matches.length) return;
+  showFileFindMatch(tab, id, { scroll: true });
+});
 
 // Клик по ленте убирает выезжающую панель: она закрывала чтение, и место
 // теперь у ленты. Закреплённая колонка остаётся.
