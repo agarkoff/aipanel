@@ -1963,7 +1963,7 @@ body.files-resizing { cursor: col-resize; user-select: none; }
   padding: 0 2px 0 6px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--bg);
+  background: var(--panel);
 }
 .git-search:focus-within { border-color: var(--accent); }
 .git-search-go {
