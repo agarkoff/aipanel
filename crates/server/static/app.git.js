@@ -498,6 +498,7 @@ function applyGitAgents() {
     return;
   }
   // Недавние запросы поиска — часть состояния у агента, одна на машину.
+  // Список общий для поиска по истории Git и поиска по открытому файлу.
   if (Array.isArray(state.queries)) {
     gitPanel.recent = state.queries.map((q) => String(q)).filter(Boolean).slice(0, 20);
   }
@@ -1006,7 +1007,7 @@ function closeGitMenu() {
   gitPanel.menuAnchor = '';
   gitMenu.anchor = null;
   if (gitMenu.box) gitMenu.box.hidden = true;
-  for (const id of ['git-branch-filter', 'git-user-filter', 'git-date-filter', 'git-search-recent']) {
+  for (const id of ['git-branch-filter', 'git-user-filter', 'git-date-filter', 'git-search-recent', 'file-find-recent']) {
     const button = $(id);
     if (button) button.setAttribute('aria-expanded', 'false');
   }
@@ -1063,14 +1064,15 @@ function showGitMenu(anchorId, items, keep) {
   placeGitMenu(anchor);
 }
 
-function showGitSearchRecent() {
+// Общее меню недавних запросов: им пользуются и поиск по истории Git, и
+// поиск по открытому файлу. Список один на машину — что искали в одном месте,
+// подсказывается и в другом.
+function showSearchRecent(anchorId, input, apply) {
   const items = gitPanel.recent.map((query) => ({
     label: query,
     action: () => {
-      $('git-search').value = query;
-      gitPanel.query = query;
-      rememberGitQuery(query);
-      applyGitFilters();
+      input.value = query;
+      apply(query);
     },
   }));
   if (gitPanel.recent.length) {
@@ -1085,7 +1087,15 @@ function showGitSearchRecent() {
   } else {
     items.push({ label: 'Недавних запросов нет' });
   }
-  showGitMenu('git-search-recent', items);
+  showGitMenu(anchorId, items);
+}
+
+function showGitSearchRecent() {
+  showSearchRecent('git-search-recent', $('git-search'), (query) => {
+    gitPanel.query = query;
+    rememberGitQuery(query);
+    applyGitFilters();
+  });
 }
 
 function showGitBranchMenu(keep) {

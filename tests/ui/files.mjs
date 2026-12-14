@@ -717,12 +717,14 @@ try {
     meta: document.getElementById('file-meta').textContent,
     asked: window.__images,
     readText: window.__sent.some((m) => m.t === 'read_file' && m.path === 'shots/shot.webp'),
+    findHidden: document.getElementById('file-find').hidden,
   }))()`);
   check(
     'картинка взята байтами, а не прочитана текстом',
     image.src.startsWith('blob:') && image.lines === 0 && !image.readText,
     image,
   );
+  check('у рисунка плашки поиска нет', image.findHidden, image);
   check(
     'путь картинки спрошен точный и в своей сессии',
     image.asked.length === 1 &&
@@ -785,12 +787,14 @@ try {
     img: document.querySelectorAll('#file-body img.file-image-img').length,
     lines: document.querySelectorAll('#file-body .code-line').length,
     text: document.querySelector('#file-body .code-text')?.textContent || '',
+    findShown: !document.getElementById('file-find').hidden,
   }))()`);
   check(
     'исходник svg показан текстом',
     svgSource.img === 0 && svgSource.lines >= 1 && svgSource.text.startsWith('<svg'),
     svgSource,
   );
+  check('у исходника svg появляется плашка поиска', svgSource.findShown, svgSource);
   await evaluate(`(() => {
     for (const x of document.querySelectorAll('#file-tabs .file-tab .file-tab-x')) x.click();
     return true;
@@ -856,6 +860,179 @@ try {
     askFromFile,
   );
 
+  // Плашка вкладки файла: поиск как в панели Git, жёлтые совпадения прямо в
+  // тексте и стрелки вверх/вниз по результатам поиска.
+  const findBar = await evaluate(`(() => {
+    const bar = document.getElementById('file-find');
+    const view = document.getElementById('file-view');
+    return {
+      inside: view.contains(bar),
+      shown: !bar.hidden,
+      jumpsHidden: document.getElementById('file-find-jumps').hidden,
+      regex: document.getElementById('file-find-regex')?.textContent || '',
+      cc: document.getElementById('file-find-case')?.textContent || '',
+      recent: Boolean(document.getElementById('file-find-recent')),
+    };
+  })()`);
+  check(
+    'плашка поиска стоит внутри вкладки файла, а не в шапке',
+    findBar.inside && findBar.shown && findBar.jumpsHidden &&
+      findBar.regex === '.*' && findBar.cc === 'Cc' && findBar.recent,
+    findBar,
+  );
+  const fileFind = (text) =>
+    evaluate(`(() => {
+      const input = document.getElementById('file-find-input');
+      input.value = ${JSON.stringify(text)};
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`);
+  const fileFindKey = (key, opts = {}) =>
+    evaluate(`(() => {
+      const input = document.getElementById('file-find-input');
+      input.dispatchEvent(new KeyboardEvent('keydown', {
+        key: ${JSON.stringify(key)},
+        shiftKey: ${JSON.stringify(Boolean(opts.shift))},
+        bubbles: true,
+        cancelable: true,
+      }));
+      return true;
+    })()`);
+  await fileFind('main');
+  const foundOne = await evaluate(`(() => {
+    const marks = [...document.querySelectorAll('#file-body mark.file-find-mark')];
+    return {
+      count: marks.length,
+      texts: marks.map((m) => m.textContent),
+      current: marks.filter((m) => m.classList.contains('file-find-current')).length,
+      label: document.getElementById('file-find-count').textContent,
+      bg: marks[0] ? getComputedStyle(marks[0]).backgroundColor : '',
+      disabled: document.getElementById('file-find-prev').disabled,
+    };
+  })()`);
+  check(
+    'поиск сразу выделяет найденное жёлтым',
+    foundOne.count === 1 && foundOne.texts[0] === 'main' &&
+      foundOne.current === 1 && foundOne.label === '1 из 1' &&
+      foundOne.bg !== '' && foundOne.bg !== 'rgba(0, 0, 0, 0)' && !foundOne.disabled,
+    foundOne,
+  );
+  await fileFind('i');
+  const foundMany = await evaluate(`(() => {
+    const marks = [...document.querySelectorAll('#file-body mark.file-find-mark')];
+    return {
+      count: marks.length,
+      current: marks.findIndex((m) => m.classList.contains('file-find-current')),
+      label: document.getElementById('file-find-count').textContent,
+    };
+  })()`);
+  check(
+    'все совпадения выделены, текущее одно',
+    foundMany.count === 3 && foundMany.current === 0 && foundMany.label === '1 из 3',
+    foundMany,
+  );
+  await evaluate(`document.getElementById('file-find-next').click()`);
+  const nextTwo = await evaluate(`(() => {
+    const marks = [...document.querySelectorAll('#file-body mark.file-find-mark')];
+    return {
+      current: marks.findIndex((m) => m.classList.contains('file-find-current')),
+      label: document.getElementById('file-find-count').textContent,
+    };
+  })()`);
+  check('стрелка вниз ведёт ко второму совпадению', nextTwo.current === 1 && nextTwo.label === '2 из 3', nextTwo);
+  await evaluate(`document.getElementById('file-find-prev').click()`);
+  const prevOne = await evaluate(`(() => {
+    const marks = [...document.querySelectorAll('#file-body mark.file-find-mark')];
+    return {
+      current: marks.findIndex((m) => m.classList.contains('file-find-current')),
+      label: document.getElementById('file-find-count').textContent,
+    };
+  })()`);
+  check('стрелка вверх возвращает к первому совпадению', prevOne.current === 0 && prevOne.label === '1 из 3', prevOne);
+
+  await fileFind('FN');
+  await evaluate(`document.getElementById('file-find-case').click()`);
+  const caseOff = await evaluate(`({
+    marks: document.querySelectorAll('#file-body mark.file-find-mark').length,
+    label: document.getElementById('file-find-count').textContent,
+    disabled: document.getElementById('file-find-prev').disabled,
+    pressed: document.getElementById('file-find-case').getAttribute('aria-pressed'),
+  })`);
+  check(
+    '`Cc` включает регистр: другое написание не находится',
+    caseOff.marks === 0 && caseOff.label === '0' && caseOff.disabled && caseOff.pressed === 'true',
+    caseOff,
+  );
+  await evaluate(`document.getElementById('file-find-case').click()`);
+  const caseOn = await evaluate(`({
+    marks: document.querySelectorAll('#file-body mark.file-find-mark').length,
+    pressed: document.getElementById('file-find-case').getAttribute('aria-pressed'),
+  })`);
+  check('без `Cc` то же слово находится в любом регистре', caseOn.marks === 1 && caseOn.pressed === 'false', caseOn);
+
+  await fileFind('m.in');
+  await evaluate(`document.getElementById('file-find-regex').click()`);
+  const regexOn = await evaluate(`({
+    marks: [...document.querySelectorAll('#file-body mark.file-find-mark')].map((m) => m.textContent),
+    pressed: document.getElementById('file-find-regex').getAttribute('aria-pressed'),
+  })`);
+  check(
+    '`.*` ищет регулярное выражение прямо в файле',
+    regexOn.marks.join(',') === 'main' && regexOn.pressed === 'true',
+    regexOn,
+  );
+  await fileFind('[');
+  check('незавершённая регулярка не ломает поиск', await evaluate(`(() => ({
+    marks: document.querySelectorAll('#file-body mark.file-find-mark').length,
+    label: document.getElementById('file-find-count').textContent,
+  }))()`).then((v) => v.marks === 0 && v.label === '0'));
+  await evaluate(`document.getElementById('file-find-regex').click()`);
+
+  // Enter запоминает запрос в общем списке недавних, а стрелка открывает его.
+  await fileFind('main');
+  await fileFindKey('Enter');
+  await sleep(80);
+  const recent = await evaluate(`(() => {
+    const sent = window.__sent.filter((m) => m.t === 'git_state_set');
+    document.getElementById('file-find-recent').click();
+    const items = [...document.querySelectorAll('.git-menu .git-menu-item')].map((b) => b.textContent);
+    return {
+      saved: sent.some((m) => Array.isArray(m.queries) && m.queries.includes('main')),
+      items,
+    };
+  })()`);
+  check(
+    'недавние запросы поиска по файлу — один общий список с Git',
+    recent.saved && recent.items.some((item) => item.includes('main')),
+    recent,
+  );
+  await evaluate(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+  await fileFindKey('Escape');
+  const cleared = await evaluate(`({
+    value: document.getElementById('file-find-input').value,
+    marks: document.querySelectorAll('#file-body mark.file-find-mark').length,
+    label: document.getElementById('file-find-count').textContent,
+    tab: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
+  })`);
+  check(
+    'Esc очищает поиск, не закрывая вкладку файла',
+    cleared.value === '' && cleared.marks === 0 && cleared.label === '' && cleared.tab === 'main.rs',
+    cleared,
+  );
+  await evaluate(`document.getElementById('file-find-recent').click()`);
+  await evaluate(`[...document.querySelectorAll('.git-menu .git-menu-item')]
+    .find((b) => b.textContent.includes('main')).click()`);
+  const recentPick = await evaluate(`({
+    value: document.getElementById('file-find-input').value,
+    marks: [...document.querySelectorAll('#file-body mark.file-find-mark')].map((m) => m.textContent),
+  })`);
+  check(
+    'выбор недавнего запроса возвращает поиск в поле',
+    recentPick.value === 'main' && recentPick.marks.join(',') === 'main',
+    recentPick,
+  );
+  await fileFindKey('Escape');
+
   // Вторая вкладка и переключение: панель открываем снова, файл — другой.
   await evaluate(`document.getElementById('files-btn').click()`);
   await sleep(100);
@@ -897,6 +1074,19 @@ try {
     two.buttons,
   );
 
+  // Поиск в документе Markdown находит слово внутри разметки и переживает
+  // переключение вида: тот же запрос подсвечивается в исходнике.
+  await fileFind('код');
+  const mdFind = await evaluate(`(() => ({
+    marks: [...document.querySelectorAll('#file-body .file-doc mark.file-find-mark')].map((m) => m.textContent),
+    label: document.getElementById('file-find-count').textContent,
+  }))()`);
+  check(
+    'поиск в «Чтении» Markdown находит текст внутри разметки',
+    mdFind.marks.join(',') === 'код' && mdFind.label === '1 из 1',
+    mdFind,
+  );
+
   // «Код» возвращает исходник, «Чтение» — снова документ: вид живёт во вкладке.
   await evaluate(`[...document.querySelectorAll('#file-modes .file-mode-btn')]
     .find((b) => b.textContent === 'Код').click()`);
@@ -913,6 +1103,15 @@ try {
     mdCode.text === '# Проект' && mdCode.num === '1' && mdCode.buttons.join(',') === 'Чтение:,Код:on',
     mdCode,
   );
+  const mdFindCode = await evaluate(`(() => ({
+    marks: [...document.querySelectorAll('#file-body .code-text mark.file-find-mark')].map((m) => m.textContent),
+    value: document.getElementById('file-find-input').value,
+  }))()`);
+  check(
+    'запрос поиска перешёл в «Код» и подсветился в исходнике',
+    mdFindCode.marks.join(',') === 'код' && mdFindCode.value === 'код',
+    mdFindCode,
+  );
   await evaluate(`[...document.querySelectorAll('#file-modes .file-mode-btn')]
     .find((b) => b.textContent === 'Чтение').click()`);
   await sleep(120);
@@ -920,6 +1119,7 @@ try {
     '«Чтение» возвращает документ',
     (await evaluate(`document.querySelector('#file-body .file-doc h1')?.textContent`)) === 'Проект',
   );
+  await fileFindKey('Escape');
 
   await evaluate(`[...document.querySelectorAll('#file-tabs .file-tab')]
     .find((t) => t.textContent.trim() === 'main.rs').click()`);
@@ -974,7 +1174,7 @@ try {
     buttons: [...document.querySelectorAll('#file-modes .file-mode-btn')].map(
       (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
     ),
-    jumps: document.querySelectorAll('#file-modes .diff-jump-btn').length,
+    jumps: document.querySelectorAll('#file-find .diff-jump-btn').length,
   }))()`);
   check(
     'патч Markdown открылся документом, а не строками патча',
@@ -1068,7 +1268,7 @@ try {
   })`);
   await waitFor(`document.querySelectorAll('#file-body .diff-add').length === 3`);
   const jumpBox = await evaluate(`(() => {
-    const jumps = [...document.querySelectorAll('#file-modes .diff-jump-btn')];
+    const jumps = [...document.querySelectorAll('#file-find .diff-jump-btn')];
     return {
       count: jumps.length,
       titles: jumps.map((b) => b.title),
@@ -1083,7 +1283,7 @@ try {
     jumpBox,
   );
   const jump = (dir) =>
-    evaluate(`document.querySelectorAll('#file-modes .diff-jump-btn')[${dir < 0 ? 0 : 1}].click()`);
+    evaluate(`document.querySelectorAll('#file-find .diff-jump-btn')[${dir < 0 ? 0 : 1}].click()`);
   await jump(1);
   await sleep(80);
   const jumpDown = await evaluate(`(() => {
@@ -1128,6 +1328,39 @@ try {
     jumpSplit.split && jumpSplit.scroll > 0 && jumpSplit.flash > 0,
     jumpSplit,
   );
+  // Поиск в патче: совпадения в строках добавляются к общей плашке, а
+  // стрелки найденного листают результаты сверху вниз.
+  await fileFind('new ');
+  const diffFind = await evaluate(`(() => {
+    const marks = [...document.querySelectorAll('#file-body .diff-code mark.file-find-mark')];
+    return {
+      count: new Set(marks.map((m) => m.dataset.find)).size,
+      label: document.getElementById('file-find-count').textContent,
+      jumpsShown: !document.getElementById('file-find-jumps').hidden,
+      jumpOutsideModes: document.querySelectorAll('#file-modes .diff-jump-btn').length === 0,
+    };
+  })()`);
+  check(
+    'поиск по патчу подсвечивает все добавленные строки, стрелки изменений — в той же плашке',
+    diffFind.count === 3 && diffFind.label === '1 из 3' && diffFind.jumpsShown && diffFind.jumpOutsideModes,
+    diffFind,
+  );
+  await evaluate(`document.getElementById('file-find-next').click()`);
+  await sleep(60);
+  await evaluate(`document.getElementById('file-find-next').click()`);
+  await sleep(60);
+  const diffFindLast = await evaluate(`(() => ({
+    label: document.getElementById('file-find-count').textContent,
+    scroll: Math.round(document.querySelector('#file-body .diff-code').scrollTop),
+    current: [...document.querySelectorAll('#file-body mark.file-find-mark.file-find-current')]
+      .map((m) => m.textContent).join(''),
+  }))()`);
+  check(
+    'стрелки вниз листают результаты поиска по патчу и прокручивают к ним',
+    diffFindLast.label === '3 из 3' && diffFindLast.scroll > 0 && diffFindLast.current === 'new ',
+    diffFindLast,
+  );
+  await fileFindKey('Escape');
   await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
   await sleep(150);
 
@@ -1533,11 +1766,22 @@ try {
       ),
       headHeight: Math.round(document.getElementById('file-head').getBoundingClientRect().height),
       composerHidden: document.getElementById('composer').hidden,
+      findShown: !document.getElementById('file-find').hidden,
+      findRight: Math.round(document.getElementById('file-find').getBoundingClientRect().right),
+      wrapRight: Math.round(wrap.right),
+      findInputFont: parseFloat(
+        getComputedStyle(document.getElementById('file-find-input')).fontSize,
+      ),
     };
   })()`);
   check('на телефоне файл занимает весь блок ленты', phoneFile.width === phoneFile.wrap, phoneFile);
   check('вкладка файла открыта и на телефоне', phoneFile.tab === 'README.md' && !phoneFile.hidden, phoneFile);
   check('на телефоне поле ввода тоже остаётся', phoneFile.composerHidden === false, phoneFile);
+  check(
+    'на телефоне плашка поиска влезает по ширине',
+    phoneFile.findShown && phoneFile.findRight <= phoneFile.wrapRight + 1 && phoneFile.findInputFont >= 16,
+    phoneFile,
+  );
   check(
     'вкладки на телефоне компактные, а не в пол-ленты',
     phoneFile.tabHeights.length >= 1 &&

@@ -260,6 +260,55 @@
         <!-- Открытые файлы: текст или дифф под той же полосой вкладок. На
              телефоне занимают место ленты. -->
         <aside id="file-view" class="file-view" role="region" aria-label="Файл проекта" hidden>
+          <!-- Плашка вкладки файла: поиск по тексту и переходы по изменениям
+               патча. Стоит внутри вкладки, над содержимым файла. -->
+          <div id="file-find" class="file-find" hidden>
+            <span id="file-find-jumps" class="diff-jumps">
+              <button id="diff-jump-up" class="diff-jump-btn" type="button" title="Предыдущее изменение" aria-label="Предыдущее изменение">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                  <path d="M8 13V3"></path>
+                  <path d="M3.5 7.5 8 3l4.5 4.5"></path>
+                </svg>
+              </button>
+              <button id="diff-jump-down" class="diff-jump-btn" type="button" title="Следующее изменение" aria-label="Следующее изменение">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                  <path d="M8 3v10"></path>
+                  <path d="M3.5 8.5 8 13l4.5-4.5"></path>
+                </svg>
+              </button>
+            </span>
+            <div id="file-find-box" class="file-find-search">
+              <button id="file-find-go" class="file-find-go" type="button" aria-label="Найти" title="Найти">
+                <svg class="file-find-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                  <circle cx="7" cy="7" r="4.2"></circle>
+                  <path d="M10.2 10.2 13.6 13.6"></path>
+                </svg>
+              </button>
+              <input id="file-find-input" class="file-find-input" type="text" autocomplete="off" spellcheck="false"
+                     placeholder="Поиск в файле" aria-label="Поиск в файле">
+              <button id="file-find-regex" class="file-find-mode" type="button" aria-pressed="false"
+                      title="Искать регулярное выражение" aria-label="Регулярное выражение">.*</button>
+              <button id="file-find-case" class="file-find-mode" type="button" aria-pressed="false"
+                      title="Учитывать регистр" aria-label="Учитывать регистр">Cc</button>
+              <button id="file-find-recent" class="file-find-recent" type="button"
+                      aria-label="Недавние запросы" title="Недавние запросы">
+                <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 6l4 4 4-4"></path>
+                </svg>
+              </button>
+            </div>
+            <span id="file-find-count" class="file-find-count" aria-live="polite"></span>
+            <button id="file-find-prev" class="file-find-nav" type="button" title="Предыдущее совпадение (Shift+Enter)" aria-label="Предыдущее совпадение" disabled>
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                <path d="M3.5 10 8 5.5l4.5 4.5"></path>
+              </svg>
+            </button>
+            <button id="file-find-next" class="file-find-nav" type="button" title="Следующее совпадение (Enter)" aria-label="Следующее совпадение" disabled>
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                <path d="M3.5 6 8 10.5 12.5 6"></path>
+              </svg>
+            </button>
+          </div>
           <div id="file-meta" class="file-meta"></div>
           <div id="file-body" class="file-body"></div>
         </aside>

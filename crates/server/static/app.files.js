@@ -955,6 +955,7 @@ function resetTab(tab, next) {
     loaded: false,
     box: null,
     scroll: 0,
+    find: null,
     ...docState(next.path),
     ...diffState(),
     image: next.image === undefined ? isImagePath(next.path) : Boolean(next.image),
@@ -1547,6 +1548,9 @@ function closeFileView(sync) {
   $('file-modes').replaceChildren();
   $('file-head').hidden = true;
   $('file-body').replaceChildren();
+  $('file-find').hidden = true;
+  $('file-find-input').value = '';
+  $('file-find-count').textContent = '';
   $('file-meta').textContent = '';
   $('file-meta').hidden = true;
   $('file-view').hidden = true;
@@ -1628,7 +1632,10 @@ function renderFileTabs() {
   modes.replaceChildren();
   const active = findFileTab(fileTab);
   $('file-close').hidden = !active;
-  if (!fileTabs.length) return;
+  if (!fileTabs.length) {
+    syncFileFindBar(null);
+    return;
+  }
 
   // Сессия — первая вкладка, без крестика: к переписке возвращаются ею.
   const sessionOn = !active;
@@ -1728,25 +1735,6 @@ function renderFileTabs() {
     }
   }
 
-  // Стрелки к изменениям патча — там же, где его вид: прыгают к предыдущему
-  // и следующему изменению, не листая контекст вокруг них. У Markdown это
-  // работает и в «Чтении»: там изменения размечены блоками документа.
-  if (active && active.kind === 'diff' && !active.image) {
-    const nav = el('span', 'diff-jumps');
-    for (const [dir, title, paths] of [
-      [-1, 'Предыдущее изменение', ['M8 13V3', 'M3.5 7.5 8 3l4.5 4.5']],
-      [1, 'Следующее изменение', ['M8 3v10', 'M3.5 8.5 8 13l4.5-4.5']],
-    ]) {
-      const button = el('button', 'diff-jump-btn');
-      button.type = 'button';
-      button.title = title;
-      button.setAttribute('aria-label', title);
-      button.append(icon(paths));
-      button.addEventListener('click', () => jumpDiffChange(active, dir));
-      nav.append(button);
-    }
-    modes.append(nav);
-  }
   // SVG — и рисунок, и текст: переключатель стоит там же, где вид патча.
   if (active && active.kind !== 'diff' && hasSourceView(active.path)) {
     for (const [shown, label] of [
@@ -1772,6 +1760,7 @@ function renderFileTabs() {
       modes.append(button);
     }
   }
+  syncFileFindBar(active);
 }
 
 // Вид вкладки меняется на месте: у патча в «Чтении» догружается файл версии.
@@ -1806,6 +1795,7 @@ function renderFileBody() {
     body.replaceChildren();
     meta.textContent = '';
     meta.hidden = true;
+    syncFileFindBar(null);
     return;
   }
   if (tab.kind === 'diff') {
@@ -1834,6 +1824,8 @@ function renderFileBody() {
       const wait = !tab.readLoaded ? tab.readError || 'Загрузка документа…' : 'Загрузка патча…';
       body.replaceChildren(el('div', 'empty', wait));
       if (!tab.readLoaded && tab.readError) body.lastChild.classList.add('error');
+      fileFindState(tab).matches = [];
+      syncFileFindBar(tab);
       return;
     }
     if (!tab.readBox) tab.readBox = readBox(tab);
@@ -1848,6 +1840,7 @@ function renderFileBody() {
     } else {
       tab.readBox.scrollTop = tab.readScroll || 0;
     }
+    refreshFileFindView(tab);
     return;
   }
 
@@ -1863,6 +1856,8 @@ function renderFileBody() {
           : 'Загрузка файла…';
     body.replaceChildren(el('div', 'empty', tab.error || text));
     if (tab.error) body.lastChild.classList.add('error');
+    fileFindState(tab).matches = [];
+    syncFileFindBar(tab);
     return;
   }
   if (!tab.box) {
@@ -1884,6 +1879,7 @@ function renderFileBody() {
     tab.box.classList.add('swap-in');
     setTimeout(() => tab.box.classList.remove('swap-in'), 320);
   }
+  refreshFileFindView(tab);
 }
 
 // Документ Markdown: та же разметка, что у ленты, но без сжатия сообщения —
@@ -2474,6 +2470,7 @@ function expandDiffGap(tab, gap, dir) {
   else gap.node.after(frag);
   gap.label.textContent = diffGapLabel(gap.count - gap.up - gap.down);
   if (gap.count - gap.up - gap.down <= 0) closeDiffGap(gap);
+  if (tab.id === fileTab) refreshFileFindView(tab);
 }
 
 // Кусок раскрыт целиком: разделитель и заголовок следующего хунка больше не
@@ -2690,6 +2687,409 @@ function jumpDiffChange(tab, dir) {
     target.classList.add('diff-jump-flash');
     setTimeout(() => target.classList.remove('diff-jump-flash'), 1400);
   }
+}
+
+// ------------------------------------------------------------ поиск по файлу
+
+const FILE_FIND_MAX_MATCHES = 5000;
+const FILE_FIND_REMEMBER_DELAY = 600;
+// Набор ищется сразу, а в общий список недавних запросов попадает после
+// короткой паузы: иначе каждая буква слова оставляла бы в истории свой обрывок.
+let fileFindRememberTimer = 0;
+
+function fileFindState(tab) {
+  if (!tab.find) {
+    tab.find = {
+      query: '',
+      regex: false,
+      caseSensitive: false,
+      index: 0,
+      matches: [],
+    };
+  }
+  return tab.find;
+}
+
+// Где искать: строки файла или патча, либо документ Markdown в «Чтении».
+// У рисунка текста нет — поиск по нему не показывается.
+function fileFindView(tab) {
+  if (!tab || tab.image) return null;
+  const read = isMarkdownPath(tab.path) && tab.view === 'read' && !tab.gotoLine;
+  if (read) return tab.readBox ? { root: tab.readBox, read: true } : null;
+  return tab.box ? { root: tab.box, read: false } : null;
+}
+
+// Снять прежние жёлтые пометки, вернув текст в обычные узлы: после этого
+// разметка снова такая же, какой её построили для файла или диффа.
+function clearFileFindMarks(root) {
+  if (!root) return;
+  const marks = [...root.querySelectorAll('mark.file-find-mark')];
+  if (!marks.length) return;
+  const parents = new Set();
+  for (const mark of marks) {
+    const parent = mark.parentNode;
+    if (!parent) continue;
+    while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+    mark.remove();
+    parents.add(parent);
+  }
+  for (const parent of parents) parent.normalize();
+}
+
+const FILE_FIND_BLOCKS = new Set([
+  'P', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+  'TD', 'TH', 'PRE', 'BLOCKQUOTE', 'DT', 'DD', 'FIGCAPTION', 'SUMMARY',
+]);
+
+// Куски текста, в пределах которых ищется запрос. В строках файла и патча
+// это `.code-text` (без номеров и знака `+/-`), в документе — соседние
+// текстовые узлы одного блока: запрос находит слово, даже если разметка
+// разбила его на несколько элементов.
+function fileFindGroups(root, read) {
+  const groups = [];
+  if (!root) return groups;
+  if (read) {
+    const blocks = new Map();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (!node.data) continue;
+      const parent = node.parentElement;
+      if (!parent) continue;
+      if (parent.closest('.file-cut, script, style')) continue;
+      let block = parent;
+      while (block && block !== root && !FILE_FIND_BLOCKS.has(block.tagName)) {
+        block = block.parentElement;
+      }
+      if (!block) block = root;
+      let nodes = blocks.get(block);
+      if (!nodes) blocks.set(block, (nodes = []));
+      nodes.push(node);
+    }
+    for (const nodes of blocks.values()) groups.push(nodes);
+    return groups;
+  }
+  for (const text of root.querySelectorAll('.code-text')) {
+    const nodes = [];
+    const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) if (node.data) nodes.push(node);
+    if (nodes.length) groups.push(nodes);
+  }
+  return groups;
+}
+
+// Обернуть найденные куски внутри одного текстового узла. Идём с конца:
+// тогда разбиение узла не сбивает смещения следующих кусков.
+function wrapFileFindSpans(node, spans) {
+  if (!node.parentNode) return;
+  spans.sort((a, b) => b.start - a.start);
+  let cur = node;
+  for (const span of spans) {
+    cur.splitText(span.end);
+    const mid = cur.splitText(span.start);
+    const mark = document.createElement('mark');
+    mark.className = 'file-find-mark';
+    mark.dataset.find = String(span.id);
+    mid.parentNode.replaceChild(mark, mid);
+    mark.append(mid);
+  }
+}
+
+// Разметить все совпадения в текущем виде вкладки и запомнить их в порядке
+// документа: по этому списку листают стрелки вверх/вниз.
+function markFileFind(tab) {
+  const state = fileFindState(tab);
+  state.matches = [];
+  const view = fileFindView(tab);
+  if (!view) return;
+  const { root, read } = view;
+  clearFileFindMarks(root);
+  if (!state.query) return;
+  let re;
+  try {
+    re = new RegExp(
+      state.regex ? state.query : state.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+      state.caseSensitive ? 'g' : 'gi',
+    );
+  } catch {
+    return;
+  }
+  let count = 0;
+  for (const nodes of fileFindGroups(root, read)) {
+    let text = '';
+    const offsets = [];
+    for (const node of nodes) {
+      offsets.push({ node, start: text.length, end: text.length + node.data.length });
+      text += node.data;
+    }
+    if (!text) continue;
+    const plans = new Map();
+    re.lastIndex = 0;
+    let match;
+    while ((match = re.exec(text))) {
+      if (!match[0]) {
+        re.lastIndex += 1;
+        if (re.lastIndex > text.length) break;
+        continue;
+      }
+      const id = count++;
+      const start = match.index;
+      const end = start + match[0].length;
+      for (const off of offsets) {
+        if (off.end <= start) continue;
+        if (off.start >= end) break;
+        const s = Math.max(start, off.start) - off.start;
+        const e = Math.min(end, off.end) - off.start;
+        if (e <= s) continue;
+        let spans = plans.get(off.node);
+        if (!spans) plans.set(off.node, (spans = []));
+        spans.push({ start: s, end: e, id });
+      }
+      if (count >= FILE_FIND_MAX_MATCHES) break;
+    }
+    for (const [node, spans] of plans) wrapFileFindSpans(node, spans);
+    if (count >= FILE_FIND_MAX_MATCHES) break;
+  }
+  const byId = new Map();
+  for (const mark of root.querySelectorAll('mark.file-find-mark')) {
+    const id = Number(mark.dataset.find);
+    let list = byId.get(id);
+    if (!list) byId.set(id, (list = []));
+    list.push(mark);
+  }
+  state.matches = Array.from({ length: count }, (_, id) => byId.get(id) || []);
+}
+
+function scrollToFileFindMatch(tab, mark, center) {
+  const view = fileFindView(tab);
+  if (!view || !mark) return;
+  const root = view.root;
+  const rect = mark.getBoundingClientRect();
+  const rootRect = root.getBoundingClientRect();
+  if (!rect.height && !rect.width) return;
+  const inView =
+    rect.top >= rootRect.top + 4 &&
+    rect.bottom <= rootRect.bottom - 4;
+  if (center || !inView) {
+    const top =
+      root.scrollTop + (rect.top - rootRect.top) - root.clientHeight / 2 + rect.height / 2;
+    root.scrollTop = Math.max(0, top);
+    if (view.read) tab.readScroll = root.scrollTop;
+    else tab.scroll = root.scrollTop;
+  }
+  // Длинную строку кода подкручиваем и по горизонтали, чтобы найденное
+  // не осталось за правым краем.
+  if (!view.read) {
+    const left = root.scrollLeft + (rect.left - rootRect.left);
+    const right = left + rect.width;
+    const pad = 16;
+    if (right > root.scrollLeft + root.clientWidth - pad) {
+      root.scrollLeft = Math.max(0, right - root.clientWidth + pad);
+    } else if (left < root.scrollLeft + pad) {
+      root.scrollLeft = Math.max(0, left - pad);
+    }
+  }
+}
+
+// Сделать совпадение `index` текущим: оно выделяется сильнее жёлтого и
+// прокручивается в окно вкладки.
+function showFileFindMatch(tab, index, opts = {}) {
+  const state = fileFindState(tab);
+  const view = fileFindView(tab);
+  if (view) {
+    for (const mark of view.root.querySelectorAll('mark.file-find-mark.file-find-current')) {
+      mark.classList.remove('file-find-current');
+    }
+  }
+  const total = state.matches.length;
+  if (!total) {
+    state.index = 0;
+    syncFileFindBar(tab);
+    return;
+  }
+  state.index = ((index % total) + total) % total;
+  const marks = state.matches[state.index] || [];
+  for (const mark of marks) mark.classList.add('file-find-current');
+  if (view && marks.length && opts.scroll !== false) {
+    scrollToFileFindMatch(tab, marks[0], Boolean(opts.center));
+  }
+  syncFileFindBar(tab);
+}
+
+// Заново разметить совпадения после смены запроса, вида или пересборки
+// разметки. `keepIndex` сохраняет выбранное совпадение, когда файл просто
+// перерисовали (раскрыли кусок патча, пришёл ответ агента).
+function updateFileFind(tab, opts = {}) {
+  if (!tab) return;
+  const state = fileFindState(tab);
+  markFileFind(tab);
+  if (!opts.keepIndex) state.index = 0;
+  if (!state.matches.length) state.index = 0;
+  else if (state.index >= state.matches.length || state.index < 0) state.index = 0;
+  showFileFindMatch(tab, state.index, {
+    scroll: opts.scroll !== false,
+    center: Boolean(opts.center),
+  });
+}
+
+function refreshFileFindView(tab) {
+  if (!tab) return;
+  const state = fileFindState(tab);
+  if (!state.query) {
+    const view = fileFindView(tab);
+    if (view) clearFileFindMarks(view.root);
+    state.matches = [];
+    state.index = 0;
+    syncFileFindBar(tab);
+    return;
+  }
+  updateFileFind(tab, { keepIndex: true, scroll: false });
+}
+
+function syncFileFindBar(tab) {
+  const bar = $('file-find');
+  if (!tab) {
+    bar.hidden = true;
+    $('file-find-input').value = '';
+    $('file-find-count').textContent = '';
+    $('file-find-count').title = '';
+    return;
+  }
+  // У рисунка ни строк, ни текста: плашка ему не нужна.
+  const show = !tab.image;
+  bar.hidden = !show;
+  if (!show) return;
+  const state = fileFindState(tab);
+  const input = $('file-find-input');
+  if (input.value !== state.query) input.value = state.query;
+  const regex = $('file-find-regex');
+  regex.classList.toggle('on', state.regex);
+  regex.setAttribute('aria-pressed', String(state.regex));
+  const cc = $('file-find-case');
+  cc.classList.toggle('on', state.caseSensitive);
+  cc.setAttribute('aria-pressed', String(state.caseSensitive));
+  $('file-find-jumps').hidden = !(tab.kind === 'diff' && !tab.image);
+  const total = state.matches.length;
+  const count = $('file-find-count');
+  if (!state.query) {
+    count.textContent = '';
+    count.title = '';
+  } else if (!total) {
+    count.textContent = '0';
+    count.title = 'Совпадений нет';
+  } else {
+    count.textContent = `${state.index + 1} из ${total}`;
+    count.title = `Совпадение ${state.index + 1} из ${total}`;
+  }
+  const prev = $('file-find-prev');
+  const next = $('file-find-next');
+  prev.disabled = total === 0;
+  next.disabled = total === 0;
+}
+
+function rememberFileFindQuery() {
+  clearTimeout(fileFindRememberTimer);
+  fileFindRememberTimer = 0;
+  const tab = findFileTab(fileTab);
+  const query = tab ? fileFindState(tab).query.trim() : '';
+  if (!query) return;
+  // Тот же общий список, что у поля поиска в панели Git: он хранится у
+  // агента (`git.json`) и виден во всех браузерах и на всех устройствах.
+  if (typeof rememberGitQuery === 'function') rememberGitQuery(query);
+}
+
+function onFileFindInput() {
+  const tab = findFileTab(fileTab);
+  if (!tab) return;
+  const state = fileFindState(tab);
+  state.query = $('file-find-input').value;
+  clearTimeout(fileFindRememberTimer);
+  fileFindRememberTimer = 0;
+  updateFileFind(tab, { scroll: true });
+  if (state.query.trim()) {
+    const query = state.query.trim();
+    fileFindRememberTimer = setTimeout(() => {
+      fileFindRememberTimer = 0;
+      if (query && typeof rememberGitQuery === 'function') rememberGitQuery(query);
+    }, FILE_FIND_REMEMBER_DELAY);
+  }
+}
+
+function submitFileFind() {
+  const tab = findFileTab(fileTab);
+  if (!tab) return;
+  const state = fileFindState(tab);
+  const value = $('file-find-input').value;
+  const changed = state.query !== value;
+  state.query = value;
+  clearTimeout(fileFindRememberTimer);
+  fileFindRememberTimer = 0;
+  rememberFileFindQuery();
+  if (changed) updateFileFind(tab, { scroll: true });
+  else showFileFindMatch(tab, state.index, { scroll: true });
+}
+
+function stepFileFind(tab, dir) {
+  if (!tab) return;
+  const state = fileFindState(tab);
+  if (!state.matches.length) return;
+  showFileFindMatch(tab, state.index + dir, { scroll: true, center: true });
+}
+
+function onFileFindKey(e) {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const tab = findFileTab(fileTab);
+    if (!tab) return;
+    const state = fileFindState(tab);
+    const value = $('file-find-input').value;
+    if (state.query !== value) {
+      state.query = value;
+      updateFileFind(tab, { scroll: true });
+    }
+    clearTimeout(fileFindRememberTimer);
+    fileFindRememberTimer = 0;
+    rememberFileFindQuery();
+    stepFileFind(tab, e.shiftKey ? -1 : 1);
+  } else if (e.key === 'Escape' && $('file-find-input').value) {
+    // Esc в непустом поле очищает поиск, а не закрывает вкладку файла.
+    e.preventDefault();
+    e.stopPropagation();
+    const tab = findFileTab(fileTab);
+    if (!tab) return;
+    $('file-find-input').value = '';
+    fileFindState(tab).query = '';
+    clearTimeout(fileFindRememberTimer);
+    fileFindRememberTimer = 0;
+    updateFileFind(tab, { scroll: false });
+  }
+}
+
+function toggleFileFindFlag(name) {
+  const tab = findFileTab(fileTab);
+  if (!tab) return;
+  const state = fileFindState(tab);
+  state[name] = !state[name];
+  const button = name === 'regex' ? $('file-find-regex') : $('file-find-case');
+  button.classList.toggle('on', state[name]);
+  button.setAttribute('aria-pressed', String(state[name]));
+  updateFileFind(tab, { scroll: true });
+}
+
+function showFileFindRecent() {
+  const tab = findFileTab(fileTab);
+  if (!tab) return;
+  const input = $('file-find-input');
+  showSearchRecent('file-find-recent', input, (query) => {
+    const cur = findFileTab(fileTab);
+    if (!cur) return;
+    const state = fileFindState(cur);
+    state.query = query;
+    input.value = query;
+    rememberFileFindQuery();
+    updateFileFind(cur, { scroll: true });
+  });
 }
 
 // ------------------------------------------------------------ переход к определению
@@ -3048,6 +3448,25 @@ $('file-back').addEventListener('click', () => {
   $('file-tabs').querySelector('.file-tab-session')?.focus();
 });
 $('file-close').addEventListener('click', () => closeFileTab(fileTab));
+// Плашка вкладки файла: стрелки по изменениям патча, поиск по тексту,
+// недавние запросы и листание найденных совпадений.
+$('diff-jump-up').addEventListener('click', () => jumpDiffChange(findFileTab(fileTab), -1));
+$('diff-jump-down').addEventListener('click', () => jumpDiffChange(findFileTab(fileTab), 1));
+$('file-find-input').addEventListener('input', onFileFindInput);
+$('file-find-input').addEventListener('keydown', onFileFindKey);
+$('file-find-go').addEventListener('click', () => {
+  $('file-find-input').focus();
+  submitFileFind();
+});
+$('file-find-box').addEventListener('click', (e) => {
+  if (e.target.closest('button')) return;
+  $('file-find-input').focus();
+});
+$('file-find-regex').addEventListener('click', () => toggleFileFindFlag('regex'));
+$('file-find-case').addEventListener('click', () => toggleFileFindFlag('caseSensitive'));
+$('file-find-recent').addEventListener('click', showFileFindRecent);
+$('file-find-prev').addEventListener('click', () => stepFileFind(findFileTab(fileTab), -1));
+$('file-find-next').addEventListener('click', () => stepFileFind(findFileTab(fileTab), 1));
 
 // Клик по ленте убирает выезжающую панель: она закрывала чтение, и место
 // теперь у ленты. Закреплённая колонка остаётся.
