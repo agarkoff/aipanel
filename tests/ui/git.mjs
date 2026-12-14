@@ -236,11 +236,14 @@ const stub = `
   const state = { sizes: [], sessions: [], queries: [] };
   let sessions = [];
   const commits = ${JSON.stringify(COMMITS)};
-  const branches = [
+  let branches = [
     { name: 'master', hash: commits[0].hash, current: true, remote: false },
     { name: 'feature/x', hash: commits[4].hash, current: false, remote: false },
     { name: 'origin/master', hash: commits[0].hash, current: false, remote: true },
   ];
+  window.__setBranches = (list) => {
+    branches = list;
+  };
   const details = ${JSON.stringify(DETAILS)};
   // 1×1 PNG: тесту важно, что картинка доехала и встала на место, а не её вид.
   const png = ${JSON.stringify(PNG)};
@@ -1194,6 +1197,42 @@ try {
   await evaluate(`document.getElementById('git-branch-filter').click()`);
   await clickMenuItem('Все ветки');
   await sleep(200);
+
+  // Высокий список в выпадающем меню листают на месте: прокрутка внутри меню
+  // его не закрывает, а прокрутка панели под ним — закрывает, как прежде.
+  await evaluate(`window.__setBranches(Array.from({ length: 30 }, (_, i) => ({
+    name: 'ветка-' + String(i + 1).padStart(2, '0'),
+    hash: ${JSON.stringify(COMMITS[0].hash)},
+    current: i === 0,
+    remote: false,
+  })))`);
+  await evaluate(`document.getElementById('git-branch-filter').click()`);
+  await sleep(200);
+  const scrolledMenu = await evaluate(`(() => {
+    const box = document.querySelector('.git-menu');
+    const over = box.scrollHeight > box.clientHeight;
+    box.scrollTop = 60;
+    return over && box.scrollTop > 0;
+  })()`);
+  await sleep(100);
+  check(
+    'прокрутка высокого списка веток не закрывает меню',
+    scrolledMenu &&
+      (await evaluate(`(() => {
+        const box = document.querySelector('.git-menu');
+        return box && !box.hidden && box.scrollTop > 0;
+      })()`)),
+  );
+  await evaluate(`document.getElementById('git-body').dispatchEvent(new Event('scroll'))`);
+  check(
+    'прокрутка панели под меню по-прежнему закрывает его',
+    await evaluate(`document.querySelector('.git-menu').hidden`),
+  );
+  await evaluate(`window.__setBranches([
+    { name: 'master', hash: ${JSON.stringify(COMMITS[0].hash)}, current: true, remote: false },
+    { name: 'feature/x', hash: ${JSON.stringify(COMMITS[4].hash)}, current: false, remote: false },
+    { name: 'origin/master', hash: ${JSON.stringify(COMMITS[0].hash)}, current: false, remote: true },
+  ])`);
 
   // User — фильтр по автору из загруженной истории.
   await evaluate(`document.getElementById('git-user-filter').click()`);

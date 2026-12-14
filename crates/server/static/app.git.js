@@ -3188,8 +3188,13 @@ document.addEventListener(
 );
 document.addEventListener(
   'scroll',
-  () => {
-    if (gitMenu.box && !gitMenu.box.hidden) closeGitMenu();
+  (e) => {
+    if (!gitMenu.box || gitMenu.box.hidden) return;
+    // Прокрутка самого списка в меню не закрывает его: высокий список веток
+    // или авторов листают на месте, а меню закрывается только при прокрутке
+    // страницы или панели под ним.
+    if (gitMenu.box.contains(e.target)) return;
+    closeGitMenu();
   },
   true,
 );
