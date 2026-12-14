@@ -1883,6 +1883,34 @@ body.files-resizing { cursor: col-resize; user-select: none; }
 .diff-side + .diff-side { border-left: 1px solid var(--line); }
 .diff-side .code-num { position: static; }
 .diff-side .code-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Скрытый кусок патча: поперёк обеих колонок, а в колонке номеров — стрелки,
+   как в GitLab. Вверх показывает строки ближе к началу файла, вниз — к концу. */
+.diff-gap { background: var(--tool); }
+.diff-gap .diff-nums { background: var(--tool); }
+.diff-gap .diff-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-width: 22px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.diff-gap .diff-expand + .diff-expand { border-left: 1px solid var(--line); }
+.diff-gap .diff-expand:hover,
+.diff-gap .diff-expand:focus-visible { color: var(--accent); }
+.diff-gap .diff-expand svg { width: 13px; height: 13px; }
+.diff-gap:hover .diff-gap-text { color: var(--text); }
+.diff-gap-text {
+  padding: 0 12px;
+  color: var(--muted);
+  user-select: none;
+  /* Куски короче текста не прокручивают патч вбок. */
+  white-space: nowrap;
+}
 
 /* Открытый файл занимает место ленты, а закреплённая панель остаётся
    колонкой справа: лента скрыта, вкладки и дерево делят ширину.
@@ -2767,6 +2795,9 @@ body.term-height-resizing { cursor: row-resize; user-select: none; }
   .file-image-diff { flex-direction: column; padding: 8px; }
   .file-image-diff .file-image-pane { flex: 0 0 auto; width: 100%; }
   .code-num { min-width: 32px; }
+  /* Стрелки скрытых кусков — под палец: сама строка патча ниже. */
+  .diff-gap .diff-expand { min-width: 32px; min-height: 26px; }
+  .diff-gap .diff-expand svg { width: 14px; height: 14px; }
   /* Нижняя панель Git на телефоне: строки под палец, высота — меньше половины
      экрана, чтобы лента осталась видна. */
   .git-btn { width: 40px; height: 40px; }

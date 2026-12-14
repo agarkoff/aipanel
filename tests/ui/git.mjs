@@ -372,7 +372,9 @@ const stub = `
         this.emit({
           t: 'commit_diff',
           id: msg.id,
-          text: DIFF,
+          // Свой патч подставляют проверки скрытых кусков: им нужны два хунка
+          // и файл, из которого видно, какие строки раскрылись.
+          text: window.__diffPatch || DIFF,
           truncated: false,
           error: null,
         });
@@ -380,7 +382,8 @@ const stub = `
         this.emit({
           t: 'commit_file',
           id: msg.id,
-          text: 'fn line1() {}\\nfn line2() {}\\nfn line3() {}\\nfn line4() {}\\nfn line5() {}\\nfn line6() {}\\n',
+          text: window.__diffFile ||
+            'fn line1() {}\\nfn line2() {}\\nfn line3() {}\\nfn line4() {}\\nfn line5() {}\\nfn line6() {}\\n',
           truncated: false,
           error: null,
         });
@@ -2839,6 +2842,132 @@ try {
     summaryClick,
   );
   await evaluate(`document.getElementById('hash-test').remove()`);
+
+  // Скрытые куски патча: git оставляет вокруг правки три строки, остальное
+  // прячет. В колонке номеров у куска стоят стрелки, как в GitLab: вверх —
+  // строки ближе к началу файла, вниз — ближе к концу.
+  const gapFile = Array.from({ length: 46 }, (_, i) => `line${i + 1}`);
+  const gapPatch = [
+    '@@ -3,3 +3,4 @@',
+    ' line3',
+    ' line4',
+    '+added',
+    ' line5',
+    '@@ -40,3 +41,3 @@',
+    ' line39',
+    '-gone',
+    '+made',
+    ' line40',
+    '',
+  ].join('\n');
+  await evaluate(`(() => {
+    window.__diffPatch = ${JSON.stringify(gapPatch)};
+    window.__diffFile = ${JSON.stringify(`${gapFile.join('\n')}\n`)};
+    document.querySelectorAll('#git-body .git-commit')[0].click();
+    return true;
+  })()`);
+  await sleep(200);
+  await evaluate(`document.querySelector('#git-detail .git-file').click()`);
+  await sleep(250);
+  // Вид строк — unified: в нём каждая строка один узел, и считать их проще.
+  await evaluate(`document.querySelectorAll('#file-modes .file-mode-btn')[0].click()`);
+  await sleep(150);
+  const gaps = await evaluate(`(() => {
+    const body = document.getElementById('file-body');
+    return {
+      gaps: [...body.querySelectorAll('.diff-gap')].map((g) => ({
+        text: g.querySelector('.diff-gap-text').textContent,
+        arrows: [...g.querySelectorAll('.diff-expand')].map((b) => b.className.replace('code-num ', '')),
+        nums: g.querySelectorAll('.diff-nums').length,
+      })),
+      texts: [...body.querySelectorAll('.code-line[data-line] .code-text')].map((t) => t.textContent),
+    };
+  })()`);
+  check(
+    'скрытые куски показаны разделителями со стрелками в колонке номеров',
+    JSON.stringify(gaps.gaps.map((g) => g.text)) ===
+      JSON.stringify(['⋯ 2 строки', '⋯ 34 строки', '⋯ 3 строки']) &&
+      gaps.gaps.every(
+        (g) => g.nums === 1 && g.arrows.join(',') === 'diff-expand up,diff-expand down',
+      ) &&
+      JSON.stringify(gaps.texts) ===
+        JSON.stringify(['line3', 'line4', 'added', 'line5', 'line39', 'gone', 'made', 'line40']),
+    gaps,
+  );
+
+  await evaluate(`[...document.querySelectorAll('#file-body .diff-gap')][1]
+    .querySelector('.diff-expand.up').click()`);
+  await sleep(150);
+  const gapUp = await evaluate(`(() => {
+    const body = document.getElementById('file-body');
+    const lines = [...body.querySelectorAll('.code-line[data-line]')];
+    const at = lines.findIndex((n) => n.dataset.line === '7');
+    return {
+      label: [...body.querySelectorAll('.diff-gap')][1].querySelector('.diff-gap-text').textContent,
+      nums: lines.slice(at, at + 3).map((n) =>
+        [...n.querySelectorAll('.code-num')].map((c) => c.textContent.trim()).join('/')),
+      texts: lines.slice(at, at + 3).map((n) => n.querySelector('.code-text').textContent),
+      above: at > 0 ? lines[at - 1].dataset.line : '',
+    };
+  })()`);
+  check(
+    'стрелка вверх раскрыла 20 строк над разделителем — с обоими номерами',
+    gapUp.label === '⋯ 14 строк' &&
+      JSON.stringify(gapUp.nums) === JSON.stringify(['6/7', '7/8', '8/9']) &&
+      JSON.stringify(gapUp.texts) === JSON.stringify(['line7', 'line8', 'line9']) &&
+      gapUp.above === '6',
+    gapUp,
+  );
+
+  await evaluate(`[...document.querySelectorAll('#file-body .diff-gap')][1]
+    .querySelector('.diff-expand.down').click()`);
+  await sleep(150);
+  const gapAll = await evaluate(`(() => {
+    const body = document.getElementById('file-body');
+    return {
+      labels: [...body.querySelectorAll('.diff-gap-text')].map((g) => g.textContent),
+      hunks: [...body.querySelectorAll('.diff-hunk')].map((h) => [h.textContent, h.hidden]),
+      last: [...body.querySelectorAll('.code-line[data-line="40"]')].map(
+        (n) => n.querySelector('.code-text').textContent,
+      ),
+    };
+  })()`);
+  check(
+    'стрелка вниз раскрыла кусок до конца: разделитель и заголовок хунка ушли',
+    JSON.stringify(gapAll.labels) === JSON.stringify(['⋯ 2 строки', '⋯ 3 строки']) &&
+      gapAll.hunks.length === 2 &&
+      gapAll.hunks[0][1] === false &&
+      gapAll.hunks[1][1] === true &&
+      gapAll.last[0] === 'line40',
+    gapAll,
+  );
+
+  await evaluate(`document.querySelector('#file-body .diff-gap .diff-expand.up').click()`);
+  await sleep(150);
+  await evaluate(`document.querySelectorAll('#file-modes .file-mode-btn')[1].click()`);
+  await sleep(150);
+  const gapSplit = await evaluate(`(() => {
+    const body = document.getElementById('file-body');
+    return {
+      labels: [...body.querySelectorAll('.diff-gap-text')].map((g) => g.textContent),
+      sides: body.querySelectorAll('.diff-side[data-line]').length,
+      first: [...body.querySelectorAll('.diff-pair')].map((p) =>
+        [...p.querySelectorAll('.code-num')].map((n) => n.textContent.trim()).join('/'))[0],
+      firstText: body.querySelector('.diff-pair .code-text')?.textContent || '',
+    };
+  })()`);
+  check(
+    'раскрытое не свернулось при смене вида: строки куска видны и в side-by-side',
+    JSON.stringify(gapSplit.labels) === JSON.stringify(['⋯ 3 строки']) &&
+      gapSplit.sides >= 68 &&
+      gapSplit.first === '1/1' &&
+      gapSplit.firstText === 'line1',
+    gapSplit,
+  );
+  await evaluate(`document.querySelectorAll('#file-modes .file-mode-btn')[0].click()`);
+  await sleep(120);
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(120);
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
 } catch (error) {

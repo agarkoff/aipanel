@@ -956,6 +956,7 @@ function resetTab(tab, next) {
     box: null,
     scroll: 0,
     ...docState(next.path),
+    ...diffState(),
     image: next.image === undefined ? isImagePath(next.path) : Boolean(next.image),
     status: next.status || '',
     imgUrl: '',
@@ -979,6 +980,22 @@ function docState(path) {
     // Документ патча встаёт на первую правку один раз: дальше место чтения
     // помнит человек, и возвращаться к правке при каждом показе незачем.
     readPlaced: false,
+  };
+}
+
+// Поля патча, которыми раскрывают скрытые куски: git оставляет вокруг правки
+// три строки, остальное прячет, а стрелки в колонке номеров показывают их
+// снова. Строк в патче нет — их читает `commit_file` из файла этой версии.
+function diffState() {
+  return {
+    expand: new Map(), // ключ куска -> { up, down }: сколько строк раскрыто
+    fillLines: null, // строки файла версии; null — ещё не просили
+    fillSide: '', // 'new' — файл после правки, 'old' — до неё
+    fillTotal: 0, // сколько в нём строк: по хвосту видно, где конец файла
+    fillAsked: false,
+    fillLoading: false,
+    fillError: '',
+    fillQueue: [], // нажатия стрелок, которые ждут текст файла
   };
 }
 
@@ -1270,6 +1287,7 @@ function openFileDiff(info) {
       loaded: false,
       box: null,
       ...docState(info.path),
+      ...diffState(),
       // Рисунок патчем не покажешь: у него видно версию до и после правки.
       image,
       status: info.status || '',
@@ -1473,6 +1491,10 @@ function onCommitFile(msg) {
     if (tab.id === fileTab) renderFileBody();
     return true;
   }
+  if (req.fill) {
+    onDiffFill(tab, msg);
+    return true;
+  }
   tab.loading = false;
   tab.error = msg.error || '';
   tab.text = msg.error ? '' : String(msg.text || '');
@@ -1493,6 +1515,13 @@ function onCommitFileError(id, error) {
   if (req.read) {
     tab.readLoading = false;
     tab.readError = error || 'Не удалось прочитать файл из коммита.';
+    if (tab.id === fileTab) renderFileBody();
+    return true;
+  }
+  if (req.fill) {
+    tab.fillLoading = false;
+    tab.fillError = error || 'Не удалось прочитать строки файла.';
+    tab.fillQueue = [];
     if (tab.id === fileTab) renderFileBody();
     return true;
   }
@@ -2083,12 +2112,19 @@ function diffRows(text) {
       continue;
     }
     if (raw.startsWith('@@')) {
-      const m = raw.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      const m = raw.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+      const row = { kind: 'hunk', text: raw };
       if (m) {
         oldNo = Number(m[1]);
-        newNo = Number(m[2]);
+        newNo = Number(m[3]);
+        // Номера и длина хунка нужны, чтобы найти куски, которые git спрятал:
+        // в самом патче их содержимого нет.
+        row.oldStart = oldNo;
+        row.oldCount = m[2] === undefined ? 1 : Number(m[2]);
+        row.newStart = newNo;
+        row.newCount = m[4] === undefined ? 1 : Number(m[4]);
       }
-      rows.push({ kind: 'hunk', text: raw });
+      rows.push(row);
       continue;
     }
     if (raw.startsWith('+')) {
@@ -2143,7 +2179,7 @@ function diffPairs(rows) {
   let i = 0;
   while (i < rows.length) {
     const row = rows[i];
-    if (row.kind === 'hunk' || row.kind === 'meta') {
+    if (row.kind === 'hunk' || row.kind === 'meta' || row.kind === 'gap') {
       out.push(row);
       i += 1;
       continue;
@@ -2191,6 +2227,297 @@ function diffSplitRow(row, lang) {
   return pair;
 }
 
+// ------------------------------------------------------------ скрытые куски
+
+// Сколько строк открывает одно нажатие стрелки. Столько же git оставляет
+// вокруг правки: раскрытый кусок читается сразу, а не по одной строке.
+const DIFF_GAP_STEP = 20;
+
+// Русское число с существительным: «1 строка», «2 строки», «5 строк».
+function ruPlural(n, one, few, many) {
+  const tens = Math.abs(n) % 100;
+  const ones = tens % 10;
+  if (tens > 10 && tens < 20) return many;
+  if (ones === 1) return one;
+  if (ones >= 2 && ones <= 4) return few;
+  return many;
+}
+
+// Сколько строк в тексте: перевод строки в конце новую строку не открывает —
+// файл из одной строки с ним остаётся одной строкой, а не двумя.
+function textLineCount(text) {
+  if (!text) return 0;
+  const lines = String(text).split('\n');
+  return text.endsWith('\n') ? lines.length - 1 : lines.length;
+}
+
+// Куски, которых в патче нет: git оставляет вокруг правки три строки, а
+// остальное прячет. Границы видны по заголовкам хунков, содержимое — из файла
+// версии (`fill`), когда оно придёт: у разрезанного патча кусков не бывает.
+function diffGaps(rows, fill) {
+  const gaps = [];
+  const spans = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.kind !== 'hunk') continue;
+    // Заголовок не разобранная строка — границ нет: стрелки показали бы не те
+    // строки, поэтому их не показываем вовсе.
+    if (row.newCount === undefined) return [];
+    // Хунк с нулём строк с этой стороны стоит сразу за указанной строкой.
+    spans.push({
+      at: i,
+      oldFirst: row.oldCount > 0 ? row.oldStart : row.oldStart + 1,
+      newFirst: row.newCount > 0 ? row.newStart : row.newStart + 1,
+      oldEnd: row.oldCount > 0 ? row.oldStart + row.oldCount - 1 : row.oldStart,
+      newEnd: row.newCount > 0 ? row.newStart + row.newCount - 1 : row.newStart,
+    });
+  }
+  if (!spans.length) return gaps;
+  const first = spans[0];
+  // Начало файла прячется, только если оно не менялось: у него номера старого
+  // и нового файла совпадают.
+  if (first.newFirst > 1 && first.newFirst === first.oldFirst) {
+    gaps.push({ key: 'top', before: first.at, oldFrom: 1, newFrom: 1, count: first.newFirst - 1 });
+  }
+  for (let i = 1; i < spans.length; i++) {
+    const prev = spans[i - 1];
+    const next = spans[i];
+    const count = next.newFirst - prev.newEnd - 1;
+    // Между хунками только неизменённые строки: обе стороны в них растут
+    // одинаково. Иначе патч собран из разных мест, и прятать нечего.
+    if (count > 0 && next.oldFirst - prev.oldEnd - 1 === count) {
+      gaps.push({
+        key: `mid:${prev.newEnd + 1}`,
+        before: next.at,
+        oldFrom: prev.oldEnd + 1,
+        newFrom: prev.newEnd + 1,
+        count,
+      });
+    }
+  }
+  // Хвост файла: сколько в нём всего строк, знает только сам файл.
+  const last = spans[spans.length - 1];
+  if (fill) {
+    const count = fill.side === 'old' ? fill.total - last.oldEnd : fill.total - last.newEnd;
+    if (count > 0) {
+      gaps.push({
+        key: 'tail',
+        before: rows.length,
+        oldFrom: last.oldEnd + 1,
+        newFrom: last.newEnd + 1,
+        count,
+      });
+    }
+  }
+  return gaps;
+}
+
+// Что из куска уже раскрыто: состояние лежит во вкладке, чтобы смена вида
+// (unified / side-by-side) не сворачивала раскрытое.
+function diffGapShown(tab, gap) {
+  const state = tab.expand.get(gap.key);
+  gap.up = state ? Math.max(0, Math.min(state.up, gap.count)) : 0;
+  gap.down = state ? Math.max(0, Math.min(state.down, gap.count - gap.up)) : 0;
+  return gap;
+}
+
+// Строка скрытого куска: в нём номера старого и нового файла идут вровень,
+// поэтому текст берётся из файла по любой из сторон.
+function diffGapLine(tab, gap, index) {
+  const oldNo = gap.oldFrom + index;
+  const newNo = gap.newFrom + index;
+  const at = tab.fillSide === 'old' ? oldNo : newNo;
+  return { kind: 'ctx', oldNo, newNo, text: tab.fillLines ? tab.fillLines[at - 1] || '' : '' };
+}
+
+// Строки куска, которые уже раскрыты: сверху разделителя — начало куска,
+// снизу — его конец. Без этого смена вида сворачивала бы раскрытое.
+function diffGapParts(gap, tab) {
+  const lang = tab.diffLang || Highlight.langOfPath(tab.path);
+  const out = [];
+  const aside = (line) =>
+    diffMode === 'split'
+      ? diffSplitRow({ kind: 'pair', left: line, right: line }, lang)
+      : diffUnifiedRow(line, lang);
+  for (let i = 0; i < gap.up; i++) out.push(aside(diffGapLine(tab, gap, i)));
+  const divider = diffGapRow({ gap }, tab);
+  if (divider) out.push(divider);
+  for (let i = gap.count - gap.down; i < gap.count; i++) {
+    out.push(aside(diffGapLine(tab, gap, i)));
+  }
+  return out;
+}
+
+// Разделитель скрытого куска: стрелки стоят в колонке номеров, как в GitLab.
+// Вверх — строки ближе к началу файла, вниз — ближе к концу; разделитель
+// остаётся между ними.
+function diffGapRow(row, tab) {
+  const gap = row.gap;
+  const hidden = gap.count - gap.up - gap.down;
+  if (hidden <= 0) {
+    // Кусок раскрыт целиком: разделителя нет, и держать в куске ссылки на
+    // прошлую разметку незачем.
+    gap.node = null;
+    gap.label = null;
+    return null;
+  }
+  const line = el('div', 'code-line diff-gap');
+  const nums = el('span', 'diff-nums');
+  nums.append(diffGapButton(gap, tab, 'up'), diffGapButton(gap, tab, 'down'));
+  line.append(nums);
+  const text = el(
+    'span',
+    'diff-gap-text',
+    tab.fillError ? '⋯ строки не прочитать' : diffGapLabel(hidden),
+  );
+  text.title = tab.fillError || `Строки, которые git не показал: ${hidden}`;
+  line.append(text);
+  gap.node = line;
+  gap.label = text;
+  return line;
+}
+
+function diffGapLabel(hidden) {
+  return `⋯ ${hidden} ${ruPlural(hidden, 'строка', 'строки', 'строк')}`;
+}
+
+function diffGapButton(gap, tab, dir) {
+  const button = el('button', `code-num diff-expand ${dir}`);
+  button.type = 'button';
+  button.title = dir === 'up' ? 'Показать строки выше' : 'Показать строки ниже';
+  button.setAttribute('aria-label', button.title);
+  button.append(icon(dir === 'up' ? ['M3 10l5-5 5 5'] : ['M3 6l5 5 5-5']));
+  button.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    expandDiffGap(tab, gap, dir);
+  });
+  return button;
+}
+
+// Нажатие стрелки: сколько строк открыть и откуда. Счёт помнит вкладка.
+function takeDiffGap(tab, gap, dir) {
+  const hidden = gap.count - gap.up - gap.down;
+  if (hidden <= 0) return null;
+  const step = Math.min(DIFF_GAP_STEP, hidden);
+  const from = dir === 'up' ? gap.up : gap.count - gap.down - step;
+  if (dir === 'up') gap.up += step;
+  else gap.down += step;
+  tab.expand.set(gap.key, { up: gap.up, down: gap.down });
+  return { from, to: from + step };
+}
+
+// Раскрыть кусок: строки вставляются рядом с разделителем, поэтому место
+// чтения не съезжает, а патч не пересобирается целиком.
+function expandDiffGap(tab, gap, dir) {
+  if (!tab.fillLines) {
+    // Строк файла ещё нет: нажатие не теряется, его исполнит ответ. Прошлый
+    // ответ не пришёл — пробуем ещё раз по нажатию, а не на каждой отрисовке.
+    tab.fillQueue.push([gap.key, dir]);
+    tab.fillAsked = false;
+    loadDiffFill(tab);
+    return;
+  }
+  const span = takeDiffGap(tab, gap, dir);
+  if (!span) return;
+  const lang = tab.diffLang || Highlight.langOfPath(tab.path);
+  const frag = document.createDocumentFragment();
+  for (let i = span.from; i < span.to; i++) {
+    const row = diffGapLine(tab, gap, i);
+    frag.append(
+      diffMode === 'split'
+        ? diffSplitRow({ kind: 'pair', left: row, right: row }, lang)
+        : diffUnifiedRow(row, lang),
+    );
+  }
+  if (dir === 'up') gap.node.before(frag);
+  else gap.node.after(frag);
+  gap.label.textContent = diffGapLabel(gap.count - gap.up - gap.down);
+  if (gap.count - gap.up - gap.down <= 0) closeDiffGap(gap);
+}
+
+// Кусок раскрыт целиком: разделитель и заголовок следующего хунка больше не
+// нужны — строки стали непрерывными, как в файле.
+function closeDiffGap(gap) {
+  if (gap.node) gap.node.remove();
+  gap.node = null;
+  if (gap.hunk) gap.hunk.hidden = true;
+  gap.hunk = null;
+}
+
+// Строки файла версии: в патче их нет, поэтому читается тот файл, который в
+// коммите есть. У удалённого файла нового нет — берётся версия до правки (у
+// диапазона коммитов это его начало, у одного коммита — родитель).
+function loadDiffFill(tab) {
+  if (tab.kind !== 'diff' || tab.fillAsked || tab.fillLoading) return;
+  const side = tab.status === 'D' ? 'old' : 'new';
+  const hash = side === 'old' ? tab.base || `${tab.hash}^` : tab.hash;
+  const path = side === 'old' ? tab.orig || tab.path : tab.path;
+  const id = String(++cmdSeq);
+  tab.fillAsked = true;
+  tab.fillLoading = true;
+  tab.fillSide = side;
+  const timer = setTimeout(() => {
+    if (!commitFileReqs.has(id)) return;
+    commitFileReqs.delete(id);
+    tab.fillLoading = false;
+    tab.fillError = 'Агент не ответил.';
+    tab.fillQueue = [];
+    if (tab.id === fileTab) renderFileBody();
+  }, FILES_TIMEOUT);
+  commitFileReqs.set(id, { tab, timer, fill: true });
+  if (!send({ t: 'commit_file', id, agent: tab.agent, session: tab.session, hash, path })) {
+    commitFileReqs.delete(id);
+    clearTimeout(timer);
+    tab.fillLoading = false;
+    tab.fillError = 'Нет соединения с панелью.';
+    tab.fillQueue = [];
+  }
+}
+
+// Ответ пришёл: у патча появляется хвост файла, а нажатия, сделанные до
+// ответа, исполняются при пересборке разметки (`diffBox`).
+function onDiffFill(tab, msg) {
+  tab.fillLoading = false;
+  tab.fillError = msg.error || '';
+  if (msg.error) {
+    tab.fillQueue = [];
+  } else {
+    const text = String(msg.text || '');
+    tab.fillLines = text.split('\n');
+    // Разрезанный файл конца не знает: хвост не показываем, иначе он соврёт.
+    tab.fillTotal = msg.truncated ? 0 : textLineCount(text);
+  }
+  rebuildDiff(tab);
+}
+
+// Пересобрать строки патча, оставив место чтения: так на экране появляется
+// хвост файла, который стал известен только после ответа агента.
+function rebuildDiff(tab) {
+  if (tab.kind !== 'diff' || !tab.loaded) return;
+  if (tab.id !== fileTab) {
+    tab.box = null;
+    return;
+  }
+  const scroll = tab.box ? tab.box.scrollTop : tab.scroll || 0;
+  tab.box = null;
+  tab.scroll = scroll;
+  renderFileBody();
+}
+
+// Строки патча с разделителями скрытых кусков: кусок встаёт перед хунком,
+// после которого он спрятан, а хвост — после последней строки.
+function diffItems(rows, gaps) {
+  const items = [];
+  let next = 0;
+  for (let i = 0; i < rows.length; i++) {
+    while (next < gaps.length && gaps[next].before <= i) items.push({ kind: 'gap', gap: gaps[next++] });
+    items.push(rows[i]);
+  }
+  while (next < gaps.length) items.push({ kind: 'gap', gap: gaps[next++] });
+  return items;
+}
+
 // Вкладка диффа: переключатель unified/side-by-side и сам патч. Подсветка —
 // тем же hl.js, что у файлов; номера строк — как в просмотре файла.
 // Вкладка диффа: строки патча. Вид (unified / side-by-side) переключается
@@ -2198,6 +2525,7 @@ function diffSplitRow(row, lang) {
 function diffBox(tab) {
   const box = el('div', 'file-code diff-code');
   const lang = Highlight.langOfPath(tab.path);
+  tab.diffLang = lang;
   const rows = diffRows(tab.text);
   // Строки нужны переходам: по ним видно, попадает ли определение в патч.
   tab.rows = rows;
@@ -2205,14 +2533,46 @@ function diffBox(tab) {
     box.append(el('div', 'file-cut', 'В этом коммите файл не изменён.'));
     return box;
   }
-  const shown = rows.length > MAX_DIFF_LINES ? rows.slice(0, MAX_DIFF_LINES) : rows;
-  if (diffMode === 'split') {
-    box.classList.add('diff-split');
-    for (const row of diffPairs(shown)) box.append(diffSplitRow(row, lang));
-  } else {
-    for (const row of shown) box.append(diffUnifiedRow(row, lang));
+  const cut = rows.length > MAX_DIFF_LINES;
+  const shown = cut ? rows.slice(0, MAX_DIFF_LINES) : rows;
+  // Строки файла нужны стрелкам и для того, чтобы знать, сколько строк в
+  // хвосте. У разрезанного патча конец неизвестен — кусков не показываем.
+  if (!cut && !tab.truncated && rows.some((row) => row.kind === 'hunk')) loadDiffFill(tab);
+  // Хвост файла считается по его длине: у разрезанного патча он бы наврал.
+  const fill =
+    tab.fillLines && !cut && !tab.truncated
+      ? { side: tab.fillSide, total: tab.fillTotal || 0 }
+      : null;
+  const gaps = cut ? [] : diffGaps(rows, fill).map((gap) => diffGapShown(tab, gap));
+  // Нажатия, сделанные до прихода строк файла, исполняются здесь: куски уже
+  // посчитаны, и раскрытое сразу попадает в разметку.
+  if (tab.fillLines) {
+    for (const [key, dir] of tab.fillQueue.splice(0)) {
+      const gap = gaps.find((item) => item.key === key);
+      if (gap) takeDiffGap(tab, gap, dir);
+    }
   }
-  if (rows.length > MAX_DIFF_LINES) {
+  tab.gaps = gaps;
+  const items = diffItems(shown, gaps);
+  if (diffMode === 'split') box.classList.add('diff-split');
+  // Кусок, который ждёт заголовок следующего хунка: у раскрытого целиком
+  // заголовок уходит, чтобы строки остались непрерывными.
+  let pending = null;
+  for (const row of diffMode === 'split' ? diffPairs(items) : items) {
+    if (row.kind === 'gap') {
+      box.append(...diffGapParts(row.gap, tab));
+      pending = row.gap;
+      continue;
+    }
+    const node = diffMode === 'split' ? diffSplitRow(row, lang) : diffUnifiedRow(row, lang);
+    if (pending && row.kind === 'hunk') {
+      pending.hunk = node;
+      if (pending.count - pending.up - pending.down <= 0) node.hidden = true;
+      pending = null;
+    }
+    box.append(node);
+  }
+  if (cut) {
     box.append(el('div', 'file-cut', `Показаны первые ${MAX_DIFF_LINES} строк патча.`));
   }
   if (tab.truncated) {

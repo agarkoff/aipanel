@@ -8,8 +8,9 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use aipanel_proto::{
-    valid_commit_hash, BranchInfo, CommitBranch, CommitDetail, CommitFile, CommitInfo,
-    CommitSignature, GitSessionSize, GitState, MAX_COMMIT_BRANCHES, MAX_COMMIT_FILES, MAX_COMMITS,
+    valid_commit_hash, valid_image_rev, BranchInfo, CommitBranch, CommitDetail, CommitFile,
+    CommitInfo, CommitSignature, GitSessionSize, GitState, MAX_COMMIT_BRANCHES, MAX_COMMIT_FILES,
+    MAX_COMMITS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -563,12 +564,14 @@ fn valid_blob_path(path: &str) -> bool {
 }
 
 /// Содержимое файла `path` в коммите `hash` — для перехода из диффа: показывать
-/// надо файл той ветки, а не рабочую копию. Текст ограничен `MAX_FILE_BYTES`.
+/// надо файл той ветки, а не рабочую копию. `hash` с `^` в конце — версия до
+/// правки: по ней патч раскрывает строки, которых в самом патче нет. Текст
+/// ограничен `MAX_FILE_BYTES`.
 pub fn file_at(cwd: &str, hash: &str, path: &str) -> Result<Diff, String> {
     if cwd.trim().is_empty() {
         return Err("у сессии нет каталога".into());
     }
-    if !valid_commit_hash(hash) {
+    if !valid_image_rev(hash) {
         return Err("некорректный хеш коммита".into());
     }
     if path.trim().is_empty() {
@@ -2155,6 +2158,47 @@ mod tests {
         assert_eq!(file.text, "Привет");
         let patch = diff(cwd, &hash, "a.txt", "").unwrap();
         assert!(patch.text.contains("+Привет"), "{}", patch.text);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Версия файла до правки — по хешу с `^`: из неё патч раскрывает строки
+    /// между хунками, которых в самом патче нет.
+    #[test]
+    fn file_at_reads_parent_of_commit() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return; // без git проверять нечего
+        }
+        let base = project("file-parent");
+        let cwd = base.to_str().unwrap();
+        let commit = |message: &str| {
+            git(cwd, &["add", "-A"]).unwrap();
+            git(
+                cwd,
+                &[
+                    "-c",
+                    "user.name=Тест",
+                    "-c",
+                    "user.email=t@example.ru",
+                    "commit",
+                    "-q",
+                    "-m",
+                    message,
+                ],
+            )
+            .unwrap();
+        };
+        git(cwd, &["init", "-q", "-b", "master"]).unwrap();
+        std::fs::write(base.join("a.txt"), "было\n").unwrap();
+        commit("Первый");
+        std::fs::write(base.join("a.txt"), "стало\n").unwrap();
+        commit("Второй");
+        let hash = git(cwd, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+
+        assert_eq!(file_at(cwd, &hash, "a.txt").unwrap().text, "стало\n");
+        let parent = format!("{hash}^");
+        assert_eq!(file_at(cwd, &parent, "a.txt").unwrap().text, "было\n");
+        // Дальше родителя ревизия не идёт: в хеше допустим только один `^`.
+        assert!(file_at(cwd, &format!("{hash}^^"), "a.txt").is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 
