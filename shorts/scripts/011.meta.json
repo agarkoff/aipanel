@@ -1,0 +1,15 @@
+{
+  "cards": { "hook": "hook-git.png", "cta": "cta-git.png" },
+  "layout": {
+    "top": { "y": 142, "h": 250, "titleY": 176, "noteY": 262 },
+    "bottom": { "y": 1660, "h": 260, "titleY": 1694, "noteY": 1782 }
+  },
+  "camera": "none",
+  "captions": {
+    "list": { "title": "Все ветки — один граф", "note": "метки, слияния, автор и время" },
+    "menu": { "title": "Фильтр по ветке", "note": "Branch, User, Date — без команд" },
+    "filtered": { "title": "Только её коммиты", "note": "список сузился до feat/limits" },
+    "commit": { "title": "Коммит: файлы и строки", "note": "сообщение, автор, + и − по файлам" },
+    "patch": { "title": "Патч — цветным диффом", "note": "сессия остаётся на месте" }
+  }
+}
