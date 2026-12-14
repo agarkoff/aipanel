@@ -1863,7 +1863,9 @@ body.files-resizing { cursor: col-resize; user-select: none; }
   cursor: pointer;
 }
 .file-mode-btn.on { color: var(--accent); border-color: var(--accent); }
-.diff-hunk { padding: 2px 12px; color: var(--muted); background: var(--tool); white-space: pre; }
+/* Заголовок хунка (`@@ ... @@`) нужен только разбору патча, человеку он не
+   показывается: номера строк и разделители скрытых кусков дают контекст. */
+.diff-hunk { display: none; }
 .diff-meta { padding: 2px 12px; color: var(--muted); white-space: pre; }
 .diff-add { background: var(--diff-add); }
 .diff-del { background: var(--diff-del); }
