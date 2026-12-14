@@ -1727,6 +1727,26 @@ function renderFileTabs() {
       modes.append(button);
     }
   }
+
+  // Стрелки к изменениям патча — там же, где его вид: прыгают к предыдущему
+  // и следующему изменению, не листая контекст вокруг них. У Markdown это
+  // работает и в «Чтении»: там изменения размечены блоками документа.
+  if (active && active.kind === 'diff' && !active.image) {
+    const nav = el('span', 'diff-jumps');
+    for (const [dir, title, paths] of [
+      [-1, 'Предыдущее изменение', ['M8 13V3', 'M3.5 7.5 8 3l4.5 4.5']],
+      [1, 'Следующее изменение', ['M8 3v10', 'M3.5 8.5 8 13l4.5-4.5']],
+    ]) {
+      const button = el('button', 'diff-jump-btn');
+      button.type = 'button';
+      button.title = title;
+      button.setAttribute('aria-label', title);
+      button.append(icon(paths));
+      button.addEventListener('click', () => jumpDiffChange(active, dir));
+      nav.append(button);
+    }
+    modes.append(nav);
+  }
   // SVG — и рисунок, и текст: переключатель стоит там же, где вид патча.
   if (active && active.kind !== 'diff' && hasSourceView(active.path)) {
     for (const [shown, label] of [
@@ -2093,9 +2113,14 @@ function diffRows(text) {
   const rows = [];
   let oldNo = 0;
   let newNo = 0;
+  // Номер изменения: подряд идущие добавленные и удалённые строки — одно
+  // изменение, контекст и заголовок хунка начинают следующее.
+  let change = -1;
+  let inChange = false;
   for (const raw of String(text || '').split('\n')) {
     if (!raw) continue;
     if (raw.startsWith('\\')) {
+      inChange = false;
       rows.push({ kind: 'meta', text: raw });
       continue;
     }
@@ -2112,6 +2137,7 @@ function diffRows(text) {
       raw.startsWith('rename from') ||
       raw.startsWith('rename to')
     ) {
+      inChange = false;
       continue;
     }
     if (raw.startsWith('@@')) {
@@ -2128,25 +2154,36 @@ function diffRows(text) {
         row.newCount = m[4] === undefined ? 1 : Number(m[4]);
       }
       rows.push(row);
+      inChange = false;
       continue;
     }
     if (raw.startsWith('+')) {
-      rows.push({ kind: 'add', newNo, text: raw.slice(1) });
+      if (!inChange) {
+        change += 1;
+        inChange = true;
+      }
+      rows.push({ kind: 'add', change, newNo, text: raw.slice(1) });
       newNo += 1;
       continue;
     }
     if (raw.startsWith('-')) {
-      rows.push({ kind: 'del', oldNo, text: raw.slice(1) });
+      if (!inChange) {
+        change += 1;
+        inChange = true;
+      }
+      rows.push({ kind: 'del', change, oldNo, text: raw.slice(1) });
       oldNo += 1;
       continue;
     }
     if (raw.startsWith(' ')) {
+      inChange = false;
       rows.push({ kind: 'ctx', oldNo, newNo, text: raw.slice(1) });
       oldNo += 1;
       newNo += 1;
       continue;
     }
     // Двоичный файл и прочие сообщения git — как есть, без номеров.
+    inChange = false;
     rows.push({ kind: 'meta', text: raw });
   }
   return rows;
@@ -2577,6 +2614,9 @@ function diffBox(tab) {
   // Кусок, который ждёт заголовок следующего хунка: у раскрытого целиком
   // заголовок уходит, чтобы строки остались непрерывными.
   let pending = null;
+  // Первые строки изменений — по ним стрелки в шапке прыгают между правками.
+  const anchors = [];
+  let lastChange = -1;
   for (const row of diffMode === 'split' ? diffPairs(items) : items) {
     if (row.kind === 'gap') {
       box.append(...diffGapParts(row.gap, tab));
@@ -2584,6 +2624,16 @@ function diffBox(tab) {
       continue;
     }
     const node = diffMode === 'split' ? diffSplitRow(row, lang) : diffUnifiedRow(row, lang);
+    const change =
+      row.kind === 'pair'
+        ? row.left && row.left.change !== undefined
+          ? row.left.change
+          : row.right && row.right.change
+        : row.change;
+    if (change !== undefined && change !== lastChange) {
+      anchors.push(node);
+      lastChange = change;
+    }
     if (pending && row.kind === 'hunk') {
       pending.hunk = node;
       if (pending.count - pending.up - pending.down <= 0) node.hidden = true;
@@ -2591,6 +2641,7 @@ function diffBox(tab) {
     }
     box.append(node);
   }
+  tab.diffAnchors = anchors;
   if (cut) {
     box.append(el('div', 'file-cut', `Показаны первые ${MAX_DIFF_LINES} строк патча.`));
   }
@@ -2601,6 +2652,44 @@ function diffBox(tab) {
     tab.scroll = box.scrollTop;
   });
   return box;
+}
+
+// Прыжок к предыдущему (-1) или следующему (1) изменению патча. Точка
+// отсчёта — верх окна патча: изменение, чей верх уже выше кромки, считается
+// текущим, поэтому ручная прокрутка не сбивает порядок.
+const DIFF_JUMP_MARGIN = 12;
+function jumpDiffChange(tab, dir) {
+  if (!tab || tab.kind !== 'diff') return;
+  // У патча два вида: строки и документ Markdown с красно-зелёными блоками.
+  const read = isMarkdownPath(tab.path) && tab.view === 'read';
+  const box = read ? tab.readBox : tab.box;
+  if (!box) return;
+  const anchors = (read ? [...box.querySelectorAll('.doc-del, .doc-add')] : tab.diffAnchors || []).filter(
+    (node) => box.contains(node),
+  );
+  if (!anchors.length) return;
+  const boxTop = box.getBoundingClientRect().top;
+  const at = (node) => node.getBoundingClientRect().top - boxTop + box.scrollTop;
+  let current = -1;
+  for (let i = 0; i < anchors.length && at(anchors[i]) <= box.scrollTop + DIFF_JUMP_MARGIN; i++) {
+    current = i;
+  }
+  const next = current + dir;
+  if (next < 0 || next >= anchors.length) return;
+  const node = anchors[next];
+  const top = Math.max(0, at(node) - DIFF_JUMP_MARGIN);
+  box.scrollTop = top;
+  if (read) tab.readScroll = top;
+  else tab.scroll = top;
+  const targets = node.classList.contains('diff-pair')
+    ? [...node.querySelectorAll('.diff-add, .diff-del')]
+    : [node];
+  for (const target of targets) {
+    target.classList.remove('diff-jump-flash');
+    void target.offsetWidth;
+    target.classList.add('diff-jump-flash');
+    setTimeout(() => target.classList.remove('diff-jump-flash'), 1400);
+  }
 }
 
 // ------------------------------------------------------------ переход к определению

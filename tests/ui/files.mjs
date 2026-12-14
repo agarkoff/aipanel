@@ -131,6 +131,24 @@ const LONG_DIFF = [
   '',
 ].join('\n');
 
+// Патч с тремя далеко разнесёнными изменениями: по нему видно, что стрелки
+// в шапке прыгают между правками, а не прокручивают на один экран.
+const MULTI_DIFF = (() => {
+  const out = [
+    'diff --git a/src/multi.js b/src/multi.js',
+    'index 5555555..6666666 100644',
+    '--- a/src/multi.js',
+    '+++ b/src/multi.js',
+    '@@ -1,125 +1,125 @@',
+  ];
+  for (let i = 1; i <= 125; i++) {
+    if (i === 2 || i === 60 || i === 118) out.push(`-old ${i}`, `+new ${i}`);
+    else out.push(` line ${i}`);
+  }
+  out.push('');
+  return out.join('\n');
+})();
+
 // ---------------------------------------------------------------- заглушка
 
 const stub = `
@@ -145,6 +163,7 @@ const stub = `
   const readmeAtCommit = ${JSON.stringify(README_AT_COMMIT)};
   const longDiff = ${JSON.stringify(LONG_DIFF)};
   const longAtCommit = ${JSON.stringify(LONG_AT_COMMIT)};
+  const multiDiff = ${JSON.stringify(MULTI_DIFF)};
   class FakeSocket {
     static OPEN = 1;
     constructor() {
@@ -181,7 +200,13 @@ const stub = `
           error: null,
         });
       } else if (msg.t === 'commit_diff') {
-        this.emit({ t: 'commit_diff', id: msg.id, text: msg.path === 'docs/long.md' ? longDiff : readmeDiff, truncated: false, error: null });
+        this.emit({
+          t: 'commit_diff',
+          id: msg.id,
+          text: msg.path === 'docs/long.md' ? longDiff : msg.path === 'src/multi.js' ? multiDiff : readmeDiff,
+          truncated: false,
+          error: null,
+        });
       } else if (msg.t === 'read_file') {
         const text = texts[msg.path];
         this.emit(text === undefined
@@ -949,6 +974,7 @@ try {
     buttons: [...document.querySelectorAll('#file-modes .file-mode-btn')].map(
       (b) => b.textContent + ':' + (b.classList.contains('on') ? 'on' : ''),
     ),
+    jumps: document.querySelectorAll('#file-modes .diff-jump-btn').length,
   }))()`);
   check(
     'патч Markdown открылся документом, а не строками патча',
@@ -971,6 +997,7 @@ try {
     mdDiff.buttons.join(',') === 'Чтение:on,Патч:',
     mdDiff.buttons,
   );
+  check('у патча есть стрелки перехода между изменениями', mdDiff.jumps === 2, mdDiff.jumps);
 
   // Длинный документ открывается на правке, а не с начала файла: изменённое
   // место стоит у верха окна чтения, как в патче.
@@ -1024,6 +1051,82 @@ try {
     'у строк патча снова есть раскладка unified/side-by-side',
     mdPatch.buttons.join(',') === 'Чтение:,Патч:on,Unified:on,Side-by-side:',
     mdPatch.buttons,
+  );
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(150);
+
+  // Стрелки вверху патча прыгают по изменениям: вниз — к следующему, вверх —
+  // к предыдущему; в side-by-side они тоже работают.
+  await evaluate(`openFileDiff({
+    hash: 'eeeeeee0123456789abcdef0123456789abcdef0',
+    short: 'eeeeeee',
+    label: 'HEAD',
+    path: 'src/multi.js',
+    orig: '',
+    agent: 'pc',
+    session: 'opencode:a',
+  })`);
+  await waitFor(`document.querySelectorAll('#file-body .diff-add').length === 3`);
+  const jumpBox = await evaluate(`(() => {
+    const jumps = [...document.querySelectorAll('#file-modes .diff-jump-btn')];
+    return {
+      count: jumps.length,
+      titles: jumps.map((b) => b.title),
+      scroll: Math.round(document.querySelector('#file-body .diff-code').scrollTop),
+    };
+  })()`);
+  check(
+    'у патча вверху кнопки вверх и вниз',
+    jumpBox.count === 2 &&
+      jumpBox.titles.join(',') === 'Предыдущее изменение,Следующее изменение' &&
+      jumpBox.scroll === 0,
+    jumpBox,
+  );
+  const jump = (dir) =>
+    evaluate(`document.querySelectorAll('#file-modes .diff-jump-btn')[${dir < 0 ? 0 : 1}].click()`);
+  await jump(1);
+  await sleep(80);
+  const jumpDown = await evaluate(`(() => {
+    const box = document.querySelector('#file-body .diff-code');
+    return {
+      scroll: Math.round(box.scrollTop),
+      flash: document.querySelectorAll('#file-body .diff-jump-flash').length,
+    };
+  })()`);
+  check(
+    'стрелка вниз прыгает к первому изменению',
+    jumpDown.scroll > 0 && jumpDown.flash > 0,
+    jumpDown,
+  );
+  await jump(1);
+  await sleep(80);
+  const jumpNext = await evaluate(`Math.round(document.querySelector('#file-body .diff-code').scrollTop)`);
+  check('следующее нажатие вниз ведёт ко второму изменению', jumpNext > jumpDown.scroll, {
+    first: jumpDown.scroll,
+    second: jumpNext,
+  });
+  await jump(-1);
+  await sleep(80);
+  const jumpUp = await evaluate(`Math.round(document.querySelector('#file-body .diff-code').scrollTop)`);
+  check('стрелка вверх возвращает к первому изменению', jumpUp < jumpNext && jumpUp > 0, {
+    first: jumpUp,
+    second: jumpNext,
+  });
+  await evaluate(`[...document.querySelectorAll('#file-modes .file-mode-btn')]
+    .find((b) => b.textContent === 'Side-by-side').click()`);
+  await sleep(120);
+  await evaluate(`document.querySelector('#file-body .diff-code').scrollTop = 0`);
+  await jump(1);
+  await sleep(80);
+  const jumpSplit = await evaluate(`(() => ({
+    scroll: Math.round(document.querySelector('#file-body .diff-code').scrollTop),
+    split: Boolean(document.querySelector('#file-body .diff-split .diff-pair .diff-add')),
+    flash: document.querySelectorAll('#file-body .diff-jump-flash').length,
+  }))()`);
+  check(
+    'в side-by-side стрелки тоже прыгают по изменениям',
+    jumpSplit.split && jumpSplit.scroll > 0 && jumpSplit.flash > 0,
+    jumpSplit,
   );
   await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
   await sleep(150);

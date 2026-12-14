@@ -1872,6 +1872,30 @@ body.files-resizing { cursor: col-resize; user-select: none; }
   cursor: pointer;
 }
 .file-mode-btn.on { color: var(--accent); border-color: var(--accent); }
+/* Стрелки перехода между изменениями патча: стоят рядом с переключателем
+   его вида, в той же полосе вкладок. */
+.diff-jumps { display: inline-flex; align-items: center; gap: 2px; }
+.diff-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+}
+.diff-jump-btn svg { width: 13px; height: 13px; }
+.diff-jump-btn:hover,
+.diff-jump-btn:focus-visible { color: var(--accent); border-color: var(--accent); }
+.diff-jump-flash { animation: diff-jump-flash 1.4s ease-out; }
+@keyframes diff-jump-flash {
+  from { box-shadow: inset 3px 0 0 var(--accent); }
+  to { box-shadow: inset 3px 0 0 transparent; }
+}
 /* Заголовок хунка (`@@ ... @@`) нужен только разбору патча, человеку он не
    показывается: номера строк и разделители скрытых кусков дают контекст. */
 .diff-hunk { display: none; }
