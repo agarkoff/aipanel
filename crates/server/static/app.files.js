@@ -976,6 +976,9 @@ function docState(path) {
     readLoaded: false,
     readBox: null,
     readScroll: 0,
+    // Документ патча встаёт на первую правку один раз: дальше место чтения
+    // помнит человек, и возвращаться к правке при каждом показе незачем.
+    readPlaced: false,
   };
 }
 
@@ -1786,9 +1789,16 @@ function renderFileBody() {
     }
     if (!tab.readBox) tab.readBox = readBox(tab);
     body.replaceChildren(tab.readBox);
-    tab.readBox.scrollTop = tab.readScroll || 0;
     // Ширину таблицы видно только после вставки в документ.
     renderMarkdown.fitTables(tab.readBox);
+    // Патч открывается там же, где правка, а не с начала файла: длинный
+    // документ иначе приходится листать до изменённого места.
+    if (tab.kind === 'diff' && !tab.readPlaced) {
+      tab.readPlaced = true;
+      placeReadAtChange(tab);
+    } else {
+      tab.readBox.scrollTop = tab.readScroll || 0;
+    }
     return;
   }
 
@@ -1852,6 +1862,19 @@ function readBox(tab) {
     tab.readScroll = box.scrollTop;
   });
   return box;
+}
+
+// Первая правка документа патча — у верха окна чтения, с запасом строк
+// контекста: так патч показывает изменённое место, а не файл с начала.
+function placeReadAtChange(tab) {
+  const box = tab.readBox;
+  const first = box && box.querySelector('.doc-del, .doc-add');
+  if (!first) return;
+  const top = first.getBoundingClientRect().top - box.getBoundingClientRect().top;
+  // Четверть окна над правкой — контекст, ради которого читают документ.
+  const margin = Math.min(120, Math.round(box.clientHeight / 4));
+  box.scrollTop = Math.max(0, box.scrollTop + top - margin);
+  tab.readScroll = box.scrollTop;
 }
 
 // Изменения документа по строкам патча: номера добавленных строк нового файла

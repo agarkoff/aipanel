@@ -112,6 +112,25 @@ const README_DIFF = [
 
 const README_AT_COMMIT = '# Проект\n\nНовый абзац\n';
 
+// Длинный документ: правка лежит посередине, поэтому в «Чтении» видно, встал
+// ли документ на изменённое место или показал файл с начала.
+const LONG_HEAD = Array.from({ length: 40 }, (_, i) => `Абзац ${i + 1}`).join('\n\n');
+const LONG_TAIL = Array.from({ length: 60 }, (_, i) => `Абзац ${i + 41}`).join('\n\n');
+const LONG_AT_COMMIT =
+  `# Длинный документ\n\n${LONG_HEAD}\n\n## Новый раздел\n\nНовая строка\n\n${LONG_TAIL}\n`;
+const LONG_DIFF = [
+  'diff --git a/docs/long.md b/docs/long.md',
+  'index 3333333..4444444 100644',
+  '--- a/docs/long.md',
+  '+++ b/docs/long.md',
+  '@@ -83,2 +83,3 @@',
+  '-## Старый раздел',
+  '+## Новый раздел',
+  '+',
+  '+Новая строка',
+  '',
+].join('\n');
+
 // ---------------------------------------------------------------- заглушка
 
 const stub = `
@@ -124,6 +143,8 @@ const stub = `
   const png = ${JSON.stringify(PNG)};
   const readmeDiff = ${JSON.stringify(README_DIFF)};
   const readmeAtCommit = ${JSON.stringify(README_AT_COMMIT)};
+  const longDiff = ${JSON.stringify(LONG_DIFF)};
+  const longAtCommit = ${JSON.stringify(LONG_AT_COMMIT)};
   class FakeSocket {
     static OPEN = 1;
     constructor() {
@@ -155,12 +176,12 @@ const stub = `
         this.emit({
           t: 'commit_file',
           id: msg.id,
-          text: msg.path === 'README.md' ? readmeAtCommit : 'файл из ветки\\n',
+          text: msg.path === 'README.md' ? readmeAtCommit : msg.path === 'docs/long.md' ? longAtCommit : 'файл из ветки\\n',
           truncated: false,
           error: null,
         });
       } else if (msg.t === 'commit_diff') {
-        this.emit({ t: 'commit_diff', id: msg.id, text: readmeDiff, truncated: false, error: null });
+        this.emit({ t: 'commit_diff', id: msg.id, text: msg.path === 'docs/long.md' ? longDiff : readmeDiff, truncated: false, error: null });
       } else if (msg.t === 'read_file') {
         const text = texts[msg.path];
         this.emit(text === undefined
@@ -909,6 +930,43 @@ try {
     mdDiff.buttons.join(',') === 'Чтение:on,Патч:',
     mdDiff.buttons,
   );
+
+  // Длинный документ открывается на правке, а не с начала файла: изменённое
+  // место стоит у верха окна чтения, как в патче.
+  await evaluate(`openFileDiff({
+    hash: 'ddddddd0123456789abcdef0123456789abcdef0',
+    short: 'ddddddd',
+    label: 'HEAD',
+    path: 'docs/long.md',
+    orig: '',
+    agent: 'pc',
+    session: 'opencode:a',
+  })`);
+  await sleep(250);
+  const longDoc = await evaluate(`(() => {
+    const box = document.querySelector('#file-body .file-read');
+    const first = box && box.querySelector('.doc-del, .doc-add');
+    return {
+      scroll: box ? Math.round(box.scrollTop) : -1,
+      height: box ? Math.round(box.clientHeight) : 0,
+      top: box && first
+        ? Math.round(first.getBoundingClientRect().top - box.getBoundingClientRect().top)
+        : -9999,
+      text: first ? first.textContent.trim().slice(0, 40) : '',
+    };
+  })()`);
+  check(
+    'документ патча встал на правку, а не с начала файла',
+    longDoc.scroll > 0 && longDoc.top >= -4 && longDoc.top < Math.round(longDoc.height / 2),
+    longDoc,
+  );
+  check(
+    'изменённое место в окне чтения — то самое',
+    longDoc.text.startsWith('Старый раздел'),
+    longDoc,
+  );
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(150);
 
   await evaluate(`[...document.querySelectorAll('#file-modes .file-mode-btn')]
     .find((b) => b.textContent === 'Патч').click()`);
