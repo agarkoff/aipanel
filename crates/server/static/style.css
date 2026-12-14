@@ -1678,7 +1678,7 @@ body.files-resizing { cursor: col-resize; user-select: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.file-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.file-body { flex: 1; min-height: 0; display: flex; flex-direction: column; -webkit-touch-callout: none; }
 /* С зажатым Ctrl над словом курсор становится рукой: по нему открывается
    определение. */
 .file-body.ctrl-link,

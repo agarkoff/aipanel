@@ -3060,6 +3060,17 @@ $('feed').addEventListener('pointerdown', () => {
 // тоже сразу менял курсор.
 let filePointerX = -1;
 let filePointerY = -1;
+// Длинное нажатие пальцем по слову на телефоне открывает то же меню, что и
+// правая кнопка мыши. Держим таймер, пока палец не сдвинулся и не отпущен.
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_MOVE = 10;
+let touchPress = null;
+
+function cancelTouchPress() {
+  if (!touchPress) return;
+  clearTimeout(touchPress.timer);
+  touchPress = null;
+}
 
 function clearCtrlLink() {
   $('file-body').classList.remove('ctrl-link');
@@ -3106,11 +3117,13 @@ document.addEventListener('keyup', (e) => {
 window.addEventListener('blur', () => {
   document.body.classList.remove('ctrl-down');
   clearCtrlLink();
+  cancelTouchPress();
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) return;
   document.body.classList.remove('ctrl-down');
   clearCtrlLink();
+  cancelTouchPress();
 });
 
 // Переход к определению — по Ctrl+клику на имени в тексте файла или диффа:
@@ -3127,15 +3140,65 @@ $('file-body').addEventListener('click', (e) => {
   requestDefinition(tab, at.word, at.line, at.column, at.member, e.clientX, e.clientY);
 });
 
+// Длинный тап на слове на телефоне: та же логика, что у правой кнопки мыши.
+// На Android contextmenu приходит сам, на iOS — нет, поэтому таймер держим
+// здесь; сдвиг пальца (прокрутка) или отпускание таймер отменяют.
+$('file-body').addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch' || e.button !== 0) return;
+  const tab = findFileTab(fileTab);
+  if (!tab || !tab.loaded) return;
+  cancelTouchPress();
+  const pointerId = e.pointerId;
+  const x = e.clientX;
+  const y = e.clientY;
+  const timer = setTimeout(() => {
+    if (!touchPress || touchPress.pointerId !== pointerId) return;
+    touchPress = null;
+    const live = findFileTab(fileTab);
+    if (!live || !live.loaded) return;
+    const at = fileWordAt(live, x, y);
+    if (!at) return;
+    const selection = window.getSelection();
+    if (selection) selection.removeAllRanges();
+    if (navigator.vibrate) {
+      try {
+        navigator.vibrate(8);
+      } catch {}
+    }
+    showWordMenu(live, at, x, y);
+  }, LONG_PRESS_MS);
+  touchPress = { timer, x, y, pointerId };
+});
+$('file-body').addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'touch' || !touchPress || e.pointerId !== touchPress.pointerId) return;
+  if (Math.hypot(e.clientX - touchPress.x, e.clientY - touchPress.y) > LONG_PRESS_MOVE) {
+    cancelTouchPress();
+  }
+});
+$('file-body').addEventListener('pointerup', (e) => {
+  if (e.pointerType === 'touch') cancelTouchPress();
+});
+$('file-body').addEventListener('pointercancel', cancelTouchPress);
+
 // Правая кнопка на слове открывает меню: переход к определению и поиск
 // использований. На пустом месте остаётся обычное меню браузера.
 $('file-body').addEventListener('contextmenu', (e) => {
   const tab = findFileTab(fileTab);
   if (!tab || !tab.loaded) return;
-  const at = fileWordAt(tab, e.clientX, e.clientY);
+  // Длинный тап уже открыл наше меню: системное меню только гасим.
+  if (wordMenu) {
+    e.preventDefault();
+    cancelTouchPress();
+    return;
+  }
+  // На части браузеров contextmenu от касания приходит без координат.
+  const x = e.clientX || (touchPress ? touchPress.x : 0);
+  const y = e.clientY || (touchPress ? touchPress.y : 0);
+  const at = fileWordAt(tab, x, y);
   if (!at) return;
   e.preventDefault();
-  showWordMenu(tab, at, e.clientX, e.clientY);
+  cancelTouchPress();
+  showWordMenu(tab, at, x, y);
 });
 
 // Клик мимо списка объявлений или меню слова его закрывает.

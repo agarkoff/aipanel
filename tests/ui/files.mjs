@@ -1493,6 +1493,7 @@ try {
     deviceScaleFactor: 2,
     mobile: true,
   });
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
   await sleep(150);
   await evaluate(`document.getElementById('files-btn').click()`);
   await sleep(150);
@@ -1564,6 +1565,75 @@ try {
     '«К сессии» возвращает ленту',
     await evaluate(`document.getElementById('file-view').hidden &&
       getComputedStyle(document.getElementById('feed')).display !== 'none'`),
+  );
+
+  // Длинный тап по слову на телефоне — то же меню, что правая кнопка мыши.
+  await evaluate(`document.getElementById('files-btn').click()`);
+  await sleep(150);
+  await clickRow('#files-tree .tree-row', 'main.rs');
+  await waitFor(
+    `document.querySelector('#file-tabs .file-tab.active')?.textContent.trim() === 'main.rs' &&
+      document.querySelectorAll('#file-body .code-line').length >= 3`,
+  );
+  const touchWord = await evaluate(`(() => {
+    const body = document.getElementById('file-body');
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const at = node.data.indexOf('println');
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + 7);
+      const rect = range.getBoundingClientRect();
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    }
+    return null;
+  })()`);
+  if (!touchWord) throw new Error('на телефоне не нашёл println в main.rs');
+  // Сдвиг пальца (прокрутка) длинный тап отменяет.
+  await send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: touchWord.x, y: touchWord.y, id: 1, radiusX: 2, radiusY: 2, force: 1 }],
+  });
+  await send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    touchPoints: [{ x: touchWord.x, y: touchWord.y + 30, id: 1, radiusX: 2, radiusY: 2, force: 1 }],
+  });
+  await sleep(650);
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(80);
+  const movedPress = await evaluate(`Boolean(document.getElementById('word-menu'))`);
+  check('сдвиг пальца не открывает меню слова', !movedPress);
+  await send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: touchWord.x, y: touchWord.y, id: 1, radiusX: 2, radiusY: 2, force: 1 }],
+  });
+  await sleep(650);
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(100);
+  const longPress = await evaluate(`(() => {
+    const menu = document.getElementById('word-menu');
+    return {
+      shown: Boolean(menu),
+      head: menu?.querySelector('.def-head')?.textContent || '',
+      items: menu ? [...menu.querySelectorAll('.word-item')].map((b) => b.textContent.trim()) : [],
+    };
+  })()`);
+  check(
+    'длинный тап по слову открывает то же меню, что ПКМ',
+    longPress.shown &&
+      longPress.head === 'println' &&
+      JSON.stringify(longPress.items) === JSON.stringify(['Перейти к определению', 'Где используется']),
+    longPress,
+  );
+  await evaluate(`[...document.querySelectorAll('#word-menu .word-item')]
+    .find((b) => b.textContent.includes('Где используется')).click()`);
+  await sleep(250);
+  check(
+    'на телефоне из меню открылась вкладка использований',
+    await evaluate(`!document.getElementById('usages-view').hidden &&
+      document.querySelectorAll('#usages-body .usage-row').length === 2`),
   );
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
