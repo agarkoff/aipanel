@@ -2000,6 +2000,9 @@ function fileBox(tab) {
   const lines = tab.text.split('\n');
   const shown = lines.length > MAX_FILE_LINES ? lines.slice(0, MAX_FILE_LINES) : lines;
   const width = String(shown.length).length;
+  // Колонка номера одной ширины на весь файл: при переходе от 99 к 100 код
+  // не сдвигается вправо.
+  box.style.setProperty('--code-digits', String(width));
   const lang = Highlight.langOfPath(tab.path);
   const tokens = Highlight.lines(shown.join('\n'), lang);
   for (let i = 0; i < shown.length; i++) {
@@ -2554,6 +2557,22 @@ function diffBox(tab) {
   }
   tab.gaps = gaps;
   const items = diffItems(shown, gaps);
+  // Номера старого и нового файла — две колонки общей ширины на весь патч:
+  // иначе пустая колонка в добавленной или удалённой строке уже, чем с
+  // числом, и номера соседних строк стоят не друг под другом.
+  let maxNo = 1;
+  for (const row of rows) {
+    maxNo = Math.max(maxNo, row.oldNo || 0, row.newNo || 0);
+  }
+  for (const gap of gaps) {
+    maxNo = Math.max(
+      maxNo,
+      gap.oldFrom + gap.count - 1,
+      gap.newFrom + gap.count - 1,
+    );
+  }
+  if (fill && fill.total > maxNo) maxNo = fill.total;
+  box.style.setProperty('--code-digits', String(String(maxNo).length));
   if (diffMode === 'split') box.classList.add('diff-split');
   // Кусок, который ждёт заголовок следующего хунка: у раскрытого целиком
   // заголовок уходит, чтобы строки остались непрерывными.

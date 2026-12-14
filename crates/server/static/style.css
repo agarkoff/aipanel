@@ -1692,6 +1692,9 @@ body.files-resizing { cursor: col-resize; user-select: none; }
 .code-line { display: flex; min-width: max-content; }
 .code-num {
   flex: none;
+  /* Ширина общая на весь просмотр: пустой номер в строке добавления или
+     удаления иначе сжимал бы свою колонку и уводил соседний номер вбок. */
+  width: calc(var(--code-digits, 2) * 1ch + 18px);
   min-width: 38px;
   padding: 0 10px 0 8px;
   color: var(--muted);
@@ -1891,8 +1894,6 @@ body.files-resizing { cursor: col-resize; user-select: none; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: auto;
-  min-width: 22px;
   padding: 0 4px;
   border: 0;
   background: none;

@@ -1579,6 +1579,30 @@ try {
     diff.modes,
   );
 
+  // Пустая колонка в добавленной или удалённой строке не должна быть уже
+  // колонки с числом: иначе номера соседних строк стоят не друг под другом.
+  const diffCols = await evaluate(`(() => {
+    const body = document.getElementById('file-body');
+    const rows = [...body.querySelectorAll('.code-line.diff-ctx, .code-line.diff-add, .code-line.diff-del')];
+    return rows.map((line) => [...line.querySelectorAll('.diff-nums .code-num')].map((n) => {
+      const r = n.getBoundingClientRect();
+      return [Math.round(r.left), Math.round(r.width)];
+    }));
+  })()`);
+  check(
+    'колонки номеров в диффе одной ширины на всех строках',
+    diffCols.length >= 4 &&
+      diffCols.every(
+        (cols) =>
+          cols.length === 2 &&
+          cols[0][0] === diffCols[0][0][0] &&
+          cols[0][1] === diffCols[0][0][1] &&
+          cols[1][0] === diffCols[0][1][0] &&
+          cols[1][1] === diffCols[0][1][1],
+      ),
+    diffCols,
+  );
+
   // Горизонтальная прокрутка: номера старого и нового файла липнут к левому
   // краю парой — второй не наезжает на первый.
   const sticky = await evaluate(`(() => {
@@ -1636,6 +1660,17 @@ try {
     'переключатель отметил side-by-side',
     JSON.stringify(splitView.modes) === JSON.stringify(['Unified:', 'Side-by-side:on']),
     splitView.modes,
+  );
+  const splitCols = await evaluate(`(() => {
+    const widths = [...document.querySelectorAll('#file-body .diff-side .code-num')].map((n) =>
+      Math.round(n.getBoundingClientRect().width),
+    );
+    return [...new Set(widths)];
+  })()`);
+  check(
+    'в side-by-side колонка номера одной ширины у всех строк',
+    splitCols.length === 1,
+    splitCols,
   );
 
   // Вкладка сессии возвращает к переписке, вкладка диффа остаётся на месте.
@@ -2874,13 +2909,20 @@ try {
   await sleep(150);
   const gaps = await evaluate(`(() => {
     const body = document.getElementById('file-body');
+    const numWidth = Math.round(
+      body.querySelector('.code-line[data-line] .diff-nums .code-num').getBoundingClientRect().width,
+    );
     return {
       gaps: [...body.querySelectorAll('.diff-gap')].map((g) => ({
         text: g.querySelector('.diff-gap-text').textContent,
         arrows: [...g.querySelectorAll('.diff-expand')].map((b) => b.className.replace('code-num ', '')),
         nums: g.querySelectorAll('.diff-nums').length,
+        widths: [...g.querySelectorAll('.diff-expand')].map((b) =>
+          Math.round(b.getBoundingClientRect().width),
+        ),
       })),
       texts: [...body.querySelectorAll('.code-line[data-line] .code-text')].map((t) => t.textContent),
+      numWidth,
     };
   })()`);
   check(
@@ -2892,6 +2934,11 @@ try {
       ) &&
       JSON.stringify(gaps.texts) ===
         JSON.stringify(['line3', 'line4', 'added', 'line5', 'line39', 'gone', 'made', 'line40']),
+    gaps,
+  );
+  check(
+    'стрелки скрытого куска стоят по ширине колонок номеров',
+    gaps.gaps.every((g) => g.widths.every((w) => w === gaps.numWidth)),
     gaps,
   );
 
