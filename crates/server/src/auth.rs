@@ -17,7 +17,7 @@ use axum::{
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use serde_json::json;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 use crate::{ws_agent::valid_name, App, User};
 
@@ -64,9 +64,9 @@ pub(crate) fn origin_ok(headers: &HeaderMap) -> bool {
     .any(|h| h.eq_ignore_ascii_case(origin_host))
 }
 
-/// Ключ подписи входа: пароль и токен агента этого пользователя. По ним сервер
-/// и узнаёт вход после перезапуска, поэтому менять их на ходу нельзя — смена
-/// любого из двух завершает прежние входы пользователя.
+/// Ключ подписи входа: пароль и токен агента этого пользователя. Подпись
+/// привязывает cookie к текущим учётным данным, поэтому смена любого из двух
+/// завершает прежние входы пользователя.
 pub(crate) fn session_key(user: &User) -> Vec<u8> {
     let mut key = Vec::with_capacity(user.password.len() + user.token.len() + 24);
     key.extend_from_slice(b"aipanel-session-v1\0");
@@ -76,20 +76,30 @@ pub(crate) fn session_key(user: &User) -> Vec<u8> {
     key
 }
 
-/// Значение cookie входа: `<hex(имя)>.<время выдачи>.<подпись>`. Ничего не
-/// хранится на сервере, поэтому cookie остаётся действительной после
-/// перезапуска и передеплоя. Срок жизни проверяется по времени выдачи.
-pub(crate) fn session_cookie(user: &User, name: &str, issued: u64) -> String {
+/// Значение cookie входа: `<hex(имя)>.<время выдачи>.<номер>.<подпись>`.
+/// Номер различает входы одного пользователя, вошедшие в одну секунду, чтобы
+/// выход из одного браузера не закрывал остальные. Сервер помнит выданные
+/// значения в памяти (`Inner::sessions`): без записи там cookie не действует —
+/// поэтому `logout` отзывает вход, а перезапуск сервера требует войти заново.
+pub(crate) fn session_cookie(user: &User, name: &str, issued: u64, nonce: u64) -> String {
     let mut mac =
         Hmac::<Sha256>::new_from_slice(&session_key(user)).expect("HMAC accepts keys of any size");
     mac.update(name.as_bytes());
     mac.update(b"\0");
     mac.update(issued.to_string().as_bytes());
+    mac.update(b"\0");
+    mac.update(nonce.to_string().as_bytes());
     format!(
-        "{}.{issued}.{}",
+        "{}.{issued}.{nonce}.{}",
         hex_encode(name.as_bytes()),
         hex_encode(&mac.finalize().into_bytes())
     )
+}
+
+/// Ключ записи о входе в памяти сервера: хэш значения cookie. Сам cookie в
+/// таблице не хранится — утечка дампа памяти не даёт готовых ключей входа.
+pub(crate) fn session_id(value: &str) -> String {
+    hex_encode(&Sha256::digest(value.as_bytes()))
 }
 
 pub(crate) fn unix_now() -> u64 {
@@ -288,7 +298,9 @@ pub(crate) async fn login(
         let mut inner = app.lock();
         inner.login.success(ip);
     }
-    let token = session_cookie(&app.users[&user], &user, unix_now());
+    let Some(token) = app.issue_session(&user) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
     let secure =
         header_str(&headers, "x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https"));
     let cookie = format!(
@@ -302,7 +314,12 @@ pub(crate) async fn login(
     resp
 }
 
-pub(crate) async fn logout() -> Response {
+/// Выход: вход отзывается на сервере (старый cookie больше не действует, а
+/// открытые вкладки этой сессии закрываются), браузеру cookie очищается.
+pub(crate) async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Some(value) = cookie(&headers, COOKIE) {
+        app.revoke_session(value);
+    }
     (
         StatusCode::NO_CONTENT,
         [(

@@ -610,7 +610,7 @@ pub(crate) async fn browser_ws(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let Some(owner) = app.authed(&headers) else {
+    let Some((owner, session)) = app.authed_session(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     if !origin_ok(&headers) {
@@ -634,12 +634,13 @@ pub(crate) async fn browser_ws(
     // предел сообщения остаётся прежним. Остальные команды браузера много
     // меньше, свой предел у каждой из них есть в обработчике.
     ws.max_message_size(8 << 20)
-        .on_upgrade(move |socket| browser_conn(app, owner, device, mobile, socket))
+        .on_upgrade(move |socket| browser_conn(app, owner, session, device, mobile, socket))
 }
 
 pub(crate) async fn browser_conn(
     app: Arc<App>,
     owner: String,
+    session: String,
     device: String,
     mobile: bool,
     socket: WebSocket,
@@ -662,6 +663,7 @@ pub(crate) async fn browser_conn(
                 sub: None,
             },
         );
+        inner.browser_sessions.insert(id, session);
         if mobile {
             inner.mobile_browsers.insert(id);
         }
@@ -712,6 +714,7 @@ pub(crate) async fn browser_conn(
     let mut inner = app.lock();
     inner.unwatch(id);
     inner.browsers.remove(&id);
+    inner.browser_sessions.remove(&id);
     inner.mobile_browsers.remove(&id);
     inner.pending.retain(|_, p| p.browser != id);
     // Команды терминала этого браузера показывать больше некому: их процесс

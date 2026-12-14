@@ -27,7 +27,8 @@ use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::auth::{
-    cookie, ct_eq, hex_decode, session_cookie, unix_now, COOKIE, SESSION_LIFETIME, SESSION_SKEW,
+    cookie, ct_eq, hex_decode, session_cookie, session_id, unix_now, COOKIE, SESSION_LIFETIME,
+    SESSION_SKEW,
 };
 
 const PING_EVERY: Duration = Duration::from_secs(25);
@@ -237,6 +238,19 @@ struct Inner {
     /// Адрес панели (`https://…`) по заголовку Origin браузера: контакт для
     /// VAPID, если `PANEL_VAPID_SUB` не задан.
     origin: Option<String>,
+    /// Выданные и ещё не отозванные входы: хэш значения cookie -> запись.
+    /// Живут только в памяти процесса: `logout` убирает запись, перезапуск
+    /// сервера забывает все входы, и браузер получает форму входа заново.
+    sessions: HashMap<String, Session>,
+    /// Сессия входа, с которой открыта вкладка: id браузера -> хэш cookie.
+    /// По ней `logout` находит и закрывает открытые вкладки этого входа.
+    browser_sessions: HashMap<u64, String>,
+}
+
+/// Выданный вход: кто вошёл и до какого времени (Unix, сек).
+struct Session {
+    user: String,
+    expires: u64,
 }
 
 impl Inner {
@@ -701,13 +715,44 @@ impl App {
         self.user_for_session(cookie(headers, COOKIE)?)
     }
 
-    /// Пользователь по значению cookie. Подпись каждый раз проверяется по
-    /// текущему `PANEL_USERS`, поэтому вход не зависит от памяти процесса:
-    /// перезапуск и передеплой его не сбрасывают, а изменяемый диск не нужен.
-    fn user_for_session(&self, value: &str) -> Option<String> {
+    /// Пользователь и хэш cookie (ключ входа в памяти сервера).
+    fn authed_session(&self, headers: &HeaderMap) -> Option<(String, String)> {
+        let value = cookie(headers, COOKIE)?;
+        let user = self.user_for_session(value)?;
+        Some((user, session_id(value)))
+    }
+
+    /// Выдаёт новый вход пользователю: подписанный cookie и запись в памяти
+    /// сервера. Без записи cookie не действует, поэтому вход можно отозвать.
+    fn issue_session(&self, name: &str) -> Option<String> {
+        self.issue_session_at(name, unix_now())
+    }
+
+    /// Как `issue_session`, но со временем выдачи `issued` (для тестов).
+    fn issue_session_at(&self, name: &str, issued: u64) -> Option<String> {
+        let user = self.users.get(name)?;
+        let now = unix_now();
+        let mut inner = self.lock();
+        // Просроченные записи не копим: входов может быть много.
+        inner.sessions.retain(|_, s| s.expires > now);
+        let nonce = inner.id();
+        let token = session_cookie(user, name, issued, nonce);
+        inner.sessions.insert(
+            session_id(&token),
+            Session {
+                user: name.to_owned(),
+                expires: issued.saturating_add(SESSION_LIFETIME),
+            },
+        );
+        Some(token)
+    }
+
+    /// Проверяет подпись cookie и время выдачи, не заглядывая в таблицу входов.
+    fn verify_session(&self, value: &str) -> Option<String> {
         let mut parts = value.split('.');
         let name_hex = parts.next()?;
         let issued = parts.next()?.parse::<u64>().ok()?;
+        let nonce = parts.next()?.parse::<u64>().ok()?;
         parts.next()?;
         if parts.next().is_some() {
             return None;
@@ -719,8 +764,46 @@ impl App {
             return None;
         }
         let name = String::from_utf8(hex_decode(name_hex)?).ok()?;
-        let expected = session_cookie(self.users.get(&name)?, &name, issued);
+        let expected = session_cookie(self.users.get(&name)?, &name, issued, nonce);
         ct_eq(expected.as_bytes(), value.as_bytes()).then_some(name)
+    }
+
+    /// Пользователь по значению cookie: подпись сходится с текущими
+    /// `PANEL_USERS`, срок не истёк и вход не отозван (`logout`).
+    fn user_for_session(&self, value: &str) -> Option<String> {
+        let name = self.verify_session(value)?;
+        let id = session_id(value);
+        let now = unix_now();
+        let mut inner = self.lock();
+        let alive = inner
+            .sessions
+            .get(&id)
+            .is_some_and(|s| s.user == name && s.expires > now);
+        if !alive {
+            inner.sessions.remove(&id);
+            return None;
+        }
+        Some(name)
+    }
+
+    /// Отзывает вход по значению cookie и закрывает его открытые вкладки.
+    fn revoke_session(&self, value: &str) {
+        if self.verify_session(value).is_none() {
+            return;
+        }
+        let id = session_id(value);
+        let mut inner = self.lock();
+        inner.sessions.remove(&id);
+        let browsers: Vec<u64> = inner
+            .browser_sessions
+            .iter()
+            .filter(|(_, s)| s.as_str() == id)
+            .map(|(b, _)| *b)
+            .collect();
+        for browser in browsers {
+            // Снятая запись роняет отправителя, и цикл вкладки закрывает сокет.
+            inner.browsers.remove(&browser);
+        }
     }
 
     /// Пользователь по токену агента.
@@ -941,6 +1024,19 @@ mod tests {
         .status()
     }
 
+    /// Вход от имени конкретного адреса; возвращает полный ответ (нужен Set-Cookie).
+    async fn login_response(app: &Arc<App>, password: &str) -> axum::response::Response {
+        auth::login(
+            axum::extract::State(Arc::clone(app)),
+            axum::extract::ConnectInfo(SocketAddr::from(([10, 0, 0, 9], 40000))),
+            HeaderMap::new(),
+            Json(auth::Login {
+                password: password.to_owned(),
+            }),
+        )
+        .await
+    }
+
     /// Блокировка одного адреса не должна закрывать вход остальным: раньше
     /// счётчик был общий, и десять неверных паролей закрывали вход всем.
     #[tokio::test]
@@ -1066,17 +1162,18 @@ mod tests {
         assert_eq!(limiter.check(ip, later), Err(LOGIN_BLOCK));
     }
 
+    /// Вход живёт в памяти сервера: после перезапуска (новый экземпляр
+    /// приложения) старый cookie не действует — зато logout может его отозвать.
     #[test]
-    fn session_survives_restart() {
-        let cookie = {
-            let app = app_with(SESSION_USERS);
-            session_cookie(&app.users["alice"], "alice", unix_now())
-        };
-        // Новый экземпляр приложения — это и есть перезапуск после передеплоя.
+    fn session_dies_on_restart() {
+        let cookie = app_with(SESSION_USERS)
+            .issue_session("alice")
+            .expect("alice есть в списке пользователей");
         let restarted = app_with(SESSION_USERS);
         assert_eq!(
-            restarted.user_for_session(&cookie).as_deref(),
-            Some("alice")
+            restarted.user_for_session(&cookie),
+            None,
+            "вход пережил перезапуск сервера"
         );
     }
 
@@ -1084,7 +1181,7 @@ mod tests {
     fn session_rejects_forgery_and_expiry() {
         let app = app_with(SESSION_USERS);
         let now = unix_now();
-        let good = session_cookie(&app.users["alice"], "alice", now);
+        let good = app.issue_session_at("alice", now).expect("alice");
         assert_eq!(app.user_for_session(&good).as_deref(), Some("alice"));
 
         // Имя подменили, подпись осталась от alice.
@@ -1101,14 +1198,21 @@ mod tests {
         );
         assert_eq!(app.user_for_session("мусор"), None);
         assert_eq!(
-            app.user_for_session(&session_cookie(&app.users["alice"], "ghost", now)),
+            app.user_for_session(&session_cookie(&app.users["alice"], "ghost", now, 1)),
             None,
             "принят вход неизвестного пользователя"
         );
+        assert_eq!(
+            app.user_for_session(&session_cookie(&app.users["alice"], "alice", now, 777)),
+            None,
+            "принят вход, которого сервер не выдавал"
+        );
 
-        let old = session_cookie(&app.users["alice"], "alice", now - SESSION_LIFETIME - 1);
+        let old = app
+            .issue_session_at("alice", now - SESSION_LIFETIME - 1)
+            .expect("alice");
         assert_eq!(app.user_for_session(&old), None, "принят просроченный вход");
-        let future = session_cookie(&app.users["alice"], "alice", now + SESSION_SKEW + 60);
+        let future = session_cookie(&app.users["alice"], "alice", now + SESSION_SKEW + 60, 1);
         assert_eq!(
             app.user_for_session(&future),
             None,
@@ -1119,21 +1223,106 @@ mod tests {
     #[test]
     fn session_dies_with_rotated_credentials() {
         let now = unix_now();
-        let cookie = {
-            let app = app_with(SESSION_USERS);
-            session_cookie(&app.users["alice"], "alice", now)
+        let cookie = app_with(SESSION_USERS)
+            .issue_session_at("alice", now)
+            .expect("alice");
+        let keep = |changed: &str| {
+            let app = app_with(changed);
+            // Даже если бы запись о входе перешла в новый конфиг, подпись не сойдётся.
+            app.lock().sessions.insert(
+                session_id(&cookie),
+                Session {
+                    user: "alice".into(),
+                    expires: now + SESSION_LIFETIME,
+                },
+            );
+            app
         };
         let changed = SESSION_USERS.replace("alice-pass", "alice-pass-2");
         assert_eq!(
-            app_with(&changed).user_for_session(&cookie),
+            keep(&changed).user_for_session(&cookie),
             None,
             "вход пережил смену пароля"
         );
         let changed = SESSION_USERS.replace("alice-token", "alice-token-2");
         assert_eq!(
-            app_with(&changed).user_for_session(&cookie),
+            keep(&changed).user_for_session(&cookie),
             None,
             "вход пережил смену токена"
+        );
+    }
+
+    /// Выход отзывает только свой вход: старый cookie перестаёт действовать,
+    /// открытая им вкладка закрывается, а второй браузер того же пользователя
+    /// остаётся в панели.
+    #[tokio::test]
+    async fn logout_revokes_only_its_session() {
+        let app = shared_app(SESSION_USERS);
+        let cookie_of = |resp: &axum::response::Response| {
+            resp.headers()
+                .get(axum::http::header::SET_COOKIE)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .split(';')
+                .next()
+                .unwrap()
+                .split_once('=')
+                .unwrap()
+                .1
+                .to_owned()
+        };
+        let first_resp = login_response(&app, "alice-pass").await;
+        let second_resp = login_response(&app, "alice-pass").await;
+        let first = cookie_of(&first_resp);
+        let second = cookie_of(&second_resp);
+        assert_ne!(first, second, "два входа подряд получили один cookie");
+        assert_eq!(app.user_for_session(&first).as_deref(), Some("alice"));
+        assert_eq!(app.user_for_session(&second).as_deref(), Some("alice"));
+
+        // У каждого входа открыта своя вкладка (WebSocket).
+        {
+            let mut inner = app.lock();
+            for (id, value) in [(1u64, &first), (2, &second)] {
+                let (tx, _rx) = mpsc::channel::<String>(4);
+                inner.browsers.insert(
+                    id,
+                    BrowserEntry {
+                        tx,
+                        owner: "alice".into(),
+                        watching: None,
+                        sub: None,
+                    },
+                );
+                inner.browser_sessions.insert(id, session_id(value));
+            }
+        }
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::COOKIE,
+            HeaderValue::from_str(&format!("{COOKIE}={first}")).unwrap(),
+        );
+        let resp = auth::logout(axum::extract::State(Arc::clone(&app)), headers).await;
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            app.user_for_session(&first),
+            None,
+            "старый cookie действует после выхода"
+        );
+        assert_eq!(
+            app.user_for_session(&second).as_deref(),
+            Some("alice"),
+            "выход закрыл другой вход того же пользователя"
+        );
+        let inner = app.lock();
+        assert!(
+            !inner.browsers.contains_key(&1),
+            "вкладка отозванного входа осталась открыта"
+        );
+        assert!(
+            inner.browsers.contains_key(&2),
+            "закрыта вкладка другого входа"
         );
     }
 
