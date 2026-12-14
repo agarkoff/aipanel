@@ -3569,17 +3569,32 @@ a.git-hash:hover { color: var(--accent); }
   .composer .attachment.uploading::after { animation: none; }
 }
 /* Кнопка у поля одна на всё, как в Telegram: пустое поле показывает микрофон,
-   набранный текст — отправку, идёт запись — остановку. Значок у всех состояний
-   одного размера, поэтому кнопка не прыгает при переключении. Рост — как у
-   однострочного поля (40px — его min-height, см. ниже): кнопка ниже поля только
-   если сама короче, и тогда её середина не совпадает с серединой текста. */
+   набранный текст — отправку, идёт запись — остановку. Это синий круг в строке
+   ввода у правого края. Круг висит поверх строки (место под него — отступ
+   справа у textarea), поэтому при переключении значка текст не сдвигается, а
+   низ круга привязан к низу строки — пока черновик растёт, кнопка остаётся под
+   последней строкой. */
 .composer .send {
+  position: absolute;
+  right: 21px;
+  bottom: 12px;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 40px;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
 }
+.composer .send:hover { filter: brightness(1.06); }
+/* Подпись кнопке больше не нужна: круг понятен по значку, а имя осталось в
+   aria-label. */
+.composer .send .label { display: none; }
 .composer .send .ico { display: none; flex: none; }
 .composer .send .ico-send { display: block; }
 .composer .send.voice .ico-send { display: none; }
@@ -3589,14 +3604,27 @@ a.git-hash:hover { color: var(--accent); }
 .composer .send.recording .ico-send,
 .composer .send.recording .ico-mic { display: none; }
 .composer .send.recording .ico-stop { display: block; }
-.composer textarea { resize: vertical; max-height: 40vh; }
+/* Поле ввода — невидимая строка на панели: ни рамки, ни фона, ни скруглений.
+   Видны только скрепка, текст и синий круг отправки. Растягивать поле мышью
+   нечем — высота идёт из autoGrow по тексту; однострочная строка — 36px (см.
+   min-height ниже). */
+.composer textarea {
+  resize: none;
+  max-height: 40vh;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+/* Браузер обводит поле в фокусе чёрной рамкой снаружи — и она возвращала бы
+   полосе край, которого больше нет. Каретка видна и так. */
+.composer textarea:focus { outline: none; }
 /* Скрепка — слева в поле ввода, как в мессенджерах. Она висит поверх поля, а
    не занимает место в его строке: иначе поле сужалось бы на её ширину, а
    многострочный черновик — терял бы строку. Текст начинается правее значка. */
 .composer .attach {
   position: absolute;
   left: 21px;
-  bottom: 15px;
+  bottom: 13px;
   z-index: 1;
   width: 30px;
   height: 30px;
@@ -3611,17 +3639,21 @@ a.git-hash:hover { color: var(--accent); }
   justify-content: center;
 }
 .composer .attach:active { background: var(--tool); color: var(--text); }
-.composer textarea { padding-left: 42px; }
-/* На телефоне стрелок нет, поэтому история запросов листается кнопкой у правого
-   края поля. Кнопка висит поверх поля, а не рядом с ним: иначе поле сужалось бы
-   на её ширину. Место под неё текст получает отступом справа — только пока
-   кнопка видна. */
+/* Скрепка и круг отправки висят поверх поля, а не занимают место в его строке:
+   иначе поле сужалось бы на их ширину. Текст начинается правее скрепки и не
+   доходит до круга отправки — поэтому 42px слева и 48px справа. Сверху отступ
+   на 2px больше, чем снизу: строка стоит по середине невысокой полосы. */
+.composer textarea { padding: 7px 48px 5px 42px; }
+/* На телефоне стрелок нет, поэтому история запросов листается кнопкой внутри
+   поля левее круга отправки. Кнопка висит поверх поля, а не рядом с ним: иначе
+   поле сужалось бы на её ширину. Место под неё текст получает отступом справа —
+   только пока кнопка видна. */
 .composer-field { position: relative; flex: 1; min-width: 0; display: flex; }
 .composer-field textarea { flex: 1; min-width: 0; }
 .composer .history-nav {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  bottom: 3px;
+  right: 41px;
   width: 30px;
   height: 30px;
   min-height: 0;
@@ -3636,7 +3668,7 @@ a.git-hash:hover { color: var(--accent); }
   color: var(--muted);
 }
 .composer .history-nav:active { background: var(--tool); color: var(--text); }
-.composer textarea.has-history-nav { padding-right: 38px; }
+.composer textarea.has-history-nav { padding-right: 76px; }
 .hint { margin: 0; padding: 0 16px 8px; background: var(--panel); color: var(--muted); font-size: 12px; min-height: 0; }
 .hint.error { color: var(--wait); }
 /* Поле ввода и подсказка над ним: подсказка висит в этой системе координат. */
@@ -3898,7 +3930,9 @@ a.git-hash:hover { color: var(--accent); }
 html, body { overflow: hidden; }
 button, .session { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .feed, .sessions { overscroll-behavior: contain; }
-.composer textarea { min-height: 40px; }
+/* Строка ввода — 36px: сам autoGrow (см. app.composer.js) прибавляет к высоте
+   поля 2px запаса, поэтому min-height у поля на 2 меньше. */
+.composer textarea { min-height: 34px; }
 .hint:empty { display: none; }
 button .icon { display: none; }
 
@@ -4080,12 +4114,44 @@ button .icon { display: none; }
   .git-view { order: 3; }
   /* Панель терминала — ещё ниже панели Git, когда открыты обе. */
   .term-view { order: 4; }
-  /* Поле и кнопка на телефоне одной высоты (44px — размер кнопки по пальцу):
-     поле ниже кнопки на пару пикселей, и круг выступал над его верхним краем. */
-  .composer textarea { resize: none; padding: 9px 12px 9px 42px; border-radius: 18px; min-height: 44px; }
+  /* Строка ввода на телефоне той же высоты, что палец (44px), без рамки и фона:
+     скрепка слева, круг отправки справа. Круг меньше строки на 4px с каждой
+     стороны. */
+  .composer textarea { padding: 9px 50px 9px 42px; min-height: 42px; }
   /* Скрепка у края поля: отступ формы на телефоне меньше, а над домашней
      полосой iPhone он ещё и растёт — поле поднимается вместе с ним. */
-  .composer .attach { left: 15px; bottom: calc(15px + env(safe-area-inset-bottom)); }
+  .composer .attach {
+    left: 15px;
+    bottom: calc(15px + env(safe-area-inset-bottom));
+    width: 30px;
+    height: 30px;
+  }
+  /* Круг отправки и календарик — внутри поля, по 4px от его края. */
+  .composer .send {
+    right: 15px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    width: 36px;
+    height: 36px;
+    min-height: 0;
+  }
+  .composer .schedule-btn {
+    right: 55px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    width: 36px;
+    height: 36px;
+  }
+  .composer .history-nav {
+    right: 45px;
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    width: 30px;
+    height: 30px;
+  }
+  .composer textarea.has-history-nav { padding-right: 80px; }
+  .composer:has(.schedule-btn:not([hidden])) textarea { padding-right: 96px; }
+  /* Календарик, стрелка истории и круг отправки стоят в ряд: когда видны все
+     три, каждая следующая отступает влево, а текст — ещё дальше. */
+  .composer:has(.schedule-btn:not([hidden])) .history-nav { right: 95px; }
+  .composer:has(.schedule-btn:not([hidden])) textarea.has-history-nav { padding-right: 129px; }
 
   /* Лента на телефоне скрыта, пока не выбрана сессия, и подсказка из неё не видна.
      Сообщения о запуске новой сессии и ошибки показываем внизу списка сессий. */
@@ -4215,15 +4281,20 @@ button .icon { display: none; }
 .sched-action:disabled { opacity: .5; }
 .sched-empty { color: var(--muted); margin: 18px 2px; }
 
-/* Календарик у кнопки отправки: виден только когда есть отложенные сообщения. */
+/* Календарик: виден только когда есть отложенные сообщения, и стоит внутри
+   поля слева от круга отправки — как вторая кнопка той же полосы. Пока он
+   виден, текст получает ещё один отступ справа (см. ниже). */
 .composer .schedule-btn {
-  position: relative;
-  flex: none;
+  position: absolute;
+  right: 57px;
+  bottom: 12px;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  min-height: 40px;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -4231,10 +4302,11 @@ button .icon { display: none; }
   color: var(--muted);
 }
 .composer .schedule-btn:hover { background: var(--tool); color: var(--text); }
+.composer:has(.schedule-btn:not([hidden])) textarea { padding-right: 84px; }
 .schedule-dot {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 5px;
+  right: 5px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -4288,7 +4360,6 @@ button .icon { display: none; }
 
 @media (max-width: 760px) {
   .send-menu { right: 10px; left: 10px; min-width: 0; bottom: calc(100% + 4px); }
-  .composer .schedule-btn { width: 40px; min-height: 44px; }
   .scheduled-body { padding: 6px 10px calc(18px + env(safe-area-inset-bottom)); }
   .scheduled-hint { padding: 0 10px 4px; }
   /* Вкладка отложек занимает экран целиком, как заметки: список при этом скрыт. */

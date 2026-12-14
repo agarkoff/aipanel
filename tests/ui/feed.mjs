@@ -1386,6 +1386,53 @@ try {
       attachBox.clip.left - attachBox.field.left < 12,
     attachBox,
   );
+  // Кнопка отправки — круг внутри той же строки, у правого края, без подписи.
+  const sendBox = await evaluate(`(() => {
+    const field = document.getElementById('text').getBoundingClientRect();
+    const btn = document.getElementById('send').getBoundingClientRect();
+    const style = getComputedStyle(document.getElementById('send'));
+    return {
+      btn: { left: btn.left, right: btn.right, top: btn.top, bottom: btn.bottom },
+      field: { left: field.left, right: field.right, top: field.top, bottom: field.bottom },
+      radius: style.borderRadius,
+      label: getComputedStyle(document.querySelector('#send .label')).display,
+    };
+  })()`);
+  check(
+    'кнопка отправки — круг внутри поля справа',
+    sendBox.btn.left >= sendBox.field.left &&
+      sendBox.btn.right <= sendBox.field.right &&
+      sendBox.btn.top >= sendBox.field.top &&
+      sendBox.btn.bottom <= sendBox.field.bottom &&
+      sendBox.field.right - sendBox.btn.right < 12 &&
+      sendBox.radius === '50%',
+    sendBox,
+  );
+  check('у кнопки отправки нет подписи', sendBox.label === 'none', sendBox.label);
+  // Строка ввода без своей рамки, фона и обводки фокуса: виден только текст,
+  // скрепка и круг. Высота однострочной строки — 36px (autoGrow прибавляет
+  // к высоте поля 2px запаса, поэтому min-height у поля на 2 меньше).
+  const fieldStyle = await evaluate(`(() => {
+    const t = document.getElementById('text');
+    t.focus();
+    const style = getComputedStyle(t);
+    const box = t.getBoundingClientRect();
+    t.blur();
+    return {
+      outline: style.outlineStyle,
+      border: style.borderTopWidth,
+      background: style.backgroundColor,
+      height: box.height,
+    };
+  })()`);
+  check(
+    'строка ввода без рамки, фона и обводки, высота 36px',
+    fieldStyle.outline === 'none' &&
+      fieldStyle.border === '0px' &&
+      fieldStyle.background === 'rgba(0, 0, 0, 0)' &&
+      Math.abs(fieldStyle.height - 36) < 1,
+    fieldStyle,
+  );
 
   const attachedSentBefore = await evaluate(`window.__sent.length`);
   await evaluate(`(() => {
@@ -2020,6 +2067,24 @@ try {
       narrowAttach.clip.bottom <= narrowAttach.field.bottom &&
       narrowAttach.clip.left - narrowAttach.field.left < 12,
     narrowAttach,
+  );
+  const narrowSend = await evaluate(`(() => {
+    const field = document.getElementById('text').getBoundingClientRect();
+    const btn = document.getElementById('send').getBoundingClientRect();
+    return {
+      btn: { left: btn.left, right: btn.right, top: btn.top, bottom: btn.bottom, w: btn.width },
+      field: { left: field.left, right: field.right, top: field.top, bottom: field.bottom },
+    };
+  })()`);
+  check(
+    'на телефоне круг отправки тоже внутри поля справа',
+    narrowSend.btn.left >= narrowSend.field.left &&
+      narrowSend.btn.right <= narrowSend.field.right &&
+      narrowSend.btn.top >= narrowSend.field.top &&
+      narrowSend.btn.bottom <= narrowSend.field.bottom &&
+      narrowSend.field.right - narrowSend.btn.right < 12 &&
+      narrowSend.btn.w < narrowSend.field.bottom - narrowSend.field.top,
+    narrowSend,
   );
   await typeSlash('/');
   await waitFor(`(() => { const l = document.querySelector('#composer .sg-list'); return l && !l.hidden && l.querySelectorAll('.sg-item').length > 0; })()`);
