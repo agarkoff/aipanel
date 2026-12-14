@@ -2233,6 +2233,99 @@ mod tests {
     }
 
     #[test]
+    fn usages_go_to_the_browser_that_asked() {
+        let (btx, mut brx) = mpsc::channel::<String>(4);
+        let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.agents.insert(
+            ("alice".into(), "pc".into()),
+            AgentEntry {
+                tx: Some(atx),
+                ..entry()
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+            login_delay: Duration::ZERO,
+        };
+
+        on_browser_msg(
+            &app,
+            1,
+            BrowserMsg::Usages {
+                id: "use:1".into(),
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                path: "src/main.rs".into(),
+                name: "compute".into(),
+                line: 12,
+                column: 8,
+                member: true,
+                commit: String::new(),
+            },
+        );
+        let cmd = match arx.try_recv().unwrap() {
+            ServerMsg::Usages {
+                id,
+                session,
+                path,
+                name,
+                line,
+                column,
+                member,
+                commit,
+            } => {
+                assert_eq!(session, "claude:s1");
+                assert_eq!(path, "src/main.rs");
+                assert_eq!(name, "compute");
+                assert_eq!(line, 12);
+                assert_eq!(column, 8);
+                assert!(member);
+                assert!(commit.is_empty());
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Usages {
+                id: cmd,
+                name: "compute".into(),
+                usages: vec![aipanel_proto::UsageInfo {
+                    path: "src/lib.rs".into(),
+                    line: 3,
+                    column: 8,
+                    name: "compute".into(),
+                    text: "pub fn compute() {}".into(),
+                    definition: true,
+                    changed: false,
+                }],
+                error: None,
+            },
+        );
+        let out = brx.try_recv().unwrap();
+        assert!(out.contains("\"t\":\"usages\""));
+        assert!(out.contains("src/lib.rs"));
+        assert!(out.contains("pub fn compute() {}"));
+        assert!(out.contains("\"definition\":true"));
+        assert!(app.lock().pending.is_empty());
+    }
+
+    #[test]
     fn commit_file_goes_to_the_browser_that_asked() {
         let (btx, mut brx) = mpsc::channel::<String>(4);
         let (atx, mut arx) = mpsc::channel::<ServerMsg>(4);

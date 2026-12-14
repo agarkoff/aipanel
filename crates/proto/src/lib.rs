@@ -392,6 +392,28 @@ pub struct DefinitionInfo {
     pub changed: bool,
 }
 
+/// Использование символа в коде — строка панели результатов поиска. Путь
+/// относительный, с прямыми слешами; `text` — строка исходника, где встретилось
+/// имя, без отступов по краям.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UsageInfo {
+    pub path: String,
+    /// Строка использования, с единицы.
+    pub line: u32,
+    /// Столбец имени, с единицы (байты UTF-8).
+    pub column: u32,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// Это место объявления символа, а не обращение к нему.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub definition: bool,
+    /// Файл изменён в этом коммите: при переходе из диффа его надо открыть
+    /// патчем, а не полным файлом.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub changed: bool,
+}
+
 /// Изменённый файл коммита — строка списка файлов в панели информации о коммите.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CommitFile {
@@ -1072,6 +1094,18 @@ pub enum AgentMsg {
         name: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         definitions: Vec<DefinitionInfo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Все использования символа `name` из файла `path` — для панели
+    /// результатов поиска. `commit` — версия файла: пусто — рабочая копия,
+    /// иначе файл из этого коммита.
+    Usages {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        usages: Vec<UsageInfo>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
@@ -2648,6 +2682,25 @@ pub enum ServerMsg {
     /// (строка `line`) — для перехода к объявлению. `commit` — файл из коммита
     /// (клик по диффу), пусто — рабочая копия. Ответ — `AgentMsg::Definition`.
     Definition {
+        id: String,
+        session: String,
+        path: String,
+        name: String,
+        #[serde(default)]
+        line: u32,
+        #[serde(default)]
+        column: u32,
+        /// Имя стоит после точки (`obj.name`): это поле или метод, а не
+        /// локальная переменная с таким же именем.
+        #[serde(default)]
+        member: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        commit: String,
+    },
+    /// Найти все использования символа `name` из файла `path` (строка `line`)
+    /// — для панели результатов поиска. `commit` — файл из коммита (запрос из
+    /// диффа), пусто — рабочая копия. Ответ — `AgentMsg::Usages`.
+    Usages {
         id: String,
         session: String,
         path: String,

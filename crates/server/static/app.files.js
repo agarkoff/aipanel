@@ -2877,6 +2877,7 @@ function placeDefPopup(node, x, y) {
 
 function showDefMenu(defs, req) {
   closeDefMenu();
+  closeWordMenu();
   const menu = el('div', 'def-menu');
   menu.id = 'def-menu';
   menu.setAttribute('role', 'menu');
@@ -2965,20 +2966,93 @@ $('feed').addEventListener('pointerdown', () => {
   if (filesPanel.shown && !filesColumn()) hideFilesPanel(true);
 });
 
-// Клик по имени в тексте файла или диффа ищет объявление: у локальной переменной
-// — в том же файле, у чужой функции — по всему проекту.
+// Курсор-рука при зажатом Ctrl над словом: по нему можно перейти к
+// определению. Позицию указателя помним, чтобы Ctrl, нажатый без движения мыши,
+// тоже сразу менял курсор.
+let filePointerX = -1;
+let filePointerY = -1;
+
+function clearCtrlLink() {
+  $('file-body').classList.remove('ctrl-link');
+}
+
+function updateCtrlLink() {
+  const body = $('file-body');
+  const tab = findFileTab(fileTab);
+  const ctrl = document.body.classList.contains('ctrl-down');
+  if (!ctrl || !tab || !tab.loaded || filePointerX < 0 || filePointerY < 0) {
+    clearCtrlLink();
+    return;
+  }
+  const rect = body.getBoundingClientRect();
+  const inside =
+    filePointerX >= rect.left &&
+    filePointerX <= rect.right &&
+    filePointerY >= rect.top &&
+    filePointerY <= rect.bottom;
+  body.classList.toggle('ctrl-link', inside && Boolean(fileWordAt(tab, filePointerX, filePointerY)));
+}
+
+$('file-body').addEventListener('pointermove', (e) => {
+  filePointerX = e.clientX;
+  filePointerY = e.clientY;
+  if (e.ctrlKey || e.metaKey) document.body.classList.add('ctrl-down');
+  updateCtrlLink();
+});
+$('file-body').addEventListener('pointerleave', () => {
+  filePointerX = -1;
+  filePointerY = -1;
+  clearCtrlLink();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Control' && e.key !== 'Meta') return;
+  document.body.classList.add('ctrl-down');
+  updateCtrlLink();
+});
+document.addEventListener('keyup', (e) => {
+  if (e.key !== 'Control' && e.key !== 'Meta') return;
+  document.body.classList.remove('ctrl-down');
+  updateCtrlLink();
+});
+window.addEventListener('blur', () => {
+  document.body.classList.remove('ctrl-down');
+  clearCtrlLink();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  document.body.classList.remove('ctrl-down');
+  clearCtrlLink();
+});
+
+// Переход к определению — по Ctrl+клику на имени в тексте файла или диффа:
+// у локальной переменной — в том же файле, у чужой функции — по всему проекту.
 $('file-body').addEventListener('click', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return;
   const tab = findFileTab(fileTab);
   if (!tab || !tab.loaded) return;
   const selection = window.getSelection();
   if (selection && !selection.isCollapsed) return;
   const at = fileWordAt(tab, e.clientX, e.clientY);
-  if (at) requestDefinition(tab, at.word, at.line, at.column, at.member, e.clientX, e.clientY);
+  if (!at) return;
+  e.preventDefault();
+  requestDefinition(tab, at.word, at.line, at.column, at.member, e.clientX, e.clientY);
 });
 
-// Клик мимо списка объявлений его закрывает.
+// Правая кнопка на слове открывает меню: переход к определению и поиск
+// использований. На пустом месте остаётся обычное меню браузера.
+$('file-body').addEventListener('contextmenu', (e) => {
+  const tab = findFileTab(fileTab);
+  if (!tab || !tab.loaded) return;
+  const at = fileWordAt(tab, e.clientX, e.clientY);
+  if (!at) return;
+  e.preventDefault();
+  showWordMenu(tab, at, e.clientX, e.clientY);
+});
+
+// Клик мимо списка объявлений или меню слова его закрывает.
 document.addEventListener('pointerdown', (e) => {
   if (defMenu && !defMenu.contains(e.target)) closeDefMenu();
+  if (wordMenu && !wordMenu.contains(e.target)) closeWordMenu();
   if (branchMenu && !branchMenu.contains(e.target) && e.target !== $('files-branch')) {
     closeBranchMenu();
   }
@@ -3003,20 +3077,37 @@ $('file-tabs').addEventListener('keydown', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (closeDefMenu()) return;
-  if (closeBranchMenu()) return;
+  if (closeWordMenu()) {
+    e.stopImmediatePropagation();
+    return;
+  }
+  if (closeDefMenu()) {
+    e.stopImmediatePropagation();
+    return;
+  }
+  if (closeBranchMenu()) {
+    e.stopImmediatePropagation();
+    return;
+  }
   // Диалог и меню закрываются сами: не закрываем за ними ещё и панель.
   if (document.querySelector('dialog[open]')) return;
   if (!$('favorites-menu').hidden || !$('session-menu').hidden) return;
+  // Один Esc закрывает только одно: файл или панель файлов, но не ещё и
+  // нижнюю панель заодно.
   if (fileTab) {
     activateSessionTab();
+    e.stopImmediatePropagation();
     return;
   }
   if (fileTabs.length) {
     closeFileView();
+    e.stopImmediatePropagation();
     return;
   }
-  if (filesPanel.shown) hideFilesPanel(true);
+  if (filesPanel.shown) {
+    hideFilesPanel(true);
+    e.stopImmediatePropagation();
+  }
 });
 
 // Ширина изменилась: закреп на узком экране превращается в выезжающую панель.

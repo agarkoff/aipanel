@@ -1167,6 +1167,61 @@ impl Agent {
                     let _ = out.send(msg);
                 });
             }
+            ServerMsg::Usages {
+                id,
+                session,
+                path,
+                name,
+                line,
+                column,
+                member,
+                commit,
+            } => {
+                let cwd = self.cwds.lock().unwrap().get(&session).cloned();
+                let out = self.out.clone();
+                let index = Arc::clone(&self.symbols);
+                let place = symbols::Place {
+                    line,
+                    column,
+                    member,
+                };
+                tokio::task::spawn_blocking(move || {
+                    let found = match cwd.as_deref() {
+                        Some(cwd) if commit.is_empty() => {
+                            index.find_usages(cwd, &path, &name, place)
+                        }
+                        Some(cwd) => index.find_usages_at(cwd, &commit, &path, &name, place),
+                        None => Err("каталог сессии неизвестен".to_string()),
+                    };
+                    let msg = match found {
+                        Ok(usages) => AgentMsg::Usages {
+                            id,
+                            name,
+                            usages: usages
+                                .into_iter()
+                                .map(|u| aipanel_proto::UsageInfo {
+                                    path: u.path,
+                                    line: u.line,
+                                    column: u.column,
+                                    name: u.name,
+                                    text: u.text,
+                                    definition: u.definition,
+                                    changed: u.changed,
+                                })
+                                .collect(),
+                            error: None,
+                        },
+                        Err(e) => AgentMsg::Usages {
+                            id,
+                            name,
+                            usages: Vec::new(),
+                            error: Some(e),
+                        },
+                    };
+                    let _ = out.send(msg);
+                    index.flush();
+                });
+            }
             ServerMsg::Definition {
                 id,
                 session,

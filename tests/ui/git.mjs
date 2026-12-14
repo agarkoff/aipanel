@@ -623,6 +623,7 @@ async function clickWord(word, occurrence = 0) {
       const rect = range.getBoundingClientRect();
       node.parentElement.dispatchEvent(new MouseEvent('click', {
         bubbles: true,
+        ctrlKey: true,
         clientX: rect.left + 2,
         clientY: rect.top + rect.height / 2,
       }));

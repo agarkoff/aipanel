@@ -1777,6 +1777,8 @@ function select(agent, session, sub, item) {
   resetGitView();
   // Панель терминала тоже относится к прежней сессии и её каталогу.
   resetTerminalView();
+  // Результаты поиска использований — к прежнему проекту и его файлам.
+  resetUsagesView();
   // Отложенные сообщения — тоже: у новой сессии свой список, он придёт от агента.
   resetScheduleView();
   // В поле — черновик открытой сессии, а не текст предыдущей.
@@ -1866,6 +1868,7 @@ function closeView(keepUrl) {
   resetGitView();
   // Панель терминала тоже относится к прежней сессии и её каталогу.
   resetTerminalView();
+  resetUsagesView();
   resetScheduleView();
   resetPin();
   resetOlder();

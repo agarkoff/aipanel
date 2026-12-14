@@ -37,6 +37,11 @@ const MAX_FILE_BYTES: u64 = 1 << 20;
 const MAX_HITS: usize = 200;
 /// Сколько объявлений отдавать панели.
 pub const MAX_DEFINITIONS: usize = 30;
+/// Сколько использований отдавать панели.
+pub const MAX_USAGES: usize = 500;
+/// Сколько использований собирать до сортировки: сортировка должна видеть
+/// весь проект, но безграничная выдача по частому имени съела бы память.
+const MAX_USAGE_HITS: usize = 2000;
 /// Версия файла кэша: при несовпадении старый кэш просто отбрасывается.
 const STORE_VERSION: u8 = 6;
 /// Больше файлов в кэше не держим.
@@ -61,6 +66,22 @@ pub struct Definition {
     pub kind: &'static str,
     /// Файл изменён в этом коммите — при переходе из диффа открывается патчем.
     pub changed: bool,
+}
+
+/// Использование символа в коде: путь, место, строка исходника и признак
+/// объявления.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Usage {
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+    pub name: String,
+    pub text: String,
+    pub definition: bool,
+    /// Файл изменён в этом коммите — при переходе из диффа открывается патчем.
+    pub changed: bool,
+    /// Имя стоит после точки (`obj.name`).
+    member: bool,
 }
 
 #[derive(Debug)]
@@ -457,6 +478,193 @@ impl Index {
         Ok(hits)
     }
 
+    /// Все использования символа `name` из файла `path` в рабочей копии: имя
+    /// ищется в разобранных файлах проекта. У локальной переменной или параметра
+    /// выдача ограничена его областью видимости в том же файле.
+    pub fn find_usages(
+        &self,
+        cwd: &str,
+        path: &str,
+        name: &str,
+        place: Place,
+    ) -> Result<Vec<Usage>, String> {
+        let name = name.trim();
+        if !is_ident(name) {
+            return Err("некорректное имя символа".into());
+        }
+        if cwd.trim().is_empty() {
+            return Err("у сессии нет каталога".into());
+        }
+        let root = Path::new(cwd)
+            .canonicalize()
+            .map_err(|_| "каталог сессии недоступен".to_string())?;
+        let rel = path.trim_start_matches(['/', '\\']);
+        let file = root
+            .join(rel)
+            .canonicalize()
+            .map_err(|_| "файл не найден".to_string())?;
+        if !file.starts_with(&root) {
+            return Err("файл вне проекта".into());
+        }
+        let Some((_, _)) = lang_of(&file) else {
+            return Err("язык файла не поддерживается".into());
+        };
+        let rel = rel_path(&root, &file);
+        let data = self.data_for(&file, &rel);
+
+        if let Some(def) = best_local(&data, name, place.line, place.column, place.member) {
+            if matches!(def.kind, "variable" | "parameter") {
+                let Ok(src) = std::fs::read_to_string(&file) else {
+                    return Ok(Vec::new());
+                };
+                let mut local: Vec<Usage> = usages_from_source(&src, &file, &rel, name, &data, false)
+                    .into_iter()
+                    .filter(|u| in_def_scope(u, def))
+                    .collect();
+                local.sort_by_key(|u| (u.line, u.column));
+                local.truncate(MAX_USAGES);
+                return Ok(local);
+            }
+        }
+
+        let mut hits = Vec::new();
+        let mut budget = MAX_FILES;
+        self.walk_usages(&root, &root, name, &mut hits, &mut budget);
+        sort_usages(&mut hits, &rel);
+        Ok(hits)
+    }
+
+    /// Использования символа в файле из коммита `hash` — для запроса из диффа:
+    /// проект читается в той версии, а не в рабочей копии.
+    pub fn find_usages_at(
+        &self,
+        cwd: &str,
+        hash: &str,
+        path: &str,
+        name: &str,
+        place: Place,
+    ) -> Result<Vec<Usage>, String> {
+        let name = name.trim();
+        if !is_ident(name) {
+            return Err("некорректное имя символа".into());
+        }
+        if !aipanel_proto::valid_commit_hash(hash) {
+            return Err("некорректный хеш коммита".into());
+        }
+        let path = path.trim_start_matches('/');
+        if !safe_rel_path(path) {
+            return Err("некорректный путь файла".into());
+        }
+        let data = self.blob(cwd, hash, path)?;
+        let changed = self.changed_in_commit(cwd, hash);
+        let clicked_changed = changed.contains(path);
+        let clicked = crate::git::file_at(cwd, hash, path)?;
+        if let Some(def) = best_local(&data, name, place.line, place.column, place.member) {
+            if matches!(def.kind, "variable" | "parameter") {
+                let mut local: Vec<Usage> =
+                    usages_from_source(&clicked.text, Path::new(path), path, name, &data, clicked_changed)
+                        .into_iter()
+                        .filter(|u| in_def_scope(u, def))
+                        .collect();
+                local.sort_by_key(|u| (u.line, u.column));
+                local.truncate(MAX_USAGES);
+                return Ok(local);
+            }
+        }
+
+        let mut hits = Vec::new();
+        for candidate in crate::git::grep_name(cwd, hash, name) {
+            if hits.len() >= MAX_USAGE_HITS {
+                break;
+            }
+            if !safe_rel_path(&candidate) {
+                continue;
+            }
+            let Ok(file) = crate::git::file_at(cwd, hash, &candidate) else {
+                continue;
+            };
+            if file.text.chars().count() > usize::try_from(MAX_FILE_BYTES).unwrap_or(usize::MAX) {
+                continue;
+            }
+            if !file.text.contains(name) {
+                continue;
+            }
+            let Some((lang, language)) = lang_of(Path::new(&candidate)) else {
+                continue;
+            };
+            let candidate_data = parse_source(&file.text, lang, &language, &candidate);
+            hits.extend(usages_from_source(
+                &file.text,
+                Path::new(&candidate),
+                &candidate,
+                name,
+                &candidate_data,
+                changed.contains(&candidate),
+            ));
+            if hits.len() > MAX_USAGE_HITS {
+                hits.truncate(MAX_USAGE_HITS);
+                break;
+            }
+        }
+        sort_usages(&mut hits, path);
+        Ok(hits)
+    }
+
+    fn walk_usages(
+        &self,
+        root: &Path,
+        dir: &Path,
+        name: &str,
+        out: &mut Vec<Usage>,
+        budget: &mut usize,
+    ) {
+        if *budget == 0 || out.len() >= MAX_USAGE_HITS {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if *budget == 0 || out.len() >= MAX_USAGE_HITS {
+                return;
+            }
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                let dir_name = entry.file_name().to_string_lossy().into_owned();
+                if !skipped_dir(&dir_name) {
+                    self.walk_usages(root, &path, name, out, budget);
+                }
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
+            let Some((_, _)) = lang_of(&path) else {
+                continue;
+            };
+            let size = entry.metadata().map_or(0, |m| m.len());
+            if size == 0 || size > MAX_FILE_BYTES {
+                continue;
+            }
+            *budget = budget.saturating_sub(1);
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let Ok(text) = String::from_utf8(bytes) else {
+                continue;
+            };
+            if !text.contains(name) {
+                continue;
+            }
+            let rel = rel_path(root, &path);
+            let data = self.data_for(&path, &rel);
+            out.extend(usages_from_source(&text, &path, &rel, name, &data, false));
+        }
+    }
+
     /// Разобранный файл из коммита: содержимое берётся у git, разбор кэшируется
     /// по (хеш, путь) — коммит не меняется.
     fn blob(&self, cwd: &str, hash: &str, path: &str) -> Result<Arc<FileData>, String> {
@@ -616,6 +824,138 @@ fn is_ident_node(node: Node) -> bool {
             | "simple_identifier"
             | "constant"
     )
+}
+
+/// Узлы-имена, которые считаются использованием при поиске ссылок. Шире, чем
+/// объявления: сюда попадают сокращённые свойства JS и имена пакетов Go.
+fn is_use_node(node: Node) -> bool {
+    is_ident_node(node)
+        || matches!(
+            node.kind(),
+            "shorthand_property_identifier"
+                | "shorthand_property_identifier_pattern"
+                | "private_property_identifier"
+                | "package_identifier"
+                | "namespace_identifier"
+        )
+}
+
+#[derive(Debug)]
+struct RawUse {
+    line: u32,
+    column: u32,
+    member: bool,
+    text: String,
+}
+
+/// Все вхождения имени `name` в разобранном исходнике. Строки и комментарии не
+/// разбираются: нужны только узлы-имена AST, поэтому одноимённое слово в
+/// комментарии использованием не считается.
+fn raw_usages(src: &str, language: &Language, name: &str) -> Vec<RawUse> {
+    let mut parser = Parser::new();
+    if parser.set_language(language).is_err() {
+        return Vec::new();
+    }
+    let Some(tree) = parser.parse(src, None) else {
+        return Vec::new();
+    };
+    let bytes = src.as_bytes();
+    let lines: Vec<&str> = src.lines().collect();
+    let mut out = Vec::new();
+    let mut stack = vec![tree.root_node()];
+    while let Some(node) = stack.pop() {
+        if is_use_node(node) {
+            if let Ok(text) = node.utf8_text(bytes) {
+                if text == name {
+                    let start = node.start_position();
+                    let line = u32::try_from(start.row)
+                        .unwrap_or(u32::MAX)
+                        .saturating_add(1);
+                    let column = u32::try_from(start.column)
+                        .unwrap_or(u32::MAX)
+                        .saturating_add(1);
+                    let mut before = node.start_byte();
+                    while before > 0 && bytes[before - 1].is_ascii_whitespace() {
+                        before -= 1;
+                    }
+                    let member = before > 0 && bytes[before - 1] == b'.';
+                    let text_line = lines
+                        .get(start.row)
+                        .copied()
+                        .unwrap_or("")
+                        .trim()
+                        .chars()
+                        .take(400)
+                        .collect();
+                    out.push(RawUse {
+                        line,
+                        column,
+                        member,
+                        text: text_line,
+                    });
+                }
+            }
+        }
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            stack.push(child);
+        }
+    }
+    out
+}
+
+/// Использования имени в файле с отметкой, где из них объявление.
+fn usages_from_source(
+    src: &str,
+    file: &Path,
+    rel: &str,
+    name: &str,
+    data: &FileData,
+    changed: bool,
+) -> Vec<Usage> {
+    let Some((_, language)) = lang_of(file) else {
+        return Vec::new();
+    };
+    raw_usages(src, &language, name)
+        .into_iter()
+        .map(|u| Usage {
+            path: rel.to_owned(),
+            line: u.line,
+            column: u.column,
+            name: name.to_owned(),
+            text: u.text,
+            definition: data
+                .defs
+                .iter()
+                .any(|d| d.name == name && d.line == u.line && d.column == u.column),
+            changed,
+            member: u.member,
+        })
+        .collect()
+}
+
+/// Использование попадает в область видимости локального объявления. После
+/// точки имя относится к полю или методу, а не к локальной переменной.
+fn in_def_scope(usage: &Usage, def: &RawDef) -> bool {
+    if usage.member && !usage.definition {
+        return false;
+    }
+    (usage.line, usage.column) >= (def.scope_line, def.scope_column)
+        && (usage.line, usage.column) < (def.scope_end_line, def.scope_end_column)
+}
+
+/// Порядок выдачи: файл, из которого спросили, первым, затем по пути, строке и
+/// столбцу; повторы отсекаются, лишнее обрезается.
+fn sort_usages(hits: &mut Vec<Usage>, clicked: &str) {
+    hits.sort_by(|a, b| {
+        (a.path != clicked)
+            .cmp(&(b.path != clicked))
+            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| a.line.cmp(&b.line))
+            .then_with(|| a.column.cmp(&b.column))
+    });
+    hits.dedup_by(|a, b| a.path == b.path && a.line == b.line && a.column == b.column);
+    hits.truncate(MAX_USAGES);
 }
 
 fn name_node(node: Node) -> Option<Node> {
@@ -2137,6 +2477,135 @@ mod tests {
             Lang::Cpp,
             "#include <iostream>\n#include <vector>\n\nnamespace demo {\ntemplate <typename T>\nclass Box {\npublic:\n    explicit Box(T value) : value_(value) {}\n    ~Box() = default;\n    T get() const noexcept { return value_; }\nprivate:\n    T value_;\n};\n\nstruct Point { int x = 0; int y = 0; };\n\nenum class Color { Red, Green };\n\ntemplate <typename T>\nT twice(T value) { return value * 2; }\n\nusing Alias = Point;\n\nvoid run(const std::vector<int>& items) {\n    for (const int item : items) { std::cout << item; }\n    auto fn = [](int a, int b) { return a + b; };\n    auto point = Point{ .x = 1, .y = 2 };\n    auto [first, second] = std::pair{1, 2};\n    std::cout << twice(point.x) + fn(first, second);\n}\n}\n",
         );
+    }
+
+    #[test]
+    fn finds_usages_in_project_and_marks_definition() {
+        let dir = temp_dir("usages");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn compute() -> i32 { 1 }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/main.rs"),
+            "fn main() {\n    let value = compute();\n    // compute in comment\n    println!(\"{}\", value);\n    compute();\n}\n",
+        )
+        .unwrap();
+        let index = Index::default();
+        let got = index
+            .find_usages(
+                dir.to_str().unwrap(),
+                "src/main.rs",
+                "compute",
+                Place { line: 2, column: 16, member: false },
+            )
+            .unwrap();
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert_eq!(got[0].path, "src/main.rs");
+        assert_eq!(got[0].line, 2);
+        assert!(!got[0].definition);
+        assert_eq!(got[0].text, "let value = compute();");
+        assert_eq!(got[1].path, "src/main.rs");
+        assert_eq!(got[1].line, 5);
+        assert!(!got[1].definition);
+        assert_eq!(got[2].path, "src/lib.rs");
+        assert_eq!(got[2].line, 1);
+        assert!(got[2].definition);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_variable_usages_stay_in_its_scope() {
+        let dir = temp_dir("local-usages");
+        std::fs::write(
+            dir.join("main.rs"),
+            "fn a() {\n    let name = 1;\n    name;\n    obj.name;\n}\nfn b() {\n    let name = 2;\n    name;\n}\n",
+        )
+        .unwrap();
+        let index = Index::default();
+        let got = index
+            .find_usages(
+                dir.to_str().unwrap(),
+                "main.rs",
+                "name",
+                Place { line: 3, column: 5, member: false },
+            )
+            .unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(
+            got.iter().map(|u| u.line).collect::<Vec<_>>(),
+            vec![2, 3],
+            "{got:?}"
+        );
+        assert!(got[0].definition);
+        assert!(!got[1].definition);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finds_usages_in_commit_tree() {
+        if std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let dir = temp_dir("commit-usages");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn compute() -> i32 { 1 }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/main.rs"),
+            "fn main() { compute(); }\n",
+        )
+        .unwrap();
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", &dir)
+                .output()
+                .expect("git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        run(&["init", "-q", "-b", "master"]);
+        run(&["add", "-A"]);
+        run(&["-c", "user.name=Тест", "-c", "user.email=t@e.ru", "commit", "-q", "-m", "Первый"]);
+        let hash = run(&["rev-parse", "HEAD"]);
+
+        // В рабочей копии вызов убрали, а в коммите он остался.
+        std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let index = Index::default();
+        let got = index
+            .find_usages_at(
+                dir.to_str().unwrap(),
+                &hash,
+                "src/main.rs",
+                "compute",
+                Place { line: 1, column: 12, member: false },
+            )
+            .unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].path, "src/main.rs");
+        assert_eq!(got[0].line, 1);
+        assert_eq!(got[1].path, "src/lib.rs");
+        assert_eq!(got[1].line, 1);
+        assert!(got[1].definition);
+        assert!(got.iter().all(|u| u.changed), "{got:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

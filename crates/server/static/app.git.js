@@ -475,9 +475,10 @@ function gitSizeOf(state, session) {
 function syncGitButton() {
   const cur = current();
   const on = Boolean(cur && cur.session.repo);
+  const active = on && gitPanel.shown && bottomTab === 'git';
   $('git-btn').hidden = !on;
-  $('git-btn').setAttribute('aria-expanded', String(on && gitPanel.shown));
-  $('git-btn').classList.toggle('on', on && gitPanel.shown);
+  $('git-btn').setAttribute('aria-expanded', String(active));
+  $('git-btn').classList.toggle('on', active);
   if (!on && gitPanel.shown) hideGitPanel(false);
 }
 
@@ -761,7 +762,10 @@ function showGitPanel(sync) {
   if (!cur || !cur.session.repo) return;
   syncGitSession();
   gitPanel.shown = true;
-  $('git-view').hidden = false;
+  bottomTab = 'git';
+  syncBottomPanels();
+  syncGitButton();
+  if (typeof syncTerminalButton === 'function') syncTerminalButton();
   // Ширину могли сохранить на широком экране: здесь она не должна оставить
   // списку ноль места. То же с высотой: на узком экране лента не должна
   // остаться без места.
@@ -785,16 +789,22 @@ function hideGitPanel(sync) {
   // подробности прошлого коммита.
   gitPanel.detailOpen = false;
   renderGitDetail();
-  $('git-view').hidden = true;
+  syncBottomPanels();
   syncGitResize();
   syncGitButton();
+  if (typeof syncTerminalButton === 'function') syncTerminalButton();
   renderGitSyncButtons();
   if (sync) saveGitState();
 }
 
 function toggleGitPanel() {
-  if (gitPanel.shown) hideGitPanel(true);
-  else showGitPanel(true);
+  if (gitPanel.shown && bottomTab === 'git') hideGitPanel(true);
+  else if (gitPanel.shown) {
+    bottomTab = 'git';
+    syncBottomPanels();
+    syncGitButton();
+    if (typeof syncTerminalButton === 'function') syncTerminalButton();
+  } else showGitPanel(true);
 }
 
 // Фильтры панели в виде полей команды агенту. Пустые поля не отправляем:
@@ -3306,8 +3316,9 @@ document.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
   if (!$('favorites-menu').hidden || !$('session-menu').hidden) return;
   if (fileTab || filesPanel.shown) return;
-  // Открыт терминал: Esc закрывает его первым (см. app.terminal.js).
-  if (typeof termPanel !== 'undefined' && termPanel.shown) return;
+  // Нижнюю панель закрывает обработчик её активной вкладки: терминал или
+  // использования закрываются раньше Git.
+  if (gitPanel.shown && bottomTab !== 'git') return;
   // Несколько выбранных коммитов Esc сначала схлопывает до одного.
   if (gitPanel.shown && gitPanel.selected.size > 1) {
     const keep = gitPanel.focus || String((gitPanel.commits[0] || {}).hash || '');
@@ -3378,7 +3389,7 @@ function resetGitView() {
   $('git-meta').textContent = '';
   renderGitTitle();
   gitPanel.shown = false;
-  $('git-view').hidden = true;
+  syncBottomPanels();
   syncGitButton();
 }
 

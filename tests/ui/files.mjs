@@ -199,6 +199,21 @@ const stub = `
             ? [{ path: 'src/main.rs', line: 1, column: 1, name: 'add', kind: 'function' }]
             : [];
         this.emit({ t: 'definition', id: msg.id, name: msg.name, definitions: defs, error: null });
+      } else if (msg.t === 'usages') {
+        const usages = msg.name === 'compute'
+          ? [
+              { path: 'src/lib.rs', line: 2, column: 9, name: 'compute', text: '    obj.compute(a)', definition: false },
+              { path: 'src/main.rs', line: 2, column: 5, name: 'compute', text: '    println!("hi");', definition: false },
+            ]
+          : msg.name === 'println'
+            ? [
+                { path: 'src/main.rs', line: 2, column: 5, name: 'println', text: '    println!("hi");', definition: false },
+                { path: 'src/lib.rs', line: 2, column: 9, name: 'println', text: '    obj.compute(a)', definition: false },
+              ]
+            : msg.name === 'add'
+              ? [{ path: 'src/lib.rs', line: 1, column: 8, name: 'add', text: 'pub fn add(a: i32, b: i32) -> i32 {', definition: true }]
+              : [];
+        this.emit({ t: 'usages', id: msg.id, name: msg.name, usages, error: null });
       } else if (msg.t === 'files_state_set') {
         state.open = msg.open;
         state.pinned = msg.pinned;
@@ -403,8 +418,9 @@ const clickRow = (selector, text) =>
   })()`);
 
 // Клик по слову в тексте файла: координаты берутся из диапазона вокруг слова,
-// как будто человек нажал мышью на букву.
-const clickWord = (word) =>
+// как будто человек нажал мышью на букву. По умолчанию с Ctrl — так теперь
+// открывается определение; обычный клик передаётся с ctrl: false.
+const clickWord = (word, opts = {}) =>
   evaluate(`(() => {
     const body = document.getElementById('file-body');
     const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
@@ -418,10 +434,35 @@ const clickWord = (word) =>
       const rect = range.getBoundingClientRect();
       node.parentElement.dispatchEvent(new MouseEvent('click', {
         bubbles: true,
+        ctrlKey: ${opts.ctrl !== false},
         clientX: rect.left + 2,
         clientY: rect.top + rect.height / 2,
       }));
       return true;
+    }
+    return false;
+  })()`);
+
+const rightClickWord = (word) =>
+  evaluate(`(() => {
+    const body = document.getElementById('file-body');
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const at = node.data.indexOf(${JSON.stringify(word)});
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + ${JSON.stringify(word)}.length);
+      const rect = range.getBoundingClientRect();
+      const event = new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: rect.left + 2,
+        clientY: rect.top + rect.height / 2,
+      });
+      node.parentElement.dispatchEvent(event);
+      return { prevented: event.defaultPrevented };
     }
     return false;
   })()`);
@@ -993,6 +1034,45 @@ try {
   await sleep(100);
   await clickRow('#files-tree .tree-row', 'main.rs');
   await sleep(250);
+  // Обычный клик больше не уводит к определению: только Ctrl+клик.
+  await clickWord('main', { ctrl: false });
+  await sleep(150);
+  check(
+    'обычный клик по слову не ищет определение',
+    (await evaluate(`window.__sent.filter((m) => m.t === 'definition').length`)) === 0,
+  );
+  // С зажатым Ctrl над словом курсор становится рукой.
+  const ctrlCursor = await evaluate(`(() => {
+    const body = document.getElementById('file-body');
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const at = node.data.indexOf('main');
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + 4);
+      const rect = range.getBoundingClientRect();
+      node.parentElement.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, ctrlKey: true, clientX: rect.left + 2, clientY: rect.top + rect.height / 2,
+      }));
+      return {
+        cls: body.classList.contains('ctrl-link'),
+        cursor: getComputedStyle(node.parentElement).cursor,
+      };
+    }
+    return null;
+  })()`);
+  check(
+    'при Ctrl над словом курсор-рука',
+    ctrlCursor && ctrlCursor.cls && ctrlCursor.cursor === 'pointer',
+    ctrlCursor,
+  );
+  await evaluate(`(() => {
+    document.getElementById('file-body').dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }));
+    document.body.classList.remove('ctrl-down');
+    return document.getElementById('file-body').classList.contains('ctrl-link');
+  })()`);
   await clickWord('main');
   await sleep(250);
   const single = await evaluate(`(() => ({
@@ -1081,6 +1161,131 @@ try {
     'переход в уже открытый файл не плодит вкладку',
     reused.tabs.length === 3 && reused.active === 'main.rs' && reused.counts === 1,
     reused,
+  );
+
+  // Правая кнопка на слове открывает меню с поиском использований; результаты
+  // приходят в отдельную вкладку нижней панели рядом с Git и терминалом.
+  const wordMenu = await rightClickWord('println');
+  await sleep(150);
+  const wordMenuView = await evaluate(`(() => {
+    const menu = document.getElementById('word-menu');
+    return {
+      shown: Boolean(menu),
+      head: menu?.querySelector('.def-head')?.textContent || '',
+      items: menu ? [...menu.querySelectorAll('.word-item')].map((b) => b.textContent.trim()) : [],
+    };
+  })()`);
+  check(
+    'правая кнопка на слове открыла меню слова',
+    wordMenu && wordMenu.prevented && wordMenuView.shown &&
+      wordMenuView.head === 'println' &&
+      JSON.stringify(wordMenuView.items) === JSON.stringify(['Перейти к определению', 'Где используется']),
+    { wordMenu, wordMenuView },
+  );
+  await evaluate(`[...document.querySelectorAll('#word-menu .word-item')]
+    .find((b) => b.textContent.includes('Где используется')).click()`);
+  await sleep(250);
+  const usages = await evaluate(`(() => {
+    const view = document.getElementById('usages-view');
+    const rows = [...document.querySelectorAll('#usages-body .usage-row')];
+    return {
+      sent: window.__sent.filter((m) => m.t === 'usages').map((m) => ({
+        path: m.path, name: m.name, line: m.line, column: m.column, member: m.member, commit: m.commit,
+      })).slice(-1)[0],
+      shown: !view.hidden,
+      activeTab: document.querySelector('.bottom-tab.on')?.dataset.tab || '',
+      tabShown: !document.getElementById('bottom-tabs').hidden,
+      tabText: document.getElementById('bottom-tab-usages')?.textContent.trim() || '',
+      groups: [...document.querySelectorAll('#usages-body .usage-file-path')].map((n) => n.textContent),
+      rows: rows.map((r) => ({
+        path: r.dataset.path, line: r.dataset.line,
+        text: r.querySelector('.usage-text')?.textContent || '',
+        mark: r.querySelector('.usage-word')?.textContent || '',
+      })),
+      meta: document.getElementById('usages-meta')?.textContent || '',
+      name: document.getElementById('usages-name')?.textContent || '',
+      tabs: [...document.querySelectorAll('.bottom-tab')]
+        .filter((b) => !b.hidden)
+        .map((b) => [b.dataset.tab, b.classList.contains('on'), b.textContent.trim()]),
+    };
+  })()`);
+  check(
+    'полоса вкладок показывает открытые инструменты',
+    JSON.stringify(usages.tabs.map((t) => [t[0], t[1]])) === JSON.stringify([['term', false], ['usages', true]]) &&
+      usages.tabs[1][2].startsWith('Использования'),
+    usages.tabs,
+  );
+  check(
+    '«Где используется» спросило у агента слово и место',
+    usages.sent.name === 'println' &&
+      usages.sent.path === 'src/main.rs' &&
+      usages.sent.line === 2 &&
+      usages.sent.column > 0 &&
+      usages.sent.member === false &&
+      usages.sent.commit === '',
+    usages.sent,
+  );
+  check(
+    'результаты открылись отдельной вкладкой нижней панели',
+    usages.shown && usages.activeTab === 'usages' && usages.tabShown &&
+      usages.tabText.startsWith('Использования') && usages.name === 'println',
+    usages,
+  );
+  check(
+    'использования сгруппированы по файлам и подсвечивают слово',
+    JSON.stringify(usages.groups) === JSON.stringify(['src/main.rs', 'src/lib.rs']) &&
+      usages.rows.length === 2 &&
+      usages.rows[0].line === '2' &&
+      usages.rows[0].mark === 'println' &&
+      usages.meta.includes('2 использования') &&
+      usages.meta.includes('2 файла'),
+    usages,
+  );
+  await evaluate(`document.querySelectorAll('#usages-body .usage-row')[1].click()`);
+  await sleep(250);
+  const jumped = await evaluate(`(() => {
+    const lines = [...document.querySelectorAll('#file-body .code-line')];
+    const flash = document.querySelector('#file-body .code-line.goto-flash');
+    return {
+      active: document.querySelector('#file-tabs .file-tab.active')?.textContent.trim(),
+      line: flash ? lines.indexOf(flash) + 1 : 0,
+    };
+  })()`);
+  check(
+    'нажатие на использование открыло файл на нужной строке',
+    jumped.active === 'lib.rs' && jumped.line === 2,
+    jumped,
+  );
+  // Вкладки нижней панели переключают инструменты, как в IDEA: терминал и
+  // использования занимают одно место.
+  const switched = await evaluate(`(() => {
+    document.getElementById('bottom-tab-term').click();
+    const termShown = !document.getElementById('term-view').hidden && document.getElementById('usages-view').hidden;
+    document.getElementById('bottom-tab-usages').click();
+    const usagesShown = !document.getElementById('usages-view').hidden && document.getElementById('term-view').hidden;
+    return {
+      termShown,
+      usagesShown,
+      tab: document.querySelector('.bottom-tab.on')?.dataset.tab || '',
+    };
+  })()`);
+  check(
+    'вкладки нижней панели переключают терминал и использования',
+    switched.termShown && switched.usagesShown && switched.tab === 'usages',
+    switched,
+  );
+  // Закрываем сначала терминал (он остался открыт во вкладке), потом использования.
+  await evaluate(`(() => {
+    document.getElementById('bottom-tab-term').click();
+    document.getElementById('term-close').click();
+    return true;
+  })()`);
+  await sleep(100);
+  await evaluate(`document.getElementById('usages-close').click()`);
+  await sleep(100);
+  check(
+    'крестик закрывает панель использований',
+    await evaluate(`document.getElementById('usages-view').hidden && document.getElementById('bottom-tabs').hidden`),
   );
 
   // Убираем вкладки: дальше тест проверяет закреп.

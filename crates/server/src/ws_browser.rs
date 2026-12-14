@@ -519,6 +519,24 @@ pub(crate) enum BrowserMsg {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         commit: String,
     },
+    /// Найти все использования символа `name` из файла `path` — для панели
+    /// результатов поиска. `commit` — версия файла (запрос из диффа), пусто —
+    /// рабочая копия. Ответ — `usages`.
+    Usages {
+        id: String,
+        agent: String,
+        session: String,
+        path: String,
+        name: String,
+        #[serde(default)]
+        line: u32,
+        #[serde(default)]
+        column: u32,
+        #[serde(default)]
+        member: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        commit: String,
+    },
     /// Содержимое файла `path` в коммите `hash` — для вкладки файла из диффа.
     /// Ответ — `commit_file`.
     CommitFile {
@@ -1451,6 +1469,48 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 &agent,
                 cmd.clone(),
                 ServerMsg::Definition {
+                    id: cmd,
+                    session,
+                    path,
+                    name,
+                    line,
+                    column,
+                    member,
+                    commit,
+                },
+            );
+        }
+        BrowserMsg::Usages {
+            id,
+            agent,
+            session,
+            path,
+            name,
+            line,
+            column,
+            member,
+            commit,
+        } => {
+            if !valid_session(&session) {
+                reply(&inner, browser, &id, "некорректная сессия");
+                return;
+            }
+            if !valid_file_path(&path) || !valid_symbol_name(&name) {
+                reply(&inner, browser, &id, "некорректное имя или путь");
+                return;
+            }
+            if !commit.is_empty() && !aipanel_proto::valid_commit_hash(&commit) {
+                reply(&inner, browser, &id, "некорректный хеш коммита");
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::Usages {
                     id: cmd,
                     session,
                     path,

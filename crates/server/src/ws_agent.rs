@@ -31,6 +31,9 @@ use crate::{
 
 /// Сколько объявлений отдавать браузеру: больше человек всё равно не выберет.
 const MAX_DEFINITIONS: usize = 30;
+/// Сколько использований отдавать браузеру: длинную выдачу человек всё равно
+/// листать не будет, а сообщение WebSocket должно остаться компактным.
+const MAX_USAGES: usize = 500;
 
 pub(crate) const MAX_SESSIONS_PER_AGENT: usize = 500;
 /// Предел длины распознанного текста: диктовка в поле ввода не бывает длиннее,
@@ -1113,6 +1116,47 @@ pub(crate) fn on_agent_msg(
                                 "t": "definition", "id": p.id,
                                 "name": truncate(name, 200),
                                 "definitions": definitions, "error": error,
+                            })
+                            .to_string(),
+                        );
+                    }
+                }
+            }
+        }
+        AgentMsg::Usages {
+            id,
+            name,
+            usages,
+            error,
+        } => {
+            // Использования символа — только тому браузеру, который попросил.
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if allowed {
+                if let Some(p) = inner.pending.remove(&id) {
+                    let usages: Vec<serde_json::Value> = usages
+                        .into_iter()
+                        .take(MAX_USAGES)
+                        .map(|u| {
+                            json!({
+                                "path": truncate(u.path, 4096),
+                                "line": u.line,
+                                "column": u.column,
+                                "name": truncate(u.name, 200),
+                                "text": truncate(u.text, 600),
+                                "definition": u.definition,
+                                "changed": u.changed,
+                            })
+                        })
+                        .collect();
+                    if let Some(b) = inner.browsers.get(&p.browser) {
+                        let _ = b.tx.try_send(
+                            json!({
+                                "t": "usages", "id": p.id,
+                                "name": truncate(name, 200),
+                                "usages": usages, "error": error,
                             })
                             .to_string(),
                         );

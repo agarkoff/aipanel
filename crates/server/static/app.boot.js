@@ -435,6 +435,8 @@ function onMessage(msg) {
     onCommitFile(msg);
   } else if (msg.t === 'definition') {
     onDefinition(msg);
+  } else if (msg.t === 'usages') {
+    onUsages(msg);
   } else if (msg.t === 'result') {
     if (onPushResult(msg)) return;
     if (launchId && msg.id === launchId) onLaunchResult(msg);
@@ -475,8 +477,10 @@ function onMessage(msg) {
               if (!onCommitDiffError(msg.id, msg.error)) {
                 if (!onCommitFileError(msg.id, msg.error)) {
                   if (!onDefinitionError(msg.id, msg.error)) {
-                    if (!onCherryPickError(msg.id, msg.error)) {
-                      if (!onGitSyncError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+                    if (!onUsagesError(msg.id, msg.error)) {
+                      if (!onCherryPickError(msg.id, msg.error)) {
+                        if (!onGitSyncError(msg.id, msg.error)) onDirsError(msg.id, msg.error);
+                      }
                     }
                   }
                 }

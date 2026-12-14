@@ -52,9 +52,10 @@ function termSizeOf(state, session) {
 function syncTerminalButton() {
   const cur = current();
   const on = Boolean(cur);
+  const active = on && termPanel.shown && bottomTab === 'term';
   $('term-btn').hidden = !on;
-  $('term-btn').setAttribute('aria-expanded', String(on && termPanel.shown));
-  $('term-btn').classList.toggle('on', on && termPanel.shown);
+  $('term-btn').setAttribute('aria-expanded', String(active));
+  $('term-btn').classList.toggle('on', active);
   if (!on && termPanel.shown) hideTerminalPanel(false);
 }
 
@@ -221,11 +222,13 @@ function showTerminalPanel(sync) {
   if (!selected) return;
   syncTerminalSession();
   termPanel.shown = true;
-  $('term-view').hidden = false;
+  bottomTab = 'term';
+  syncBottomPanels();
   if (termPanel.height) setTerminalHeight(termPanel.height, false);
   syncTerminalResize();
   syncTerminalCwd();
   syncTerminalButton();
+  if (typeof syncGitButton === 'function') syncGitButton();
   if (sync) {
     saveTerminalState();
     $('term-input').focus();
@@ -235,15 +238,21 @@ function showTerminalPanel(sync) {
 function hideTerminalPanel(sync) {
   if (!termPanel.shown) return;
   termPanel.shown = false;
-  $('term-view').hidden = true;
+  syncBottomPanels();
   syncTerminalResize();
   syncTerminalButton();
+  if (typeof syncGitButton === 'function') syncGitButton();
   if (sync) saveTerminalState();
 }
 
 function toggleTerminalPanel() {
-  if (termPanel.shown) hideTerminalPanel(true);
-  else showTerminalPanel(true);
+  if (termPanel.shown && bottomTab === 'term') hideTerminalPanel(true);
+  else if (termPanel.shown) {
+    bottomTab = 'term';
+    syncBottomPanels();
+    syncTerminalButton();
+    if (typeof syncGitButton === 'function') syncGitButton();
+  } else showTerminalPanel(true);
 }
 
 function updateTerminalButtons() {
@@ -439,7 +448,7 @@ window.addEventListener('resize', () => {
 // (см. app.git.js) при открытом терминале Esc пропускает.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (!termPanel.shown) return;
+  if (!termPanel.shown || bottomTab !== 'term') return;
   if (document.querySelector('dialog[open]')) return;
   if (!$('favorites-menu').hidden || !$('session-menu').hidden) return;
   if (fileTab || filesPanel.shown) return;
@@ -461,7 +470,7 @@ function resetTerminalView() {
   termPanel.agent = '';
   termPanel.session = '';
   termPanel.shown = false;
-  $('term-view').hidden = true;
+  syncBottomPanels();
   syncTerminalResize();
   syncTerminalButton();
   resetTerminalOutput();

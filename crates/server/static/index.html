@@ -423,6 +423,17 @@
         </button>
       </div>
     </div>
+    <!-- Полоса вкладок нижней панели, как в окне инструментов IDEA: Git,
+         терминал и результаты поиска использований. Видна, пока открыта хотя бы
+         одна нижняя панель; содержимое показывает активная вкладка. -->
+    <div id="bottom-tabs" class="bottom-tabs" role="tablist" aria-label="Нижняя панель" hidden>
+      <button id="bottom-tab-git" class="bottom-tab" type="button" role="tab" data-tab="git">Git</button>
+      <button id="bottom-tab-term" class="bottom-tab" type="button" role="tab" data-tab="term">Терминал</button>
+      <button id="bottom-tab-usages" class="bottom-tab" type="button" role="tab" data-tab="usages">
+        <span>Использования</span>
+        <span id="bottom-tab-usages-count" class="bottom-tab-count" hidden></span>
+      </button>
+    </div>
     <!-- Панель Git: история коммитов внизу окна, под полем ввода и запросами
          агента, как окно Git в IDEA. Открывается кнопкой в шапке, состояние
          помнит агент (`git.json`). -->
@@ -559,6 +570,34 @@
         <button id="term-run" class="term-run" type="submit">Выполнить</button>
         <button id="term-stop" class="term-stop" type="button" hidden>Стоп</button>
       </form>
+    </section>
+    <!-- Результаты поиска использований: вкладка нижней панели рядом с Git и
+         терминалом. Сюда попадают все места, где встречается слово из файла
+         или диффа; нажатие строки открывает файл на этой строке. -->
+    <section id="usages-view" class="usages-view" role="region" aria-label="Использования" hidden>
+      <div id="usages-resize" class="usages-resize" role="separator" aria-orientation="horizontal" aria-label="Изменить высоту панели использований" tabindex="0" hidden></div>
+      <header class="usages-head">
+        <div class="usages-titles">
+          <span class="usages-title">Использования</span>
+          <span id="usages-name" class="usages-name"></span>
+          <span id="usages-meta" class="usages-meta"></span>
+        </div>
+        <button id="usages-refresh" class="usages-refresh" type="button" aria-label="Обновить использования" title="Обновить" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12.7 6.2a5 5 0 0 0-8.9-1.5"></path>
+            <path d="M3.2 2.4v3.1h3.1"></path>
+            <path d="M3.3 9.8a5 5 0 0 0 8.9 1.5"></path>
+            <path d="M12.8 13.6v-3.1h-3.1"></path>
+          </svg>
+        </button>
+        <button id="usages-close" class="usages-close" type="button" aria-label="Закрыть панель" title="Закрыть">
+          <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <path d="M5 5l6 6"></path>
+            <path d="M11 5l-6 6"></path>
+          </svg>
+        </button>
+      </header>
+      <div id="usages-body" class="usages-body" role="list" aria-label="Использования"></div>
     </section>
   </main>
 </div>
@@ -751,6 +790,7 @@
 <script src="/app.files.js"></script>
 <script src="/app.git.js"></script>
 <script src="/app.terminal.js"></script>
+<script src="/app.usages.js"></script>
 <script src="/app.favorites.js"></script>
 <script src="/app.schedule.js"></script>
 <script src="/app.paging.js"></script>

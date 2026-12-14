@@ -1679,6 +1679,10 @@ body.files-resizing { cursor: col-resize; user-select: none; }
   white-space: nowrap;
 }
 .file-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* С зажатым Ctrl над словом курсор становится рукой: по нему открывается
+   определение. */
+.file-body.ctrl-link,
+.file-body.ctrl-link * { cursor: pointer; }
 .file-body > .empty { margin: auto; padding: 12px; }
 .file-body > .empty.error { color: var(--wait); }
 .file-code {
@@ -1824,6 +1828,11 @@ body.files-resizing { cursor: col-resize; user-select: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Контекстное меню слова в файле: переход к определению и поиск использований. */
+.word-menu { min-width: 210px; }
+.word-menu .def-item { grid-template-columns: 1fr; }
+.word-menu .word-item { padding: 7px 10px; }
+.word-menu .def-name { font-weight: 500; }
 .def-note {
   position: fixed;
   z-index: 30;
@@ -2765,6 +2774,207 @@ body.git-height-resizing { cursor: row-resize; user-select: none; }
 .term-resize:focus-visible { outline: none; }
 body.term-height-resizing { cursor: row-resize; user-select: none; }
 
+/* Полоса вкладок нижней панели: Git, терминал, использования — как окно
+   инструментов в IDEA. Стоит над той панелью, которая выбрана вкладкой. */
+.bottom-tabs {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-height: 30px;
+  padding: 0 10px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  overflow-x: auto;
+}
+.bottom-tabs[hidden] { display: none; }
+.bottom-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 3px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bottom-tab:hover { color: var(--text); background: none; }
+.bottom-tab.on { color: var(--accent); border-bottom-color: var(--accent); }
+.bottom-tab[hidden] { display: none; }
+.bottom-tab-count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--tool);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 16px;
+  text-align: center;
+}
+.bottom-tab.on .bottom-tab-count { color: var(--accent); }
+.bottom-tabs:not([hidden]) ~ .git-view,
+.bottom-tabs:not([hidden]) ~ .term-view,
+.bottom-tabs:not([hidden]) ~ .usages-view { border-top: 0; }
+
+/* Панель результатов поиска использований: вкладка нижней панели рядом с Git и
+   терминалом. */
+body.usages-height-resizing { cursor: row-resize; user-select: none; }
+.usages-view {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  height: clamp(200px, 34dvh, 360px);
+  min-height: 0;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.usages-view[hidden] { display: none; }
+.usages-resize {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  height: 8px;
+  cursor: row-resize;
+  touch-action: none;
+}
+.usages-resize[hidden] { display: none; }
+.usages-resize::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--line);
+}
+.usages-resize:hover::after,
+.usages-resize.dragging::after,
+.usages-resize:focus-visible::after { height: 2px; background: var(--accent); }
+.usages-resize:focus-visible { outline: none; }
+.usages-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 6px 3px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.usages-titles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+}
+.usages-title { flex: none; font-size: 12px; font-weight: 600; }
+.usages-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+.usages-meta { flex: none; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.usages-refresh,
+.usages-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.usages-refresh[hidden] { display: none; }
+.usages-refresh:hover,
+.usages-close:hover { background: var(--bg); color: var(--text); }
+.usages-refresh svg { width: 14px; height: 14px; }
+.usages-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 0 8px; }
+.usages-body > .empty { padding: 12px 16px; }
+.usages-body > .empty.error { color: var(--wait); }
+.usage-group + .usage-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.usage-file-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 14px 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.usage-file-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.usage-file-count { flex: none; margin-left: auto; font-weight: 400; color: var(--muted); }
+.usage-list { display: flex; flex-direction: column; }
+.usage-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 14px 3px 6px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.usage-row:hover,
+.usage-row:focus-visible { background: var(--select); outline: none; }
+.usage-line {
+  color: var(--muted);
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11.5px;
+  user-select: none;
+}
+.usage-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+.usage-word {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: inherit;
+}
+.usage-badge { color: var(--muted); font-size: 10.5px; }
+
 
 /* Телефон: панель файлов и вкладки занимают весь блок ленты, панель
    выезжает от правого края с кнопкой возврата. */
@@ -2843,6 +3053,7 @@ body.term-height-resizing { cursor: row-resize; user-select: none; }
   /* На телефоне клавиатура уже показывает Enter: вторая кнопка не нужна. */
   .term-run { display: none; }
   .term-resize { display: none; }
+  .usages-body > .empty { padding: 12px; }
   .git-dir-row { padding: 2px 0 2px calc(var(--depth, 0) * 12px); font-size: 12.5px; }
   .git-file { padding: 4px 10px 4px calc(18px + var(--depth, 0) * 12px); font-size: 12.5px; }
   /* Граф на телефоне узкий (дорожки по 9 точек), но нарисован: по нему видно
@@ -4140,10 +4351,18 @@ button .icon { display: none; }
     padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
     gap: 6px;
   }
-  /* Панель Git стоит ниже поля ввода, как и на компьютере: последняя в колонке. */
-  .git-view { order: 3; }
-  /* Панель терминала — ещё ниже панели Git, когда открыты обе. */
-  .term-view { order: 4; }
+  /* Нижние панели на телефоне: полоса вкладок и выбранная панель под полем ввода. */
+  .bottom-tabs { order: 3; min-height: 34px; padding: 0 4px; }
+  .bottom-tab { padding: 6px 10px 5px; font-size: 12.5px; }
+  .git-view,
+  .term-view,
+  .usages-view { order: 4; }
+  .usages-view { height: 40dvh; }
+  .usages-head { padding: 2px 4px 2px 12px; }
+  .usages-meta { display: none; }
+  .usages-refresh, .usages-close { width: 40px; height: 40px; }
+  .usages-resize { display: none; }
+  .usage-row { padding: 7px 12px 7px 4px; font-size: 12.5px; }
   /* Строка ввода на телефоне той же высоты, что палец (44px), без рамки и фона:
      скрепка слева, круг отправки справа. Круг меньше строки на 4px с каждой
      стороны. */
