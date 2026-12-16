@@ -276,16 +276,15 @@ function onModelResult(msg) {
   const cur = current();
   if (done && done.value && cur && cur.agent.name === done.agent && cur.session.key === done.session) {
     cur.session.model = done.value;
-    $('model-btn-name').textContent = shortModel(done.value) || 'модель';
-    $('sm-model').textContent = done.value;
-    // Строка текущего провайдера в панели показывает новую модель сразу.
+    // Шапка и панель показывают новую модель сразу: renderHeader обновит и
+    // короткое имя в кнопке, и строку «Модель», и текущего провайдера.
     renderHeader();
   }
   setHint(done && done.label ? `Модель: ${done.label}` : 'Модель переключена.');
 }
 
-// Кнопка с моделью в шапке и строка «Модель» в панели под стрелкой открывают
-// тот же список, что и `/models`: смена модели больше не спрятана в команде.
+// Строка «Модель» в панели сессии (и команда `/models`) открывает список
+// моделей, тот же, что и раньше.
 function openModelsFromHeader() {
   const cur = current();
   if (!cur || (cur.session.tool !== 'opencode' && cur.session.tool !== 'codex' && cur.session.tool !== 'dsh') || !cur.agent.online) return;
@@ -293,7 +292,6 @@ function openModelsFromHeader() {
   openModels();
 }
 
-$('model-btn').addEventListener('click', openModelsFromHeader);
 $('sm-model-btn').addEventListener('click', openModelsFromHeader);
 
 // Enter на набранном `/models` открывает окно, а не отправляет текст: команда

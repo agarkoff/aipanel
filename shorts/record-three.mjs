@@ -457,7 +457,7 @@ try {
   await page.waitForFunction((count) => document.querySelectorAll('#feed .item').length >= count, before.length);
   await page.waitForTimeout(1200);
   mark('menu');
-  await tap('#more');
+  await tap('#model-btn');
   // Меню показывает три инструмента с моделями: ждём, пока придут настройки
   // запуска, иначе у строк будет «выбрать модель» вместо названий.
   await page.waitForFunction(

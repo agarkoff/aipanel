@@ -1609,8 +1609,8 @@ try {
     };
   })()`);
 
-  // Смена модели доступна и из шапки: кнопка с текущей моделью и строка
-  // «Модель» в панели под стрелкой открывают тот же список, что и `/models`.
+  // Кнопка с текущей моделью в шапке открывает панель сессии, а строка
+  // «Модель» в этой панели — тот же список моделей, что и `/models`.
   const headerModel = await evaluate(`(() => {
     const b = document.getElementById('model-btn');
     return {
@@ -1629,11 +1629,17 @@ try {
 
   await evaluate(`document.getElementById('model-btn').click()`);
   await sleep(150);
-  const byHeader = await modelsState();
-  check('кнопка в шапке открывает выбор модели', byHeader.open && byHeader.rows.length === 3, byHeader);
-  await evaluate(`document.getElementById('models').close()`);
+  const byHeader = await evaluate(`(() => ({
+    menu: !document.getElementById('session-menu').hidden,
+    expanded: document.getElementById('model-btn').getAttribute('aria-expanded'),
+    dialog: document.getElementById('models').open,
+  }))()`);
+  check(
+    'кнопка модели в шапке открывает панель сессии',
+    byHeader.menu && byHeader.expanded === 'true' && !byHeader.dialog,
+    byHeader,
+  );
 
-  await evaluate(`document.getElementById('more').click()`);
   await evaluate(`document.getElementById('sm-model-btn').click()`);
   await sleep(150);
   const byMenu = await modelsState();
@@ -1691,7 +1697,7 @@ try {
   // панели под стрелкой, рядом со счётчиком токенов. Выбор модели сразу
   // запускает переход в этом каталоге.
   await evaluate(`window.__launchPrefs = { claude: 'sonnet', codex: 'gpt-6.1-sol' }`);
-  await evaluate(`document.getElementById('more').click()`);
+  await evaluate(`document.getElementById('model-btn').click()`);
   const providers = await waitFor(`(() => {
     const rows = document.querySelectorAll('#sm-providers .sm-provider');
     return rows.length === 4 && rows[0].querySelector('.sm-provider-model').textContent === 'sonnet';
@@ -1768,9 +1774,9 @@ try {
   // Подписи провайдеров панель взяла из параметров запуска; возвращаем их к
   // пустым, как ждёт остальной тест окна «Новая сессия».
   await evaluate(`window.__launchPrefs = {}`);
-  await evaluate(`document.getElementById('more').click()`);
+  await evaluate(`document.getElementById('model-btn').click()`);
   await sleep(100);
-  await evaluate(`document.getElementById('more').click()`);
+  await evaluate(`document.getElementById('model-btn').click()`);
 
   // ------------------------------------------------------------ новая сессия
   // В окне запуска модель выбирается списком для выбранного инструмента.
@@ -2041,7 +2047,7 @@ try {
   });
   // Кнопки шапки (со звездой избранного) не должны вылезти за экран.
   const narrowHeader = await evaluate(`(() => {
-    const ids = ['back', 'favorites', 'status', 'interrupt', 'more'];
+    const ids = ['back', 'favorites', 'status', 'model-btn', 'interrupt'];
     const boxes = ids
       .map((id) => document.getElementById(id))
       .filter((n) => n && !n.hidden)
@@ -2049,9 +2055,13 @@ try {
     return { width: innerWidth, boxes, overflow: boxes.some((b) => b.right > innerWidth + 1 || b.left < -1) };
   })()`);
   check('на телефоне шапка со звездой избранного помещается в экран', !narrowHeader.overflow && narrowHeader.boxes.length >= 4, narrowHeader);
-  // На узком экране кнопка модели из шапки убрана: её заменяет строка в панели.
-  const narrowModelBtn = await evaluate(`getComputedStyle(document.getElementById('model-btn')).display`);
-  check('на телефоне кнопка модели в шапке скрыта', narrowModelBtn === 'none', narrowModelBtn);
+  // Кнопка модели остаётся в шапке и на телефоне: она открывает панель сессии.
+  const narrowModelBtn = await evaluate(`(() => {
+    const b = document.getElementById('model-btn');
+    const r = b.getBoundingClientRect();
+    return { display: getComputedStyle(b).display, left: Math.round(r.left), right: Math.round(r.right) };
+  })()`);
+  check('на телефоне кнопка модели остаётся в шапке', narrowModelBtn.display !== 'none' && narrowModelBtn.right <= 391, narrowModelBtn);
   const narrowAttach = await evaluate(`(() => {
     const field = document.getElementById('text').getBoundingClientRect();
     const clip = document.getElementById('attach').getBoundingClientRect();
@@ -2936,16 +2946,17 @@ try {
     const none = line.hidden;
     load({ total: { input: 5100000, output: 120000 } });
     const some = { hidden: line.hidden, text: line.textContent, tip: line.title };
-    // В открытой панели строка на виду и стоит в строке «Сессия», под идентификатором.
-    document.getElementById('more').click();
+    // В открытой панели строка на виду и стоит под идентификатором, в той же
+    // секции «Модель и сессия», выровненная по левому краю карточки.
+    document.getElementById('model-btn').click();
     const box = document.getElementById('session-menu').getBoundingClientRect();
     const own = line.getBoundingClientRect();
     const id = document.getElementById('sm-id').getBoundingClientRect();
     some.shown = !document.getElementById('session-menu').hidden && own.width > 0 && own.height > 0;
     some.inside = own.left >= box.left && own.right <= box.right && own.top >= box.top && own.bottom <= box.bottom;
-    some.underId = own.top >= id.bottom && Math.abs(own.left - (id.left + 8)) < 1;
-    some.inRow = line.parentElement === document.getElementById('sm-id').parentElement;
-    document.getElementById('more').click();
+    some.underId = own.top >= id.bottom && own.left <= id.left;
+    some.inRow = line.parentElement === document.getElementById('sm-id').closest('.sm-sec');
+    document.getElementById('model-btn').click();
     load({ total: { input: 943, output: 0 } });
     const few = line.textContent;
     load({ total: { input: 0, output: 0 } });
@@ -2957,14 +2968,14 @@ try {
     return { none, some, few, zero, gone, closed };
   })()`);
   check('токены за всё время: без данных строки нет', sessionTotal.none, sessionTotal);
-  check('токены за всё время: сумма, вход и выход одной строкой',
-    !sessionTotal.some.hidden && sessionTotal.some.text === '5.2M токенов · ↑ 5.1M · ↓ 120k', sessionTotal.some);
+  check('токены за всё время: вход, выход и сумма одной строкой',
+    !sessionTotal.some.hidden && sessionTotal.some.text === '↑ 5.1M вход ↓ 120k выход 5.2M токенов всего', sessionTotal.some);
   check('токены за всё время: строка видна в открытой панели под идентификатором',
     sessionTotal.some.shown && sessionTotal.some.inside && sessionTotal.some.underId && sessionTotal.some.inRow, sessionTotal.some);
   check('токены за всё время: подсказка объясняет стрелки',
     sessionTotal.some.tip === 'Токены сессии за всё время, без подагентов: ↑ на входе вместе с кешем, ↓ на выходе', sessionTotal.some);
   check('токены за всё время: малое число — целиком и в нужном падеже',
-    sessionTotal.few === '943 токена · ↑ 943 · ↓ 0', sessionTotal.few);
+    sessionTotal.few === '↑ 943 вход ↓ 0 выход 943 токена всего', sessionTotal.few);
   check('токены за всё время: одни нули — строки нет', sessionTotal.zero, sessionTotal);
   check('токены за всё время: данные ушли — строка ушла', sessionTotal.gone && sessionTotal.closed, sessionTotal);
   const totals = await evaluate(`[

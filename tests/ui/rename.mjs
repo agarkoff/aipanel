@@ -337,13 +337,13 @@ try {
   check('повторное нажатие на заголовок открывает поле', field !== null);
   await evaluate(`document.querySelector('.rename-header').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
 
-  await click('#more');
+  await click('#model-btn');
   const menu = await evaluate(`(() => ({
     open: !document.getElementById('session-menu').hidden,
     rename: document.getElementById('sm-rename') !== null,
   }))()`);
-  check('в панели под стрелкой нет отдельного переименования', menu.open && !menu.rename, menu);
-  await click('#more');
+  check('в панели под моделью нет отдельного переименования', menu.open && !menu.rename, menu);
+  await click('#model-btn');
 
   // --- список: имя открытой сессии правится нажатием (слева панель видна, пока
   // сессия открыта). Нажатие на имя другой строки по-прежнему открывает её.

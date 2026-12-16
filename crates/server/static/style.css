@@ -654,42 +654,32 @@ body.list-resizing { cursor: col-resize; user-select: none; }
 /* Кнопка «модель и лимиты» и её выпадающая панель есть на всех экранах:
    на компьютере это то же окно, что на телефоне. */
 .top { position: relative; }
-.more:not([hidden]) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: 50%;
-}
-.more svg { transition: transform .15s; }
-.more[aria-expanded="true"] svg { transform: rotate(180deg); }
-/* Модель в шапке: короткое имя текущей модели opencode, нажатие открывает её
-   выбор. На телефоне кнопку прячет медиазапрос — шапка узкая, и то же самое
-   делает строка «Модель» в панели под стрелкой. */
+/* Вертикальная черта между группами шапки: инструменты, состояние с моделью
+   и действия. На телефоне места мало — черты скрыты. */
+.top-sep { width: 1px; height: 20px; margin: 0 2px; background: var(--line); flex: none; }
+/* Модель в шапке: одна кнопка открывает панель сессии (лимиты, токены,
+   продолжение). Меняется модель строкой «Модель» внутри панели. */
 .model-btn:not([hidden]) {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex: 0 1 auto;
   min-width: 0;
   max-width: 220px;
-  height: 26px;
-  padding: 0 8px;
+  height: 32px;
+  padding: 0 9px 0 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: none;
-  color: var(--muted);
+  background: var(--panel);
+  color: var(--text);
   font: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
   cursor: pointer;
 }
-.model-btn:hover { border-color: var(--accent); color: var(--text); }
-.model-btn:disabled { opacity: .55; cursor: default; }
-.model-btn:disabled:hover { border-color: var(--line); color: var(--muted); }
-.model-btn svg { flex: none; }
+.model-btn:hover { border-color: var(--accent); }
+.model-btn[aria-expanded="true"] { box-shadow: 0 0 0 1px var(--line); }
+.model-btn svg { flex: none; color: var(--muted); transition: transform .15s; }
+.model-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
 .model-btn-name {
   min-width: 0;
   overflow: hidden;
@@ -697,7 +687,7 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
-/* Избранное: залитая жёлтым звезда слева от состояния сессии. */
+/* Избранное: звезда нейтральная, жёлтая только когда в избранном что-то есть. */
 .favorites {
   position: relative;
   display: inline-flex;
@@ -708,11 +698,12 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 8px;
   background: none;
-  color: var(--fav);
+  color: var(--muted);
 }
-.favorites:hover { background: var(--bg); }
+.favorites:hover { background: var(--tool); color: var(--text); }
+.favorites.on { color: var(--fav); }
 /* Счётчик у звезды: сколько сообщений этой сессии в избранном. Стоит в углу
    самой звезды, а не кнопки: на телефоне кнопка крупнее, и счётчик у её края
    выглядел бы отдельно от значка. */
@@ -932,69 +923,170 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   background: var(--panel);
   box-shadow: 0 6px 24px rgba(0, 0, 0, .18);
 }
-.sm-row { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* Панель сессии: карточка из секций с общими разделителями. Секции идут
+   сверху вниз: модель с сессией и токенами, лимит, продолжение в другом
+   инструменте. */
+#session-menu:not([hidden]) {
+  gap: 0;
+  top: calc(100% + 6px);
+  width: min(356px, calc(100vw - 16px));
+  padding: 14px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .16);
+}
+.sm-sec { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 0; }
+.sm-sec:first-child { padding-top: 0; }
+.sm-sec:last-child { padding-bottom: 0; }
+.sm-sec + .sm-sec { border-top: 1px solid var(--line); }
 .sm-key { font-size: 12px; color: var(--muted); }
 /* Связь с исходной сессией: копия или продолжение в другом инструменте.
    Строка нажимается целиком и открывает исходную сессию. */
-.sm-source-row { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
 .sm-source {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 32px;
+  min-height: 36px;
   margin: 0 -8px;
   width: calc(100% + 16px);
-  padding: 4px 8px;
+  padding: 5px 8px;
   border: 0;
   border-radius: 8px;
   background: none;
   color: var(--text);
   text-align: left;
-  font-size: 14px;
+  font-size: 13px;
   cursor: pointer;
 }
 .sm-source:hover { background: var(--tool); }
 .sm-source-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sm-source svg { flex: none; color: var(--muted); }
-/* Строка «Модель» в панели — кнопка: открывает тот же список, что и в шапке,
-   поэтому смена модели есть на любом экране, включая телефон. */
+/* Строка «Модель» в панели — кнопка: открывает список моделей. */
 .sm-model {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 32px;
+  min-height: 44px;
   margin: 0 -8px;
   width: calc(100% + 16px);
-  padding: 4px 8px;
+  padding: 5px 8px;
   border: 0;
   border-radius: 8px;
   background: none;
   color: var(--text);
   text-align: left;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 14px;
   cursor: pointer;
 }
 .sm-model:hover { background: var(--tool); }
-.sm-model:disabled { color: var(--muted); cursor: default; }
+.sm-model:disabled { cursor: default; }
 .sm-model:disabled:hover { background: none; }
+.sm-model:disabled #sm-model { color: var(--muted); }
+.sm-model-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .sm-model svg { flex: none; color: var(--muted); }
-#sm-model { min-width: 0; overflow-wrap: anywhere; }
+#sm-model {
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 15px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.sm-model-provider { font-size: 12px; color: var(--muted); }
+/* Сессия: идентификатор одной строкой с копированием, токены — тремя
+   колонками под ним. */
+#session-id, #copy-id { display: none; }
+.sm-session-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.sm-session-label { flex: none; }
+.sm-id {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.sm-id:hover { background: var(--tool); }
+.sm-id code {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sm-id svg { flex: none; color: var(--muted); }
+.sm-id.copied svg { color: var(--idle); }
+.sm-total {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.sm-token { white-space: nowrap; }
+.sm-token b { color: var(--text); font-weight: 500; }
+/* Остаток лимитов подписок: полоса на окно лимита, проценты — сколько ещё
+   доступно. Заголовок один на секцию, сброс — справа от него. */
+.sm-limits-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.sm-limits-reset {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 11px;
+  color: var(--muted);
+}
+.sm-limits { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.sm-limit { display: flex; flex-direction: column; gap: 2px; }
+.sm-limit-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) 38px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.sm-limit-label { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sm-limit-bar { display: block; height: 6px; border-radius: 3px; background: var(--tool); overflow: hidden; }
+.sm-limit-bar i { display: block; height: 100%; border-radius: 3px; background: var(--idle); }
+.sm-limit-value { text-align: right; color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+.sm-limit.out .sm-limit-bar i { background: var(--wait); }
+.sm-limit.out .sm-limit-value { color: var(--wait); }
+.sm-limits-empty { font-size: 12px; color: var(--muted); }
 /* Продолжение в другом инструменте: три провайдера списком, у каждого — его
    модель. Строка нажимается целиком и открывает выбор модели; текущий
-   инструмент отмечен галочкой и не нажимается. */
-.sm-handoff-row { border-top: 1px solid var(--line); padding-top: 10px; }
-.sm-providers { display: flex; flex-direction: column; gap: 2px; }
+   инструмент отмечен зелёным и не нажимается. */
+.sm-providers { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
 .sm-provider {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
+  min-height: 38px;
   margin: 0 -8px;
   width: calc(100% + 16px);
-  padding: 5px 8px;
+  padding: 7px 8px;
   border: 0;
   border-radius: 8px;
   background: none;
@@ -1014,43 +1106,17 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.sm-provider-here { font-family: inherit; font-size: 12px; color: var(--idle); }
 .sm-provider svg { flex: none; color: var(--muted); }
-.sm-provider.current { cursor: default; }
-.sm-provider.current .sm-provider-model { color: var(--muted); }
+.sm-provider.current {
+  cursor: default;
+  background: color-mix(in srgb, var(--idle) 7%, transparent);
+}
+.sm-provider.current .sm-provider-model { color: var(--idle); }
 .sm-provider.current svg { color: var(--idle); }
 .sm-provider:disabled { cursor: default; }
 .sm-provider:disabled:not(.current) { opacity: .55; }
 .sm-provider:disabled:hover:not(.current) { background: none; }
-/* Идентификатор сессии живёт в панели; копируется нажатием на всю строку.
-   Токены сессии за всё время — под строкой: вход и выход стоят текстом. */
-#session-id, #copy-id { display: none; }
-.sm-total { padding-left: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.sm-id {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  margin: 0 -8px;
-  width: calc(100% + 16px);
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-.sm-id code { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
-.sm-id svg { flex: none; color: var(--muted); }
-.sm-id:active { background: var(--tool); }
-.sm-id.copied svg { color: var(--idle); }
-/* Остаток лимитов подписок: строка на инструмент, проценты — сколько ещё доступно. */
-.sm-limits { display: flex; flex-direction: column; gap: 6px; }
-.sm-limit { display: flex; flex-direction: column; gap: 1px; }
-.sm-limit-tool { font-size: 12px; font-weight: 600; }
-.sm-limit-meters { font-size: 13px; font-variant-numeric: tabular-nums; }
-.sm-limit.out .sm-limit-meters { color: var(--wait); }
-.sm-limit-reset, .sm-limits-empty { font-size: 11px; color: var(--muted); }
 .titles { min-width: 0; flex: 1; }
 .title-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .title-line .title { flex: 1; min-width: 0; }
@@ -1119,16 +1185,49 @@ body.list-resizing { cursor: col-resize; user-select: none; }
 .copy-id:hover { color: var(--text); }
 .copy-id.copied { color: var(--idle); }
 .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
   font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--muted);
   white-space: nowrap;
 }
-.badge.busy { border-color: var(--busy); color: var(--busy); }
-.badge.idle { border-color: var(--idle); color: var(--idle); }
-.badge.waiting { border-color: var(--wait); color: var(--wait); }
-.badge.limit { border-color: var(--limit); color: var(--limit); }
+.badge::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.badge.busy { color: var(--busy); }
+.badge.idle { color: var(--idle); }
+.badge.waiting { color: var(--wait); }
+.badge.limit { color: var(--limit); }
+/* «Прервать» — мягкая красная кнопка в один ряд с остальными действиями
+   шапки: без тяжёлой рамки, чтобы не спорила с моделью и статусом. */
+#interrupt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wait) 10%, transparent);
+  color: var(--wait);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+#interrupt .icon { display: inline; font-size: 10px; line-height: 1; }
+#interrupt:hover { background: color-mix(in srgb, var(--wait) 17%, transparent); }
 
 /* Верх ленты: одна строка — список сообщений и своё сообщение у верхней
    кромки. Стоит в потоке над лентой, поэтому сообщений не перекрывает;
@@ -1452,14 +1551,14 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 8px;
   background: none;
   color: var(--muted);
   cursor: pointer;
 }
 .files-btn[hidden] { display: none; }
-.files-btn:hover { background: var(--bg); color: var(--text); }
-.files-btn.on { color: var(--accent); }
+.files-btn:hover { background: var(--tool); color: var(--text); }
+.files-btn.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 
 /* Правая панель файлов проекта — как окно проекта в IDEA. Без закрепа она
    выезжает поверх ленты справа; с закрепом становится колонкой. */
@@ -2117,14 +2216,14 @@ mark.file-find-mark.file-find-current {
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 8px;
   background: none;
   color: var(--muted);
   cursor: pointer;
 }
 .git-btn[hidden] { display: none; }
-.git-btn:hover { background: var(--bg); color: var(--text); }
-.git-btn.on { color: var(--accent); }
+.git-btn:hover { background: var(--tool); color: var(--text); }
+.git-btn.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .git-view {
   flex: none;
   display: flex;
@@ -2736,14 +2835,14 @@ body.git-height-resizing { cursor: row-resize; user-select: none; }
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 8px;
   background: none;
   color: var(--muted);
   cursor: pointer;
 }
 .term-btn[hidden] { display: none; }
-.term-btn:hover { background: var(--bg); color: var(--text); }
-.term-btn.on { color: var(--accent); }
+.term-btn:hover { background: var(--tool); color: var(--text); }
+.term-btn.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .term-view {
   position: relative;
   flex: none;
@@ -4422,6 +4521,8 @@ button .icon { display: none; }
     font-size: 0;
     overflow: hidden;
   }
+  .badge::before { display: none; }
+  .top-sep { display: none; }
   /* На узком экране кнопки действий — круглые значки, подписи остаются в aria-label. */
   button .icon { display: inline; }
   button .label { display: none; }
@@ -4436,9 +4537,14 @@ button .icon { display: none; }
   }
   #interrupt { font-size: 16px; }
 
-  /* Стрелка вниз: модель и продолжение в другом инструменте — в выпадающей панели. */
-  .model-btn:not([hidden]) { display: none; }
-  .more:not([hidden]) { width: 44px; height: 44px; }
+  /* Кнопка модели остаётся в шапке и на телефоне: она открывает панель
+     сессии, а имя модели обрезается, чтобы не отнимать место у заголовка. */
+  .model-btn:not([hidden]) {
+    height: 36px;
+    max-width: 104px;
+    padding: 0 7px 0 8px;
+    font-size: 12px;
+  }
   .favorites { width: 40px; height: 40px; }
   .fav-menu:not([hidden]) { width: min(320px, calc(100vw - 16px)); }
   .session-menu:not([hidden]) { width: min(320px, calc(100vw - 16px)); }

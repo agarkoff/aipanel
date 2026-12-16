@@ -81,6 +81,7 @@ function applyFavorites() {
   const btn = $('favorites');
   btn.title = favorites.length ? `Избранное: ${favorites.length}` : 'Избранное';
   btn.setAttribute('aria-label', btn.title);
+  btn.classList.toggle('on', favorites.length > 0);
   // Счётчик у звезды: сколько сообщений этой сессии в избранном.
   const count = $('favorites-count');
   count.hidden = !favorites.length;

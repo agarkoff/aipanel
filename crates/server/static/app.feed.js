@@ -154,7 +154,8 @@ function renderHeader() {
     $('sm-handoff-row').hidden = true;
     $('interrupt').hidden = true;
     $('composer').hidden = true;
-    $('more').hidden = true;
+    $('top-sep-1').hidden = true;
+    $('top-sep-2').hidden = true;
     $('model-btn').hidden = true;
     $('favorites').hidden = true;
     setFavoritesMenu(false);
@@ -194,23 +195,24 @@ function renderHeader() {
   badge.title = limit ? limitHint(agent, session) : '';
   const busy = agent.online && ['busy', 'stalled'].includes(session.status);
   $('interrupt').hidden = !busy || session.tool === 'dsh';
+  $('top-sep-1').hidden = false;
+  $('top-sep-2').hidden = !busy || session.tool === 'dsh';
   renderSource(agent, session);
   renderHandoff(agent, session);
-  // Панель под стрелкой на телефоне: модель и продолжение в другом инструменте.
+  // Панель сессии открывается нажатием на модель; при смене сессии прячем.
   if (menuKey !== session.key) setSessionMenu(false);
   menuKey = session.key;
-  $('more').hidden = false;
-  // Модель показывают и шапка, и панель под стрелкой; обе кнопки открывают
-  // один список. У Claude Code менять модель сессии нельзя, поэтому там их нет.
+  // Модель в шапке — кнопка панели сессии, поэтому видна у любого инструмента.
+  // У Claude Code менять модель нельзя, поэтому строка «Модель» в панели гаснет.
   const canModel = agent.online && (session.tool === 'opencode' || session.tool === 'codex' || session.tool === 'dsh');
   const modelName = session.model || '';
-  $('model-btn').hidden = !canModel;
-  $('model-btn').disabled = !canModel;
+  const slash = modelName.indexOf('/');
+  const provider = slash > 0 ? modelName.slice(0, slash) : toolName(session.tool);
+  $('model-btn').hidden = false;
   $('model-btn-name').textContent = shortModel(modelName) || 'модель';
-  $('model-btn').title = canModel
-    ? `Модель: ${modelName || 'неизвестна'}. Нажмите, чтобы сменить`
-    : 'Смена модели есть только у сессий opencode, Codex и DSH';
-  $('sm-model').textContent = modelName || 'неизвестна';
+  $('model-btn').title = `Модель: ${modelName || 'неизвестна'}. Нажмите, чтобы открыть панель сессии`;
+  $('sm-model').textContent = shortModel(modelName) || 'неизвестна';
+  $('sm-model-provider').textContent = provider;
   $('sm-model-btn').disabled = !canModel;
   $('sm-model-btn').title = canModel
     ? 'Сменить модель сессии'
@@ -387,9 +389,14 @@ function renderHandoff(agent, session) {
       ? `Сессия уже открыта в ${toolName(tool)}: модель — ${session.model || 'неизвестна'}`
       : `Продолжить в ${toolName(tool)}: выберите модель — в этом каталоге откроется ` +
         'новая сессия и получит выжимку из переписки этой сессии';
+    const model = el(
+      'span',
+      current ? 'sm-provider-model sm-provider-here' : 'sm-provider-model',
+      current ? 'здесь сейчас' : handoffModelName(agent, session, tool),
+    );
     btn.append(
       el('span', 'sm-provider-name', toolName(tool)),
-      el('span', 'sm-provider-model', handoffModelName(agent, session, tool)),
+      model,
       current ? icon(['M3.5 8 6.5 11 12.5 4.5']) : icon(['M6 3.5 10.5 8 6 12.5']),
     );
     if (!current) btn.addEventListener('click', () => openHandoffModel(tool));
@@ -407,7 +414,18 @@ function renderTotal(session) {
   const line = $('sm-total');
   line.hidden = !known;
   if (!known) return;
-  line.textContent = `${tokensText(total.input + total.output)} · ↑ ${fmtTotal(total.input)} · ↓ ${fmtTotal(total.output)}`;
+  const token = (value, label) => {
+    const part = el('span', 'sm-token');
+    part.append(el('b', '', value), ` ${label}`);
+    return part;
+  };
+  line.replaceChildren(
+    token(`↑ ${fmtTotal(total.input)}`, 'вход'),
+    ' ',
+    token(`↓ ${fmtTotal(total.output)}`, 'выход'),
+    ' ',
+    token(tokensText(total.input + total.output), 'всего'),
+  );
   line.title = 'Токены сессии за всё время, без подагентов: ↑ на входе вместе с кешем, ↓ на выходе';
 }
 
@@ -429,7 +447,11 @@ const LIMITS_STALE_MS = 10 * 60 * 1000;
 
 function renderLimits(agent, session) {
   const box = $('sm-limits');
+  const titleEl = $('sm-limits-title');
+  const resetEl = $('sm-limits-reset');
   box.replaceChildren();
+  titleEl.textContent = 'Остаток лимита';
+  resetEl.textContent = '';
   // Лимит OpenCode Go относится только к моделям этой подписки: сессия opencode
   // на zai, openai и т.п. его не тратит, поэтому строку скрываем целиком.
   const relevant = limitApplies(session);
@@ -440,31 +462,48 @@ function renderLimits(agent, session) {
     box.append(el('span', 'sm-limits-empty', agent && agent.online ? 'нет данных' : 'агент не в сети'));
     return;
   }
+  const first = limits[0];
+  titleEl.textContent = limits.length === 1
+    ? `Лимит ${first.title || toolName(first.tool) || first.tool}`
+    : 'Остаток лимита';
+  // Ближайший сброс показываем один раз в заголовке секции: на телефоне
+  // подсказка по наведению недоступна.
+  let nearest = 0;
+  for (const limit of limits) {
+    for (const m of limit.meters || []) {
+      if (m.resets_at && (!nearest || m.resets_at < nearest)) nearest = m.resets_at;
+    }
+  }
+  const notes = [];
+  if (nearest) notes.push(`сброс ${resetText(nearest)}`);
+  // Агент держит последний удачный ответ, если источник перестал отвечать
+  // (Anthropic отвечает 429 на частые запросы): тогда пишем, когда лимиты
+  // проверялись, чтобы старые проценты не выглядели свежими.
+  const stale = limits.find((limit) => limit.updated_at && Date.now() - limit.updated_at > LIMITS_STALE_MS);
+  if (stale) notes.push(`данные на ${resetText(stale.updated_at)}`);
+  resetEl.textContent = notes.join(' · ');
   for (const limit of limits) {
     const row = el('div', 'sm-limit');
     const meters = limit.meters || [];
     if (meters.some((m) => m.left === 0)) row.classList.add('out');
-    const parts = [];
     const details = [];
     for (const m of meters) {
-      parts.push(`${m.label} ${m.left}%`);
       const reset = resetText(m.resets_at);
       details.push(`${m.label}: осталось ${m.left}%${reset ? `, сброс ${reset}` : ''}`);
+      const line = el('div', 'sm-limit-row');
+      const pct = Math.max(0, Math.min(100, Number(m.left) || 0));
+      const bar = el('span', 'sm-limit-bar');
+      const fill = el('i');
+      fill.style.width = `${pct}%`;
+      bar.append(fill);
+      line.append(
+        el('span', 'sm-limit-label', m.label),
+        bar,
+        el('span', 'sm-limit-value', `${m.left}%`),
+      );
+      row.append(line);
     }
-    row.append(el('span', 'sm-limit-tool', limit.title || limit.tool));
-    row.append(el('span', 'sm-limit-meters', parts.join(' · ')));
-    // На телефоне подсказка по наведению недоступна, поэтому ближайший сброс
-    // к тому же показан текстом.
-    const nearest = meters.filter((m) => m.resets_at).sort((a, b) => a.resets_at - b.resets_at)[0];
-    const notes = [];
-    if (nearest) notes.push(`сброс ${resetText(nearest.resets_at)}`);
-    // Агент держит последний удачный ответ, если источник перестал отвечать
-    // (Anthropic отвечает 429 на частые запросы): тогда пишем, когда лимиты
-    // проверялись, чтобы старые проценты не выглядели свежими.
-    const stale = limit.updated_at && Date.now() - limit.updated_at > LIMITS_STALE_MS;
-    if (stale) notes.push(`данные на ${resetText(limit.updated_at)}`);
-    if (notes.length) row.append(el('span', 'sm-limit-reset', notes.join(' · ')));
-    row.title = `${limit.title || limit.tool}: ${details.join(' · ')}${stale ? ` (проверено ${resetText(limit.updated_at)})` : ''}`;
+    row.title = `${limit.title || limit.tool}: ${details.join(' · ')}${stale && stale === limit ? ` (проверено ${resetText(limit.updated_at)})` : ''}`;
     box.append(row);
   }
 }

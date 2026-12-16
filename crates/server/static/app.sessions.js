@@ -1902,14 +1902,14 @@ $('back').addEventListener('click', () => {
 // «Назад»/«Вперёд» и ручная правка адреса открывают то, что написано в ссылке.
 window.addEventListener('popstate', syncFromHash);
 window.addEventListener('hashchange', syncFromHash);
-// ------------------------------------------------------------ панель сессии (телефон)
+// ------------------------------------------------------------ панель сессии
 
 function setSessionMenu(open) {
   $('session-menu').hidden = !open;
-  $('more').setAttribute('aria-expanded', String(open));
+  $('model-btn').setAttribute('aria-expanded', String(open));
 }
 
-$('more').addEventListener('click', () => {
+$('model-btn').addEventListener('click', () => {
   const opening = $('session-menu').hidden;
   setSessionMenu(opening);
   if (!opening) return;
@@ -1928,12 +1928,12 @@ $('sm-source').addEventListener('click', () => {
 });
 document.addEventListener('click', (e) => {
   if ($('session-menu').hidden) return;
-  if (!e.target.closest('#session-menu, #more')) setSessionMenu(false);
+  if (!e.target.closest('#session-menu, #model-btn')) setSessionMenu(false);
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('session-menu').hidden) {
     setSessionMenu(false);
-    $('more').focus();
+    $('model-btn').focus();
   }
 });
 

@@ -137,61 +137,64 @@
         <div class="fav-head">Избранное</div>
         <div id="favorites-list" class="fav-list"></div>
       </div>
+      <span id="top-sep-1" class="top-sep" aria-hidden="true" hidden></span>
       <span id="status" class="badge" hidden></span>
-      <!-- Модель сессии opencode: нажатие открывает список моделей. На телефоне
-           кнопка скрыта (шапка узкая) — там то же делает строка в панели под стрелкой. -->
-      <button id="model-btn" class="model-btn" type="button" aria-haspopup="dialog" aria-label="Сменить модель сессии" title="Сменить модель сессии" hidden>
+      <!-- Кнопка модели открывает панель сессии: модель, лимиты, токены и
+           продолжение в другом инструменте. Смена модели — строка «Модель»
+           внутри панели. -->
+      <button id="model-btn" class="model-btn" type="button" aria-expanded="false" aria-controls="session-menu" aria-label="Модель, лимиты и действия с сессией" title="Модель, лимиты и действия с сессией" hidden>
         <span id="model-btn-name" class="model-btn-name"></span>
-        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3.5 6 8 10.5 12.5 6"></path>
         </svg>
       </button>
+      <span id="top-sep-2" class="top-sep" aria-hidden="true" hidden></span>
       <button id="interrupt" class="danger" type="button" aria-label="Прервать" hidden><span class="icon">■</span><span class="label">Прервать</span></button>
-      <button id="more" class="more" type="button" aria-label="Модель, лимиты и действия с сессией" aria-expanded="false" aria-controls="session-menu" hidden>
-        <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3.5 6 8 10.5 12.5 6"></path>
-        </svg>
-      </button>
       <div id="session-menu" class="session-menu" hidden>
         <!-- Откуда пришла сессия: копия или продолжение в другом инструменте
              помнит исходную, и к ней можно вернуться одним нажатием. -->
-        <div id="sm-source-row" class="sm-row sm-source-row" hidden>
+        <div id="sm-source-row" class="sm-sec sm-source-row" hidden>
           <span class="sm-key">Исходная сессия</span>
           <button id="sm-source" class="sm-source" type="button" title="Открыть исходную сессию">
             <span id="sm-source-text" class="sm-source-text"></span>
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
               <path d="M6 3.5 10.5 8 6 12.5"></path>
             </svg>
           </button>
         </div>
-        <div class="sm-row">
-          <span class="sm-key">Модель</span>
+        <div class="sm-sec sm-model-sec">
           <button id="sm-model-btn" class="sm-model" type="button" aria-haspopup="dialog" title="Сменить модель сессии">
-            <span id="sm-model"></span>
-            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <span class="sm-model-main">
+              <span id="sm-model"></span>
+              <span id="sm-model-provider" class="sm-model-provider"></span>
+            </span>
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
               <path d="M3.5 6 8 10.5 12.5 6"></path>
             </svg>
           </button>
-        </div>
-        <div id="sm-limits-row" class="sm-row">
-          <span class="sm-key">Осталось лимита</span>
-          <div id="sm-limits" class="sm-limits"></div>
-        </div>
-        <div class="sm-row">
-          <span class="sm-key">Сессия</span>
-          <button id="sm-id" class="sm-id" type="button" aria-label="Скопировать идентификатор сессии" title="Скопировать идентификатор">
-            <code id="sm-id-text"></code>
-            <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4">
-              <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect>
-              <path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"></path>
-            </svg>
-          </button>
-          <!-- Токены сессии за всё время: сумма, а рядом вход и выход по отдельности. -->
+          <div class="sm-session-line">
+            <span class="sm-session-label">сессия</span>
+            <button id="sm-id" class="sm-id" type="button" aria-label="Скопировать идентификатор сессии" title="Скопировать идентификатор">
+              <code id="sm-id-text"></code>
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4">
+                <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect>
+                <path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"></path>
+              </svg>
+            </button>
+          </div>
+          <!-- Токены сессии за всё время: вход, выход и сумма. -->
           <span id="sm-total" class="sm-total" hidden></span>
+        </div>
+        <div id="sm-limits-row" class="sm-sec">
+          <div class="sm-limits-head">
+            <span id="sm-limits-title" class="sm-key">Остаток лимита</span>
+            <span id="sm-limits-reset" class="sm-limits-reset"></span>
+          </div>
+          <div id="sm-limits" class="sm-limits"></div>
         </div>
         <!-- Продолжение в другом инструменте: три провайдера и модель каждого.
              Переход живёт только здесь, рядом со счётчиком токенов, а не в шапке. -->
-        <div id="sm-handoff-row" class="sm-row sm-handoff-row" hidden>
+        <div id="sm-handoff-row" class="sm-sec sm-handoff-row" hidden>
           <span class="sm-key">Продолжить в</span>
           <div id="sm-providers" class="sm-providers"></div>
         </div>
