@@ -2047,7 +2047,7 @@ try {
   });
   // Кнопки шапки (со звездой избранного) не должны вылезти за экран.
   const narrowHeader = await evaluate(`(() => {
-    const ids = ['back', 'favorites', 'status', 'model-btn', 'interrupt'];
+    const ids = ['back', 'favorites', 'status', 'model-btn'];
     const boxes = ids
       .map((id) => document.getElementById(id))
       .filter((n) => n && !n.hidden)

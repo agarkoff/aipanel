@@ -1208,27 +1208,6 @@ body.list-resizing { cursor: col-resize; user-select: none; }
 .badge.idle { color: var(--idle); }
 .badge.waiting { color: var(--wait); }
 .badge.limit { color: var(--limit); }
-/* «Прервать» — мягкая красная кнопка в один ряд с остальными действиями
-   шапки: без тяжёлой рамки, чтобы не спорила с моделью и статусом. */
-#interrupt {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  flex: none;
-  height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--wait) 10%, transparent);
-  color: var(--wait);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-#interrupt .icon { display: inline; font-size: 10px; line-height: 1; }
-#interrupt:hover { background: color-mix(in srgb, var(--wait) 17%, transparent); }
-
 /* Верх ленты: одна строка — список сообщений и своё сообщение у верхней
    кромки. Стоит в потоке над лентой, поэтому сообщений не перекрывает;
    раскрытый список висит над лентой и её ширины не отнимает.
@@ -4101,6 +4080,31 @@ a.git-hash:hover { color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   .composer .attachment.uploading::after { animation: none; }
 }
+/* «Прервать» — красный квадрат на прозрачном фоне в красном круге того же
+   диаметра, что и синяя кнопка отправки. Живёт в зарезервированном слоте слева
+   от отправки (и календарика): шапка от него не меняет ширину, а поле ввода
+   всегда держит отступ справа, поэтому при появлении и исчезновении ничего не
+   сдвигается. */
+#interrupt {
+  position: absolute;
+  right: 57px;
+  bottom: 12px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--wait);
+  border-radius: 50%;
+  background: none;
+  color: var(--wait);
+  line-height: 1;
+}
+#interrupt svg { flex: none; }
+#interrupt:hover { background: color-mix(in srgb, var(--wait) 10%, transparent); }
 /* Кнопка у поля одна на всё, как в Telegram: пустое поле показывает микрофон,
    набранный текст — отправку, идёт запись — остановку. Это синий круг в строке
    ввода у правого края. Круг висит поверх строки (место под него — отступ
@@ -4136,7 +4140,31 @@ a.git-hash:hover { color: var(--accent); }
 .composer .send.recording .ico,
 .composer .send.recording .ico-send,
 .composer .send.recording .ico-mic { display: none; }
-.composer .send.recording .ico-stop { display: block; }
+/* Живая волна на время записи: пять белых полос, которые дышат вразнобой.
+   Значок не похож на квадрат остановки хода, а кнопка по-прежнему залитый
+   красный круг. */
+.composer .send .ico-wave { display: none; align-items: center; gap: 2px; height: 18px; }
+.composer .send.recording .ico-wave { display: inline-flex; }
+.composer .send .ico-wave i {
+  display: block;
+  width: 2.5px;
+  border-radius: 1.5px;
+  background: currentColor;
+  transform-origin: center;
+  animation: voice-wave 900ms ease-in-out infinite;
+}
+.composer .send .ico-wave i:nth-child(1) { height: 7px; animation-delay: -540ms; }
+.composer .send .ico-wave i:nth-child(2) { height: 13px; animation-delay: -360ms; }
+.composer .send .ico-wave i:nth-child(3) { height: 17px; animation-delay: -720ms; }
+.composer .send .ico-wave i:nth-child(4) { height: 11px; animation-delay: -180ms; }
+.composer .send .ico-wave i:nth-child(5) { height: 6px; animation-delay: -450ms; }
+@keyframes voice-wave {
+  0%, 100% { transform: scaleY(.35); }
+  50% { transform: scaleY(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer .send .ico-wave i { animation: none; }
+}
 /* Поле ввода — невидимая строка на панели: ни рамки, ни фона, ни скруглений.
    Видны только скрепка, текст и синий круг отправки. Растягивать поле мышью
    нечем — высота идёт из autoGrow по тексту; однострочная строка — 36px (см.
@@ -4176,7 +4204,7 @@ a.git-hash:hover { color: var(--accent); }
    иначе поле сужалось бы на их ширину. Текст начинается правее скрепки и не
    доходит до круга отправки — поэтому 42px слева и 48px справа. Сверху отступ
    на 2px больше, чем снизу: строка стоит по середине невысокой полосы. */
-.composer textarea { padding: 7px 48px 5px 42px; }
+.composer textarea { padding: 7px 84px 5px 42px; }
 /* На телефоне стрелок нет, поэтому история запросов листается кнопкой внутри
    поля левее круга отправки. Кнопка висит поверх поля, а не рядом с ним: иначе
    поле сужалось бы на её ширину. Место под неё текст получает отступом справа —
@@ -4201,7 +4229,7 @@ a.git-hash:hover { color: var(--accent); }
   color: var(--muted);
 }
 .composer .history-nav:active { background: var(--tool); color: var(--text); }
-.composer textarea.has-history-nav { padding-right: 76px; }
+.composer textarea.has-history-nav { padding-right: 112px; }
 .hint { margin: 0; padding: 0 16px 8px; background: var(--panel); color: var(--muted); font-size: 12px; min-height: 0; }
 .hint.error { color: var(--wait); }
 /* Меню отправки позиционируется от формы: она — его система координат. */
@@ -4526,7 +4554,7 @@ button .icon { display: none; }
   /* На узком экране кнопки действий — круглые значки, подписи остаются в aria-label. */
   button .icon { display: inline; }
   button .label { display: none; }
-  #interrupt, .composer button {
+  .composer button {
     flex: none;
     width: 44px;
     height: 44px;
@@ -4535,7 +4563,6 @@ button .icon { display: none; }
     border-radius: 50%;
     line-height: 1;
   }
-  #interrupt { font-size: 16px; }
 
   /* Кнопка модели остаётся в шапке и на телефоне: она открывает панель
      сессии, а имя модели обрезается, чтобы не отнимать место у заголовка. */
@@ -4640,7 +4667,7 @@ button .icon { display: none; }
   /* Строка ввода на телефоне той же высоты, что палец (44px), без рамки и фона:
      скрепка слева, круг отправки справа. Круг меньше строки на 4px с каждой
      стороны. */
-  .composer textarea { padding: 9px 50px 9px 42px; min-height: 42px; }
+  .composer textarea { padding: 9px 90px 9px 42px; min-height: 42px; }
   /* Скрепка у края поля: отступ формы на телефоне меньше, а над домашней
      полосой iPhone он ещё и растёт — поле поднимается вместе с ним. */
   .composer .attach {
@@ -4658,23 +4685,29 @@ button .icon { display: none; }
     min-height: 0;
   }
   .composer .schedule-btn {
+    right: 95px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    width: 36px;
+    height: 36px;
+  }
+  .composer #interrupt {
     right: 55px;
     bottom: calc(12px + env(safe-area-inset-bottom));
     width: 36px;
     height: 36px;
   }
   .composer .history-nav {
-    right: 45px;
+    right: 85px;
     bottom: calc(14px + env(safe-area-inset-bottom));
     width: 30px;
     height: 30px;
   }
-  .composer textarea.has-history-nav { padding-right: 80px; }
-  .composer:has(.schedule-btn:not([hidden])) textarea { padding-right: 96px; }
-  /* Календарик, стрелка истории и круг отправки стоят в ряд: когда видны все
-     три, каждая следующая отступает влево, а текст — ещё дальше. */
-  .composer:has(.schedule-btn:not([hidden])) .history-nav { right: 95px; }
-  .composer:has(.schedule-btn:not([hidden])) textarea.has-history-nav { padding-right: 129px; }
+  .composer textarea.has-history-nav { padding-right: 120px; }
+  .composer:has(.schedule-btn:not([hidden])) textarea { padding-right: 136px; }
+  /* Календарик, прерывание, стрелка истории и круг отправки стоят в ряд:
+     когда видны все, каждая следующая отступает влево, а текст — ещё дальше. */
+  .composer:has(.schedule-btn:not([hidden])) .history-nav { right: 135px; }
+  .composer:has(.schedule-btn:not([hidden])) textarea.has-history-nav { padding-right: 169px; }
 
   /* Лента на телефоне скрыта, пока не выбрана сессия, и подсказка из неё не видна.
      Сообщения о запуске новой сессии и ошибки показываем внизу списка сессий. */
@@ -4809,7 +4842,7 @@ button .icon { display: none; }
    виден, текст получает ещё один отступ справа (см. ниже). */
 .composer .schedule-btn {
   position: absolute;
-  right: 57px;
+  right: 93px;
   bottom: 12px;
   z-index: 1;
   display: inline-flex;
@@ -4825,7 +4858,7 @@ button .icon { display: none; }
   color: var(--muted);
 }
 .composer .schedule-btn:hover { background: var(--tool); color: var(--text); }
-.composer:has(.schedule-btn:not([hidden])) textarea { padding-right: 84px; }
+.composer:has(.schedule-btn:not([hidden])) textarea { padding-right: 120px; }
 .schedule-dot {
   position: absolute;
   top: 5px;

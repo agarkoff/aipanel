@@ -155,7 +155,6 @@ function renderHeader() {
     $('interrupt').hidden = true;
     $('composer').hidden = true;
     $('top-sep-1').hidden = true;
-    $('top-sep-2').hidden = true;
     $('model-btn').hidden = true;
     $('favorites').hidden = true;
     setFavoritesMenu(false);
@@ -196,7 +195,6 @@ function renderHeader() {
   const busy = agent.online && ['busy', 'stalled'].includes(session.status);
   $('interrupt').hidden = !busy || session.tool === 'dsh';
   $('top-sep-1').hidden = false;
-  $('top-sep-2').hidden = !busy || session.tool === 'dsh';
   renderSource(agent, session);
   renderHandoff(agent, session);
   // Панель сессии открывается нажатием на модель; при смене сессии прячем.
