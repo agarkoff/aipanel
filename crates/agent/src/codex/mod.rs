@@ -100,8 +100,6 @@ struct State {
     known: HashMap<String, Known>,
     /// Модель, выбранная в панели: применяется к следующему ходу.
     models: HashMap<String, String>,
-    /// Потоки, загруженные в этом процессе: их не нужно поднимать `resume`.
-    loaded: HashSet<String>,
     older: HashMap<String, Older>,
     requests: HashMap<u64, Pending>,
     by_prompt: HashMap<String, u64>,
@@ -299,9 +297,9 @@ impl Codex {
         {
             util::log(&format!("codex: поток {id} не сохранён: {e}"));
         }
+        client.loaded.lock().unwrap().insert(id.clone());
         {
             let mut st = self.st.lock().unwrap();
-            st.loaded.insert(id.clone());
             if !model.is_empty() {
                 st.models.insert(id.clone(), model.clone());
             }
@@ -668,32 +666,9 @@ impl Codex {
         if !model.is_empty() {
             params["model"] = json!(model);
         }
-        // Поток мог быть создан прошлым запуском агента: тогда его нужно
-        // поднять. `no rollout` — поток без хода и без записи, его создать заново
-        // уже нельзя; остальные ошибки resume показываем как есть.
-        let loaded = self.st.lock().unwrap().loaded.contains(id);
-        if !loaded {
-            match client
-                .request("thread/resume", json!({ "threadId": id }), START_TIMEOUT)
-                .await
-            {
-                Ok(_) => {
-                    self.st.lock().unwrap().loaded.insert(id.to_owned());
-                }
-                Err(e) if e.contains("no rollout") => {}
-                Err(e) => return Err(explain(e)),
-            }
-        }
-        client
-            .request("turn/start", params, START_TIMEOUT)
-            .await
-            .map(|_| {
-                // Наблюдатель перечитает ленту и покажет сообщение пользователя,
-                // не дожидаясь конца ответа.
-                self.wake.notify_waiters();
-                None
-            })
-            .map_err(explain)
+        client.start_turn(id, params).await.map_err(explain)?;
+        self.wake.notify_waiters();
+        Ok(None)
     }
 
     pub async fn interrupt(&self, id: &str) -> Result<(), String> {
@@ -781,6 +756,7 @@ impl Codex {
                     }
                 }
             }
+            client.loaded.lock().unwrap().remove(id);
             self.forget(id);
             Ok(())
         })
@@ -817,7 +793,6 @@ impl Codex {
     fn forget(&self, id: &str) {
         let mut st = self.st.lock().unwrap();
         st.known.remove(id);
-        st.loaded.remove(id);
         st.models.remove(id);
         st.older.remove(id);
         st.usage.remove(id);
@@ -1053,9 +1028,9 @@ impl Codex {
         // которой нет в списке.
         let cwd = v["thread"]["cwd"].as_str().unwrap_or_default().to_owned();
         let model = v["thread"]["model"].as_str().unwrap_or_default().to_owned();
+        client.loaded.lock().unwrap().insert(new_id.clone());
         {
             let mut st = self.st.lock().unwrap();
-            st.loaded.insert(new_id.clone());
             st.known.insert(
                 new_id.clone(),
                 Known {

@@ -7,7 +7,7 @@
 //! наблюдатели сессий, ответы на разрешения собирает сам бэкенд.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     process::Stdio,
     sync::{
@@ -45,6 +45,8 @@ struct Pending {
 
 /// Клиент к одному процессу `codex app-server`.
 pub struct Rpc {
+    /// Загруженные потоки принадлежат конкретному процессу app-server.
+    pub(super) loaded: Mutex<HashSet<String>>,
     tx: mpsc::UnboundedSender<String>,
     pending: Mutex<HashMap<u64, Pending>>,
     events: broadcast::Sender<Event>,
@@ -57,6 +59,49 @@ pub struct Rpc {
 }
 
 impl Rpc {
+    async fn resume(&self, id: &str) -> Result<(), String> {
+        self.request(
+            "thread/resume",
+            json!({ "threadId": id }),
+            super::START_TIMEOUT,
+        )
+        .await?;
+        self.loaded.lock().unwrap().insert(id.to_owned());
+        Ok(())
+    }
+
+    pub(super) async fn start_turn(&self, id: &str, params: Value) -> Result<(), String> {
+        let loaded = self.loaded.lock().unwrap().contains(id);
+        if !loaded {
+            // До первого хода у потока может ещё не быть записи.
+            if let Err(e) = self.resume(id).await {
+                if !e.contains("no rollout") {
+                    return Err(e);
+                }
+            }
+        }
+        // Только явный отказ для этого потока гарантирует, что ход не начался.
+        let missing = format!("thread not found: {id}");
+        let mut retried = false;
+        loop {
+            match self
+                .request("turn/start", params.clone(), super::START_TIMEOUT)
+                .await
+            {
+                Err(e) if e == missing => {
+                    self.loaded.lock().unwrap().remove(id);
+                    if retried {
+                        return Err(e);
+                    }
+                    self.resume(id).await?;
+                    retried = true;
+                }
+                Err(e) => return Err(e),
+                Ok(_) => return Ok(()),
+            }
+        }
+    }
+
     /// Запускает `codex app-server --stdio`. Ошибка запуска — текст для панели:
     /// чаще всего это «не найден codex», и его надо показать человеку.
     pub fn start(bin: &str, home: Option<&Path>) -> Result<Arc<Self>, String> {
@@ -81,6 +126,7 @@ impl Rpc {
         let (events, _) = broadcast::channel(EVENTS);
         let rpc = Arc::new(Self {
             tx,
+            loaded: Mutex::default(),
             pending: Mutex::new(HashMap::new()),
             events,
             next: AtomicU64::new(1),
@@ -302,12 +348,12 @@ fn error_text(error: &Value) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn stderr_tail_preserves_utf8_and_remains_readable() {
-        let (tx, _) = mpsc::unbounded_channel();
+    fn mock() -> (Rpc, mpsc::UnboundedReceiver<String>) {
+        let (tx, rx) = mpsc::unbounded_channel();
         let (events, _) = broadcast::channel(EVENTS);
         let rpc = Rpc {
             tx,
+            loaded: Mutex::default(),
             pending: Mutex::new(HashMap::new()),
             events,
             next: AtomicU64::new(1),
@@ -316,6 +362,84 @@ mod tests {
             child: Mutex::new(None),
         };
 
+        (rpc, rx)
+    }
+
+    async fn send(
+        rpc: &Rpc,
+        rx: &mut mpsc::UnboundedReceiver<String>,
+        replies: &[(&str, &str)],
+    ) -> Result<(), String> {
+        let params = json!({"threadId":"t","input":[{"type":"text","text":"hello"}],"model":"m"});
+        let server = async {
+            for &(method, error) in replies {
+                let msg: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+                assert_eq!(msg["method"], method);
+                if method == "turn/start" {
+                    assert_eq!(msg["params"], params);
+                } else {
+                    assert_eq!(msg["params"], json!({"threadId":"t"}));
+                }
+                let mut reply = json!({"id":msg["id"]});
+                if !error.is_empty() {
+                    reply["error"] = json!({"message":error});
+                }
+                rpc.dispatch(&reply.to_string());
+            }
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(rpc.start_turn("t", params.clone()), server)
+        })
+        .await
+        .unwrap();
+        result
+    }
+
+    #[tokio::test]
+    async fn restart_requires_resume_before_next_turn() {
+        let (old, mut rx) = mock();
+        old.loaded.lock().unwrap().insert("t".into());
+        send(&old, &mut rx, &[("turn/start", "")]).await.unwrap();
+        old.finish("stopped");
+        let (new, mut rx) = mock();
+        send(&new, &mut rx, &[("thread/resume", ""), ("turn/start", "")])
+            .await
+            .unwrap();
+        send(&new, &mut rx, &[("turn/start", "")]).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn retry_only_once_on_explicit_missing_thread() {
+        let (rpc, mut rx) = mock();
+        rpc.loaded.lock().unwrap().insert("t".into());
+        let missing = "thread not found: t";
+        for error in ["timeout", "disconnected", "thread not found: two"] {
+            assert_eq!(
+                send(&rpc, &mut rx, &[("turn/start", error)])
+                    .await
+                    .unwrap_err(),
+                error
+            );
+        }
+        for last in ["", missing] {
+            let result = send(
+                &rpc,
+                &mut rx,
+                &[
+                    ("turn/start", missing),
+                    ("thread/resume", ""),
+                    ("turn/start", last),
+                ],
+            )
+            .await;
+            assert_eq!(result.is_ok(), last.is_empty());
+        }
+        assert!(!rpc.loaded.lock().unwrap().contains("t"));
+    }
+
+    #[test]
+    fn stderr_tail_preserves_utf8_and_remains_readable() {
+        let (rpc, _) = mock();
         for symbol in ["x", "я", "界", "😀"] {
             rpc.stderr.lock().unwrap().clear();
             let line = symbol.repeat(4000);
