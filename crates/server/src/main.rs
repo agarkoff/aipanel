@@ -23,6 +23,7 @@ use axum::{
     routing::{get, post},
     Router,
 };
+use rand_core::{OsRng, RngCore};
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
@@ -238,19 +239,14 @@ struct Inner {
     /// Адрес панели (`https://…`) по заголовку Origin браузера: контакт для
     /// VAPID, если `PANEL_VAPID_SUB` не задан.
     origin: Option<String>,
-    /// Выданные и ещё не отозванные входы: хэш значения cookie -> запись.
-    /// Живут только в памяти процесса: `logout` убирает запись, перезапуск
-    /// сервера забывает все входы, и браузер получает форму входа заново.
-    sessions: HashMap<String, Session>,
+    /// Входы, отозванные кнопкой «Выйти»: хэш значения cookie -> до какого
+    /// времени (Unix, сек) его ещё нельзя принимать. Обычные входы здесь не
+    /// хранятся: подпись проверяется по учётным данным, поэтому перезапуск и
+    /// передеплой их не сбрасывают. Список живёт в памяти процесса.
+    revoked: HashMap<String, u64>,
     /// Сессия входа, с которой открыта вкладка: id браузера -> хэш cookie.
     /// По ней `logout` находит и закрывает открытые вкладки этого входа.
     browser_sessions: HashMap<u64, String>,
-}
-
-/// Выданный вход: кто вошёл и до какого времени (Unix, сек).
-struct Session {
-    user: String,
-    expires: u64,
 }
 
 impl Inner {
@@ -722,8 +718,8 @@ impl App {
         Some((user, session_id(value)))
     }
 
-    /// Выдаёт новый вход пользователю: подписанный cookie и запись в памяти
-    /// сервера. Без записи cookie не действует, поэтому вход можно отозвать.
+    /// Выдаёт новый подписанный cookie. Сервер его не запоминает: вход
+    /// проверяется по подписи и времени выдачи, поэтому переживает перезапуск.
     fn issue_session(&self, name: &str) -> Option<String> {
         self.issue_session_at(name, unix_now())
     }
@@ -731,20 +727,10 @@ impl App {
     /// Как `issue_session`, но со временем выдачи `issued` (для тестов).
     fn issue_session_at(&self, name: &str, issued: u64) -> Option<String> {
         let user = self.users.get(name)?;
-        let now = unix_now();
-        let mut inner = self.lock();
-        // Просроченные записи не копим: входов может быть много.
-        inner.sessions.retain(|_, s| s.expires > now);
-        let nonce = inner.id();
-        let token = session_cookie(user, name, issued, nonce);
-        inner.sessions.insert(
-            session_id(&token),
-            Session {
-                user: name.to_owned(),
-                expires: issued.saturating_add(SESSION_LIFETIME),
-            },
-        );
-        Some(token)
+        let mut bytes = [0u8; 8];
+        OsRng.fill_bytes(&mut bytes);
+        let nonce = u64::from_le_bytes(bytes);
+        Some(session_cookie(user, name, issued, nonce))
     }
 
     /// Проверяет подпись cookie и время выдачи, не заглядывая в таблицу входов.
@@ -775,13 +761,11 @@ impl App {
         let id = session_id(value);
         let now = unix_now();
         let mut inner = self.lock();
-        let alive = inner
-            .sessions
-            .get(&id)
-            .is_some_and(|s| s.user == name && s.expires > now);
-        if !alive {
-            inner.sessions.remove(&id);
-            return None;
+        if let Some(&until) = inner.revoked.get(&id) {
+            if until > now {
+                return None;
+            }
+            inner.revoked.remove(&id);
         }
         Some(name)
     }
@@ -792,8 +776,13 @@ impl App {
             return;
         }
         let id = session_id(value);
+        let now = unix_now();
         let mut inner = self.lock();
-        inner.sessions.remove(&id);
+        // Просроченные отметки не копим: отозванных входов может быть много.
+        inner.revoked.retain(|_, until| *until > now);
+        inner
+            .revoked
+            .insert(id.clone(), now.saturating_add(SESSION_LIFETIME));
         let browsers: Vec<u64> = inner
             .browser_sessions
             .iter()
@@ -1162,18 +1151,18 @@ mod tests {
         assert_eq!(limiter.check(ip, later), Err(LOGIN_BLOCK));
     }
 
-    /// Вход живёт в памяти сервера: после перезапуска (новый экземпляр
-    /// приложения) старый cookie не действует — зато logout может его отозвать.
+    /// Вход привязан к подписи, а не к памяти процесса: после перезапуска
+    /// (новый экземпляр приложения) старый cookie продолжает действовать.
     #[test]
-    fn session_dies_on_restart() {
+    fn session_survives_restart() {
         let cookie = app_with(SESSION_USERS)
             .issue_session("alice")
             .expect("alice есть в списке пользователей");
         let restarted = app_with(SESSION_USERS);
         assert_eq!(
-            restarted.user_for_session(&cookie),
-            None,
-            "вход пережил перезапуск сервера"
+            restarted.user_for_session(&cookie).as_deref(),
+            Some("alice"),
+            "вход слетел при перезапуске сервера"
         );
     }
 
@@ -1202,10 +1191,18 @@ mod tests {
             None,
             "принят вход неизвестного пользователя"
         );
+        let parts: Vec<&str> = good.split('.').collect();
+        let other_nonce = format!(
+            "{}.{}.{}.{}",
+            parts[0],
+            parts[1],
+            parts[2].parse::<u64>().unwrap() ^ 1,
+            parts[3]
+        );
         assert_eq!(
-            app.user_for_session(&session_cookie(&app.users["alice"], "alice", now, 777)),
+            app.user_for_session(&other_nonce),
             None,
-            "принят вход, которого сервер не выдавал"
+            "принят вход с подправленным номером"
         );
 
         let old = app
@@ -1226,27 +1223,15 @@ mod tests {
         let cookie = app_with(SESSION_USERS)
             .issue_session_at("alice", now)
             .expect("alice");
-        let keep = |changed: &str| {
-            let app = app_with(changed);
-            // Даже если бы запись о входе перешла в новый конфиг, подпись не сойдётся.
-            app.lock().sessions.insert(
-                session_id(&cookie),
-                Session {
-                    user: "alice".into(),
-                    expires: now + SESSION_LIFETIME,
-                },
-            );
-            app
-        };
         let changed = SESSION_USERS.replace("alice-pass", "alice-pass-2");
         assert_eq!(
-            keep(&changed).user_for_session(&cookie),
+            app_with(&changed).user_for_session(&cookie),
             None,
             "вход пережил смену пароля"
         );
         let changed = SESSION_USERS.replace("alice-token", "alice-token-2");
         assert_eq!(
-            keep(&changed).user_for_session(&cookie),
+            app_with(&changed).user_for_session(&cookie),
             None,
             "вход пережил смену токена"
         );
