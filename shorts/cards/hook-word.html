@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Хук — ПКМ на телефоне, долгий тап</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 1080px; height: 1920px; overflow: hidden; }
+  body {
+    background: #0f1013;
+    color: #f2f3f5;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 132px 96px 148px;
+    box-sizing: border-box;
+    position: relative;
+  }
+  body::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(900px 700px at 78% 12%, rgba(110, 160, 255, 0.20), transparent 62%),
+      radial-gradient(700px 900px at 6% 92%, rgba(46, 157, 91, 0.12), transparent 60%);
+  }
+  body::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    background-size: 72px 72px;
+    mask-image: linear-gradient(180deg, transparent, #000 30%, #000 70%, transparent);
+  }
+  .top, .mid, .bot { position: relative; z-index: 1; }
+  .top { display: flex; align-items: center; gap: 20px; }
+  .mark {
+    width: 64px; height: 64px; border-radius: 18px;
+    background: #6ea0ff;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 34px; color: #0f1013;
+  }
+  .name { font-size: 34px; letter-spacing: 0.14em; text-transform: uppercase; color: #9a9da5; font-weight: 600; }
+  .mid { display: flex; flex-direction: column; gap: 30px; margin-top: -80px; }
+  h1 { margin: 0; font-size: 124px; line-height: 1.01; letter-spacing: -0.03em; font-weight: 700; }
+  h1 .accent { color: #6ea0ff; display: block; }
+  .sub { font-size: 42px; line-height: 1.32; color: #9a9da5; max-width: 860px; }
+  .phone {
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 34px;
+    background: #15171e;
+    overflow: hidden;
+    box-shadow: 0 34px 90px rgba(0, 0, 0, 0.5);
+    margin-top: 16px;
+  }
+  .phone-head {
+    display: flex; align-items: center; gap: 12px;
+    padding: 20px 26px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+    background: #1a1d27;
+    font-size: 26px; color: #b9bac0;
+  }
+  .phone-head .tab {
+    padding: 6px 18px;
+    border-radius: 8px 8px 0 0;
+    background: #101218;
+    color: #eef1f7;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 25px;
+  }
+  .phone-head .back { color: #7d8391; font-size: 28px; }
+  .phone-code {
+    position: relative;
+    min-height: 530px;
+    padding: 18px 0 24px;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 25px;
+    line-height: 1.58;
+    color: #cfd4df;
+    background: #0d0f14;
+  }
+  .cline { display: flex; white-space: pre; padding: 0 22px; }
+  .ln { width: 54px; flex: none; text-align: right; padding-right: 16px; color: #4f586b; user-select: none; }
+  .kw { color: #c792ea; } .fn { color: #82aaff; } .num { color: #f78c6c; }
+  .hit {
+    color: #ffdf8a;
+    background: rgba(255, 208, 94, 0.20);
+    border-radius: 4px;
+    box-shadow: 0 0 0 1px rgba(255, 208, 94, 0.16);
+  }
+  .menu {
+    position: absolute;
+    right: 24px;
+    top: 170px;
+    width: 392px;
+    padding: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 18px;
+    background: #202532;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  }
+  .menu-head {
+    padding: 4px 12px 10px;
+    color: #8d93a3;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 24px;
+  }
+  .menu-item {
+    padding: 13px 14px;
+    border-radius: 11px;
+    font-size: 27px;
+    color: #e8ebf3;
+  }
+  .menu-item.on { background: rgba(110, 160, 255, 0.18); color: #cfe0ff; }
+  .menu-item small { display: block; margin-top: 3px; font-size: 20px; color: #8e9ab2; }
+  .tap {
+    position: absolute;
+    left: 218px;
+    top: 44px;
+    width: 100px; height: 100px;
+    border-radius: 50%;
+    border: 4px solid rgba(110, 160, 255, 0.8);
+    background: rgba(110, 160, 255, 0.14);
+    box-shadow: 0 0 0 14px rgba(110, 160, 255, 0.07);
+  }
+  .bot { display: flex; align-items: center; gap: 22px; font-size: 32px; color: #6f727b; }
+  .rule { flex: 1; height: 1px; background: rgba(255, 255, 255, 0.14); }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="mark">A</div>
+    <div class="name">AiPanel</div>
+  </div>
+
+  <div class="mid">
+    <h1>ПКМ на телефоне.<span class="accent">Долгий тап.</span></h1>
+    <div class="sub">Меню слова — прямо в файле на телефоне.</div>
+    <div class="phone">
+      <div class="phone-head">
+        <span class="back">‹</span>
+        <span class="tab">order.rs</span>
+        <span style="margin-left:auto;color:#7d8391;font-size:22px">payments</span>
+      </div>
+      <div class="phone-code">
+        <div class="cline"><span class="ln">21</span><span><span class="kw">pub fn</span> <span class="fn">full_refund</span>(order: &amp;Order) -&gt; Money {</span></div>
+        <div class="cline"><span class="ln">22</span><span>    <span class="hit">refund_amount</span>(order)</span></div>
+        <div class="cline"><span class="ln">23</span><span>}</span></div>
+        <div class="cline"><span class="ln">24</span><span></span></div>
+        <div class="cline"><span class="ln">25</span><span><span class="kw">pub fn</span> <span class="fn">partial_refund</span>(order: &amp;Order) -&gt; Money {</span></div>
+        <div class="cline"><span class="ln">26</span><span>    <span class="kw">let</span> due = <span class="fn">refund_amount</span>(order);</span></div>
+        <div class="cline"><span class="ln">27</span><span>    due</span></div>
+        <div class="cline"><span class="ln">28</span><span>}</span></div>
+        <div class="tap"></div>
+        <div class="menu">
+          <div class="menu-head">refund_amount</div>
+          <div class="menu-item">Перейти к определению</div>
+          <div class="menu-item on">Где используется<small>все места по файлам</small></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bot">
+    <div>Слово в файле · долгий тап</div>
+    <div class="rule"></div>
+  </div>
+</body>
+</html>
