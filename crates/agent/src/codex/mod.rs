@@ -416,7 +416,7 @@ impl Codex {
         page: usize,
         out: UnboundedSender<AgentMsg>,
     ) {
-        let mut from_scratch = true;
+        let mut feed = WatchFeed::default();
         let mut error_shown = false;
         loop {
             let client = match self.client().await {
@@ -426,7 +426,7 @@ impl Codex {
                     let _ = out.send(history(
                         &key,
                         vec![error_item("codex:down", &e)],
-                        !error_shown && from_scratch,
+                        !error_shown && !feed.loaded,
                         false,
                         0,
                     ));
@@ -436,9 +436,8 @@ impl Codex {
                 }
             };
             error_shown = false;
-            self.watch_on(&key, &id, &client, &out, from_scratch, page)
+            self.watch_on(&key, &id, &client, &out, &mut feed, page)
                 .await;
-            from_scratch = false;
             tokio::time::sleep(Duration::from_secs(3)).await;
         }
     }
@@ -449,11 +448,10 @@ impl Codex {
         id: &str,
         client: &Arc<rpc::Rpc>,
         out: &UnboundedSender<AgentMsg>,
-        mut first: bool,
+        feed: &mut WatchFeed,
         page: usize,
     ) {
         let mut events = client.subscribe();
-        let mut feed: HashMap<String, u64> = HashMap::new();
         let mut streams: HashMap<String, String> = HashMap::new();
         let mut prompts_sig: Option<u64> = None;
         let mut subs_sig: Option<u64> = None;
@@ -477,9 +475,9 @@ impl Codex {
                         let turns = thread_turns(&v["thread"]);
                         // Телефон просит меньшее: элементов на странице тоже
                         // меньше (у Codex предел в элементах, поэтому вдвое).
-                        let (items, more, oldest) = first_page(
+                        let first = !feed.loaded;
+                        let (changed, more, oldest) = feed.read(
                             turns,
-                            first,
                             if page == 0 {
                                 PAGE_ITEMS
                             } else {
@@ -489,10 +487,6 @@ impl Codex {
                         if first {
                             self.remember_oldest(id, oldest);
                         }
-                        let changed: Vec<Item> = items
-                            .into_iter()
-                            .filter(|item| feed.changed(item))
-                            .collect();
                         if first || !changed.is_empty() {
                             let _ = out.send(history(
                                 key,
@@ -502,7 +496,6 @@ impl Codex {
                                 if first { page } else { 0 },
                             ));
                         }
-                        first = false;
                         // Подагенты: их вызовы и отметки в истории потока.
                         let subs = subagents(&v["thread"]);
                         let mut hasher = DefaultHasher::new();
@@ -561,7 +554,7 @@ impl Codex {
                             if let Some(items) = delta_items(&event, id, &mut streams) {
                                 let changed: Vec<Item> = items
                                     .into_iter()
-                                    .filter(|item| feed.changed(item))
+                                    .filter(|item| feed.hashes.changed(item))
                                     .collect();
                                 if !changed.is_empty() {
                                     let _ = out.send(history(key, changed, false, false, 0));
@@ -1259,41 +1252,50 @@ fn form_reply(pending: &Pending, answer: &Value) -> Result<Value, String> {
     Ok(json!({ "answers": answers }))
 }
 
-/// Первая страница ленты: целые ходы с конца, пока не наберётся `limit`.
-/// Возвращает элементы, признак «есть ходы старше» и id самого старого
-/// показанного хода — с него начинается догрузка.
-fn first_page(
-    turns: Vec<(String, Vec<Item>)>,
-    first: bool,
-    limit: usize,
-) -> (Vec<Item>, bool, Option<String>) {
-    if turns.is_empty() {
-        return (Vec::new(), false, None);
-    }
-    if !first {
-        let mut items = Vec::new();
-        for (_, mut turn) in turns {
-            items.append(&mut turn);
+/// Одна подписка сохраняет хэши и при переподключении к app-server.
+#[derive(Default)]
+struct WatchFeed {
+    loaded: bool,
+    hashes: HashMap<String, u64>,
+}
+
+impl WatchFeed {
+    fn read(
+        &mut self,
+        turns: Vec<(String, Vec<Item>)>,
+        limit: usize,
+    ) -> (Vec<Item>, bool, Option<String>) {
+        // Показываем последние целые ходы, но запоминаем хэши всей истории.
+        // Иначе следующий опрос допишет скрытые старые сообщения в конец.
+        let first = !self.loaded;
+        let mut start = 0;
+        if first {
+            let mut count = 0;
+            for (index, (_, items)) in turns.iter().enumerate().rev() {
+                count += items.len();
+                if count >= limit {
+                    start = index;
+                    break;
+                }
+            }
         }
-        return (items, false, None);
-    }
-    let mut kept: Vec<(String, Vec<Item>)> = Vec::new();
-    let mut count = 0usize;
-    for turn in turns.iter().rev() {
-        count += turn.1.len();
-        kept.push(turn.clone());
-        if count >= limit {
-            break;
+        let oldest = if first {
+            turns.get(start).map(|(id, _)| id.clone())
+        } else {
+            None
+        };
+        let mut changed = Vec::new();
+        for (index, (_, items)) in turns.into_iter().enumerate() {
+            for item in items {
+                let fresh = self.hashes.changed(&item);
+                if index >= start && (first || fresh) {
+                    changed.push(item);
+                }
+            }
         }
+        self.loaded = true;
+        (changed, start > 0, oldest)
     }
-    let more = kept.len() < turns.len();
-    kept.reverse();
-    let oldest = kept.first().map(|(id, _)| id.clone());
-    let mut items = Vec::new();
-    for (_, mut turn) in kept {
-        items.append(&mut turn);
-    }
-    (items, more, oldest)
 }
 
 /// Догрузка ранних ходов: листаем список ходов по убыванию, находим показанный
@@ -1855,15 +1857,31 @@ mod tests {
             ("t2".into(), vec![text_item("c", "3")]),
             ("t3".into(), vec![text_item("d", "4")]),
         ];
-        let (items, more, oldest) = first_page(turns.clone(), true, PAGE_ITEMS);
-        // Двадцать ходов не набирается, поэтому страница целиком.
+        let mut feed = WatchFeed::default();
+        let (items, more, oldest) = feed.read(turns, 3);
         assert!(!more);
         assert_eq!(items.len(), 4);
         assert_eq!(oldest.as_deref(), Some("t1"));
-        // Повторное чтение (не первая страница) отдаёт всё подряд и без места
-        // догрузки: наблюдение сверяет хэши и присылает только изменения.
-        let (items, more, oldest) = first_page(turns, false, PAGE_ITEMS);
-        assert_eq!(items.len(), 4);
+    }
+
+    #[test]
+    fn poll_does_not_append_older_turns_to_mobile_page() {
+        let mut turns = vec![
+            ("old".into(), vec![text_item("a", "old")]),
+            ("visible".into(), vec![text_item("b", "start"), text_item("c", "end")]),
+        ];
+        let mut feed = WatchFeed::default();
+        let (items, more, oldest) = feed.read(turns.clone(), 1);
+        assert!(more);
+        assert_eq!(oldest.as_deref(), Some("visible"));
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "b");
+        assert!(feed.read(turns.clone(), 1).0.is_empty());
+        turns[1].1[1].text = "updated".into();
+        turns.push(("new".into(), vec![text_item("d", "new")]));
+        let (delta, more, oldest) = feed.read(turns, 1);
+        let ids: Vec<_> = delta.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["c", "d"]);
         assert!(!more);
         assert_eq!(oldest, None);
     }
