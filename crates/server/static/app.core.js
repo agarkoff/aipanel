@@ -109,8 +109,8 @@ const LIMIT_STATUS = 'ждёт сброса лимита';
 // Названия инструментов и порядок переключения при продолжении сессии в
 // другом инструменте. Панель не знает, какие из них включены на машине: если
 // выбранный выключен, агент ответит ошибкой, и она будет видна в подсказке.
-const TOOL_NAMES = { claude: 'Claude Code', opencode: 'opencode', codex: 'Codex' };
-const TOOL_ORDER = ['claude', 'opencode', 'codex'];
+const TOOL_NAMES = { claude: 'Claude Code', opencode: 'opencode', codex: 'Codex', dsh: 'DSH' };
+const TOOL_ORDER = ['claude', 'opencode', 'codex', 'dsh'];
 
 function toolName(tool) {
   return TOOL_NAMES[tool] || tool;

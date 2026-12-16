@@ -3,12 +3,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Описание одной сессии Claude Code, opencode или Codex.
+/// Описание одной сессии Claude Code, opencode, Codex или DSH.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
-    /// Уникальный ключ в пределах агента: `claude:<id>`, `opencode:<id>` или `codex:<id>`.
+    /// Уникальный ключ в пределах агента: `claude:<id>`, `opencode:<id>`, `codex:<id>` или `dsh:<id>`.
     pub key: String,
-    /// `claude`, `opencode` или `codex`.
+    /// `claude`, `opencode`, `codex` или `dsh`.
     pub tool: String,
     pub title: String,
     pub cwd: String,
@@ -913,7 +913,7 @@ pub enum AgentMsg {
     /// Пустые поля — таких запусков ещё не было.
     LaunchState {
         id: String,
-        /// Последний выбранный инструмент: `claude`, `opencode` или `codex`.
+        /// Последний выбранный инструмент: `claude`, `opencode`, `codex` или `dsh`.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         tool: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -922,6 +922,8 @@ pub enum AgentMsg {
         opencode: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         codex: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        dsh: String,
     },
     /// Содержимое каталога для дерева выбора папки в окне «Новая сессия».
     /// Пустой `path` — корни дерева (диски на Windows, `/` на остальных).

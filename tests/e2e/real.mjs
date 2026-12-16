@@ -344,6 +344,9 @@ enabled = false
 
 [codex]
 enabled = false
+
+[dsh]
+enabled = false
 `,
     'utf8',
   );

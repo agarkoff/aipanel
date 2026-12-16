@@ -406,6 +406,7 @@ function onMessage(msg) {
       claude: msg.claude || '',
       opencode: msg.opencode || '',
       codex: msg.codex || '',
+      dsh: msg.dsh || '',
     });
     onLaunchPrefs(agent);
   } else if (msg.t === 'dirs') {

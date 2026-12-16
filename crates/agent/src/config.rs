@@ -20,6 +20,7 @@ pub struct Config {
     pub claude: ClaudeCfg,
     pub opencode: OpenCodeCfg,
     pub codex: CodexCfg,
+    pub dsh: DshCfg,
     pub voice: VoiceCfg,
 }
 
@@ -89,6 +90,25 @@ pub struct CodexCfg {
     pub max_sessions: usize,
 }
 
+/// DeepSeek Harness (DSH): сессии и их лента читаются из `$DSH_HOME/sessions`,
+/// сообщения и разрешения идут через `dsh --profile sdk` (JSON-RPC по stdio).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DshCfg {
+    pub enabled: bool,
+    /// Исполняемый файл DSH (`dsh`). Если его нет в PATH, ищется установка
+    /// десктопного приложения в `%LOCALAPPDATA%\Programs\DeepSeek Harness`.
+    pub bin: String,
+    /// Каталог данных DSH (`DSH_HOME`), если он не по умолчанию (`~/.dsh`).
+    pub home: Option<PathBuf>,
+    /// Профиль DSH, из настроек которого берутся модели и модель по умолчанию.
+    pub profile: String,
+    /// Профиль рантайма SDK, через который отправляются сообщения.
+    pub sdk_profile: String,
+    /// Не больше стольких сессий в списке.
+    pub max_sessions: usize,
+}
+
 /// Голосовой ввод: запись из панели распознаётся на этой машине (GigaAM v3).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -118,6 +138,7 @@ impl Default for Config {
             claude: ClaudeCfg::default(),
             opencode: OpenCodeCfg::default(),
             codex: CodexCfg::default(),
+            dsh: DshCfg::default(),
             voice: VoiceCfg::default(),
         }
     }
@@ -161,6 +182,19 @@ impl Default for CodexCfg {
             model: String::new(),
             sandbox: "workspace-write".into(),
             approval: "on-request".into(),
+            max_sessions: 30,
+        }
+    }
+}
+
+impl Default for DshCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            bin: "dsh".into(),
+            home: None,
+            profile: "desktop".into(),
+            sdk_profile: "sdk".into(),
             max_sessions: 30,
         }
     }
@@ -353,5 +387,15 @@ mod tests {
         assert_eq!(codex_approval("").unwrap(), "on-request");
         assert_eq!(codex_approval("NEVER").unwrap(), "never");
         assert!(codex_approval("always").is_err());
+    }
+
+    #[test]
+    fn dsh_defaults_are_safe() {
+        let cfg = Config::default().dsh;
+        assert!(cfg.enabled);
+        assert_eq!(cfg.bin, "dsh");
+        assert_eq!(cfg.profile, "desktop");
+        assert_eq!(cfg.sdk_profile, "sdk");
+        assert_eq!(cfg.max_sessions, 30);
     }
 }

@@ -89,6 +89,22 @@ sandbox = "workspace-write"
 approval = "on-request"
 max_sessions = 30
 
+[dsh]
+# Сессии DeepSeek Harness (DSH): список и лента читаются из $DSH_HOME/sessions
+# (файлы session.v4.jsonl.zstd), а сообщения, разрешения и вопросы идут через
+# `dsh --profile sdk` по JSON-RPC stdio.
+enabled = true
+# Программа DSH. Если её нет в PATH, ищется установка десктопного приложения
+# (%LOCALAPPDATA%\Programs\DeepSeek Harness).
+bin = "dsh"
+# Каталог данных DSH (DSH_HOME), если он не по умолчанию (~/.dsh).
+#home = "C:\\Users\\me\\.dsh"
+# Профиль DSH, из настроек которого берутся список моделей и модель по умолчанию.
+profile = "desktop"
+# Профиль SDK-рантайма, через который отправляются сообщения.
+sdk_profile = "sdk"
+max_sessions = 30
+
 [voice]
 # Голосовой ввод: запись из панели распознаётся на этой машине, модель — GigaAM v3.
 enabled = true

@@ -1076,7 +1076,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             create,
         } => {
             let cwd = cwd.trim().to_owned();
-            if !matches!(tool.as_str(), "claude" | "opencode" | "codex") {
+            if !matches!(tool.as_str(), "claude" | "opencode" | "codex" | "dsh") {
                 reply(&inner, browser, &id, "неизвестный тип сессии");
                 return;
             }
@@ -1111,7 +1111,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             tool,
             cwd,
         } => {
-            if !matches!(tool.as_str(), "claude" | "opencode" | "codex") {
+            if !matches!(tool.as_str(), "claude" | "opencode" | "codex" | "dsh") {
                 reply(&inner, browser, &id, "неизвестный тип сессии");
                 return;
             }
@@ -1566,7 +1566,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             tool,
             model,
         } => {
-            if !matches!(tool.as_str(), "claude" | "opencode" | "codex") {
+            if !matches!(tool.as_str(), "claude" | "opencode" | "codex" | "dsh") {
                 reply(&inner, browser, &id, "неизвестный тип сессии");
                 return;
             }
@@ -2803,7 +2803,7 @@ pub(crate) fn valid_session(session: &str) -> bool {
     let mut parts = session.splitn(2, ':');
     let tool = parts.next().unwrap_or("");
     let id = parts.next().unwrap_or("");
-    matches!(tool, "claude" | "opencode" | "codex")
+    matches!(tool, "claude" | "opencode" | "codex" | "dsh")
         && !id.is_empty()
         && id.len() <= 128
         && id

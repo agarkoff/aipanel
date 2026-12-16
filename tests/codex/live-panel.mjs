@@ -132,6 +132,9 @@ bin = "${CODEX.replace(/\\/g, "\\\\")}"
 sandbox = "read-only"
 approval = "never"
 max_sessions = 10
+
+[dsh]
+enabled = false
 `,
     "utf8",
   );

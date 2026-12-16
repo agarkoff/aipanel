@@ -193,7 +193,7 @@ function renderHeader() {
       : STATUS[session.status] || session.status;
   badge.title = limit ? limitHint(agent, session) : '';
   const busy = agent.online && ['busy', 'stalled'].includes(session.status);
-  $('interrupt').hidden = !busy;
+  $('interrupt').hidden = !busy || session.tool === 'dsh';
   renderSource(agent, session);
   renderHandoff(agent, session);
   // Панель под стрелкой на телефоне: модель и продолжение в другом инструменте.
@@ -202,19 +202,19 @@ function renderHeader() {
   $('more').hidden = false;
   // Модель показывают и шапка, и панель под стрелкой; обе кнопки открывают
   // один список. У Claude Code менять модель сессии нельзя, поэтому там их нет.
-  const canModel = agent.online && (session.tool === 'opencode' || session.tool === 'codex');
+  const canModel = agent.online && (session.tool === 'opencode' || session.tool === 'codex' || session.tool === 'dsh');
   const modelName = session.model || '';
   $('model-btn').hidden = !canModel;
   $('model-btn').disabled = !canModel;
   $('model-btn-name').textContent = shortModel(modelName) || 'модель';
   $('model-btn').title = canModel
     ? `Модель: ${modelName || 'неизвестна'}. Нажмите, чтобы сменить`
-    : 'Смена модели есть только у сессий opencode и Codex';
+    : 'Смена модели есть только у сессий opencode, Codex и DSH';
   $('sm-model').textContent = modelName || 'неизвестна';
   $('sm-model-btn').disabled = !canModel;
   $('sm-model-btn').title = canModel
     ? 'Сменить модель сессии'
-    : 'Смена модели есть только у сессий opencode и Codex';
+    : 'Смена модели есть только у сессий opencode, Codex и DSH';
   renderLimits(agent, session);
   $('sm-id-text').textContent = sessionId(session.key);
   const canSend = agent.online && session.delivery !== 'none';

@@ -5189,6 +5189,7 @@ mod tests {
             claude: "sonnet".into(),
             opencode: "prov/model".into(),
             codex: "gpt-6".into(),
+            dsh: "deepseek-account/deepseek-flash".into(),
         };
         on_agent_msg(&app, "alice", "laptop", prefs.clone());
         assert!(

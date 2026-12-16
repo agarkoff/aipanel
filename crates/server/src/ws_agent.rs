@@ -667,6 +667,7 @@ pub(crate) fn on_agent_msg(
             claude,
             opencode,
             codex,
+            dsh,
         } => {
             // Ответ на конкретный запрос браузера: окно «Новая сессия» не
             // связано ни с одной сессией.
@@ -681,7 +682,7 @@ pub(crate) fn on_agent_msg(
                             json!({
                                 "t": "launch_state", "id": p.id,
                                 "tool": tool, "claude": claude, "opencode": opencode,
-                                "codex": codex,
+                                "codex": codex, "dsh": dsh,
                             })
                             .to_string(),
                         );

@@ -10,6 +10,7 @@ mod codex;
 mod config;
 mod dirs;
 mod drafts;
+mod dsh;
 mod favorites;
 mod files;
 mod folds;
@@ -66,7 +67,8 @@ use tokio_tungstenite::{
 };
 
 use crate::{
-    backend::Backend, claude::Claude, codex::Codex, config::Config, opencode::OpenCode,
+    backend::Backend, claude::Claude, codex::Codex, config::Config, dsh::Dsh,
+    opencode::OpenCode,
 };
 
 struct Agent {
@@ -787,6 +789,7 @@ impl Agent {
                     claude: store.model("claude"),
                     opencode: store.model("opencode"),
                     codex: store.model("codex"),
+                    dsh: store.model("dsh"),
                 });
             }
             ServerMsg::Dirs { id, path } => {
@@ -2788,6 +2791,7 @@ async fn run(cfg: Config) {
             Box::new(claude) as Box<dyn Backend>,
             Box::new(Arc::new(OpenCode::new(cfg.opencode.clone()))) as Box<dyn Backend>,
             Box::new(Codex::new(cfg.codex.clone())) as Box<dyn Backend>,
+            Box::new(Dsh::new(cfg.dsh.clone())) as Box<dyn Backend>,
         ],
         voice: voice::Voice::new(&cfg.voice),
         cfg,

@@ -1986,7 +1986,9 @@ function onHandoffResult(msg) {
       ? 'Открываем окно Claude Code…'
       : req.tool === 'codex'
         ? 'Открываем сессию Codex…'
-        : 'Открываем окно opencode…',
+        : req.tool === 'dsh'
+          ? 'Открываем сессию DSH…'
+          : 'Открываем окно opencode…',
   );
   checkPendingLaunch();
 }

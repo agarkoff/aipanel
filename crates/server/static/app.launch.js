@@ -61,7 +61,7 @@ let launchModelPrefill = '';
 
 // Параметры запуска выбранного компьютера; пустые строки — запусков не было.
 function launchPrefsOf(agent) {
-  return launchPrefs.get(agent) || { tool: '', claude: '', opencode: '', codex: '' };
+  return launchPrefs.get(agent) || { tool: '', claude: '', opencode: '', codex: '', dsh: '' };
 }
 
 // Инструмент, которым запускали новую сессию на этом компьютере в прошлый раз.
@@ -77,7 +77,7 @@ function launchModelChoice(tool) {
 // Значение поля модели: у Claude Code и Codex — идентификатор, у opencode —
 // «провайдер/модель».
 function launchModelValue(tool, m) {
-  return tool === 'opencode' ? `${m.provider}/${m.id}` : m.id;
+  return tool === 'opencode' || tool === 'dsh' ? `${m.provider}/${m.id}` : m.id;
 }
 
 function launchModelItems() {
@@ -232,7 +232,7 @@ function openLaunch(prefill) {
   // Инструмент открытой сессии — самый вероятный выбор. Если сессии нет (на
   // телефоне её обычно и нет), берём тот, которым запускали здесь в прошлый
   // раз; пока агент не ответил, остаётся Claude Code — первый в списке.
-  launchToolPinned = Boolean(sameAgent && ['claude', 'opencode', 'codex'].includes(cur.session.tool));
+  launchToolPinned = Boolean(sameAgent && ['claude', 'opencode', 'codex', 'dsh'].includes(cur.session.tool));
   $('launch-tool').value = launchToolPinned ? cur.session.tool : launchToolChoice(agent) || 'claude';
   // Каталог проекта из плюсика, иначе каталог открытой сессии — самый вероятный
   // выбор, а без сессии самый свежий из списка.
@@ -405,7 +405,9 @@ function onLaunchResult(msg) {
       ? 'Открываем окно Claude Code…'
       : req.tool === 'codex'
         ? 'Открываем сессию Codex…'
-        : 'Открываем окно opencode…',
+        : req.tool === 'dsh'
+          ? 'Открываем сессию DSH…'
+          : 'Открываем окно opencode…',
   );
   checkPendingLaunch();
 }

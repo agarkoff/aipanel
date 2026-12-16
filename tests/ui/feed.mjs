@@ -275,6 +275,7 @@ const stub = `
           claude: prefs.claude || '',
           opencode: prefs.opencode || '',
           codex: prefs.codex || '',
+          dsh: prefs.dsh || '',
         }), 0);
       } else if (msg.t === 'handoff') {
         window.__handoffs.push(msg);
@@ -1693,7 +1694,7 @@ try {
   await evaluate(`document.getElementById('more').click()`);
   const providers = await waitFor(`(() => {
     const rows = document.querySelectorAll('#sm-providers .sm-provider');
-    return rows.length === 3 && rows[0].querySelector('.sm-provider-model').textContent === 'sonnet';
+    return rows.length === 4 && rows[0].querySelector('.sm-provider-model').textContent === 'sonnet';
   })()`);
   const handoffPanel = await evaluate(`(() => {
     const row = document.getElementById('sm-handoff-row');
@@ -1711,7 +1712,7 @@ try {
   check('перехода в шапке больше нет', handoffPanel.headerButton === false, handoffPanel);
   check(
     'в панели три провайдера с моделями',
-    providers && !handoffPanel.rowHidden && handoffPanel.rows.length === 3 &&
+    providers && !handoffPanel.rowHidden && handoffPanel.rows.length === 4 &&
       handoffPanel.rows[0].model === 'sonnet' && handoffPanel.rows[2].model === 'gpt-6.1-sol',
     handoffPanel.rows,
   );

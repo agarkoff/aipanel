@@ -63,9 +63,9 @@ function slashItems() {
     hint: c.description || '',
     mention: !!c.mention,
   }));
-  // Модель можно менять у opencode и Codex: `/models` — действие панели, а не
+  // Модель можно менять у opencode, Codex и DSH: `/models` — действие панели, а не
   // команда инструмента, поэтому пункт добавляем сами.
-  if ((cur.session.tool === 'opencode' || cur.session.tool === 'codex') && !items.some((i) => i.value === 'models')) {
+  if ((cur.session.tool === 'opencode' || cur.session.tool === 'codex' || cur.session.tool === 'dsh') && !items.some((i) => i.value === 'models')) {
     items.push({ value: 'models', label: 'models', hint: 'Сменить модель сессии', action: 'models' });
     items.sort((a, b) => a.value.localeCompare(b.value));
   }
@@ -125,7 +125,7 @@ function askModels(agent, session) {
 
 function openModels() {
   const cur = current();
-  if (!cur || (cur.session.tool !== 'opencode' && cur.session.tool !== 'codex') || !cur.agent.online) return;
+  if (!cur || (cur.session.tool !== 'opencode' && cur.session.tool !== 'codex' && cur.session.tool !== 'dsh') || !cur.agent.online) return;
   modelsHandoff = null;
   modelsSession = { agent: cur.agent.name, session: cur.session.key, current: cur.session.model || '' };
   prepareModels('Модель сессии', '');
@@ -288,7 +288,7 @@ function onModelResult(msg) {
 // тот же список, что и `/models`: смена модели больше не спрятана в команде.
 function openModelsFromHeader() {
   const cur = current();
-  if (!cur || (cur.session.tool !== 'opencode' && cur.session.tool !== 'codex') || !cur.agent.online) return;
+  if (!cur || (cur.session.tool !== 'opencode' && cur.session.tool !== 'codex' && cur.session.tool !== 'dsh') || !cur.agent.online) return;
   setSessionMenu(false);
   openModels();
 }
