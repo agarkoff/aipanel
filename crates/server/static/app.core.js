@@ -107,13 +107,19 @@ const DELIVERY = {
 const LIMIT_STATUS = 'ждёт сброса лимита';
 
 // Названия инструментов и порядок переключения при продолжении сессии в
-// другом инструменте. Панель не знает, какие из них включены на машине: если
-// выбранный выключен, агент ответит ошибкой, и она будет видна в подсказке.
+// другом инструменте. Панель показывает только те инструменты, что агент
+// назвал в `Hello` доступными на своей машине. Старый агент списка не
+// присылает (`tools` нет) — тогда остаётся прежний полный набор.
 const TOOL_NAMES = { claude: 'Claude Code', opencode: 'opencode', codex: 'Codex', dsh: 'DSH' };
 const TOOL_ORDER = ['claude', 'opencode', 'codex', 'dsh'];
 
 function toolName(tool) {
   return TOOL_NAMES[tool] || tool;
+}
+
+function agentTools(agent) {
+  if (!agent || !Array.isArray(agent.tools)) return TOOL_ORDER;
+  return TOOL_ORDER.filter((tool) => agent.tools.includes(tool));
 }
 
 // Тратит ли сессия лимит инструмента: у opencode он относится только к моделям

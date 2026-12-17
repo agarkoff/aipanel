@@ -1693,9 +1693,10 @@ try {
   check('панель сообщила о выбранной модели', modelHint.includes('GPT 6'), modelHint);
 
   // ------------------------------------------------- продолжение в другом инструменте
-  // Кнопки перехода в шапке больше нет: три провайдера с их моделями живут в
+  // Кнопки перехода в шапке больше нет: провайдеры с их моделями живут в
   // панели под стрелкой, рядом со счётчиком токенов. Выбор модели сразу
-  // запускает переход в этом каталоге.
+  // запускает переход в этом каталоге. Панель показывает только установленные
+  // на машине инструменты (здесь старый агент без списка — все четыре).
   await evaluate(`window.__launchPrefs = { claude: 'sonnet', codex: 'gpt-6.1-sol' }`);
   await evaluate(`document.getElementById('model-btn').click()`);
   const providers = await waitFor(`(() => {
@@ -1727,6 +1728,42 @@ try {
     handoffPanel.rows[1].name === 'opencode' && handoffPanel.rows[1].current && handoffPanel.rows[1].disabled,
     handoffPanel.rows[1],
   );
+
+  // Агент прислал список установленных инструментов без DSH — его нет ни в
+  // панели перехода, ни в выборе инструмента окна запуска.
+  await evaluate(`window.__sock.emit({ t: 'agents', agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test',
+    tools: ['claude', 'opencode', 'codex'], sessions: [window.__session] }] })`);
+  await evaluate(`document.getElementById('model-btn').click()`);
+  await sleep(100);
+  await evaluate(`document.getElementById('model-btn').click()`);
+  const filteredHandoff = await waitFor(`(() => {
+    const rows = [...document.querySelectorAll('#sm-providers .sm-provider')];
+    return rows.length === 3 && rows.every((b) => b.querySelector('.sm-provider-name').textContent !== 'DSH');
+  })()`);
+  const filteredNames = await evaluate(
+    `[...document.querySelectorAll('#sm-providers .sm-provider-name')].map((n) => n.textContent)`,
+  );
+  check('в переходе только установленные инструменты', filteredHandoff && filteredNames.join(',') === 'Claude Code,opencode,Codex', filteredNames);
+  // Запрос моделей окна запуска кешируется по инструменту: недавние должны
+  // быть те же, что ждёт основной тест окна запуска ниже.
+  await evaluate(`window.__launchRecents = { opencode: ['openai/gpt-6'] }`);
+  await evaluate(`document.getElementById('new-session').click()`);
+  await waitFor(`document.getElementById('launch').open`);
+  const filteredTools = await evaluate(`({
+    values: [...document.querySelectorAll('#launch-tool option')].map((o) => o.value),
+    labels: [...document.querySelectorAll('#launch-tool option')].map((o) => o.textContent),
+  })`);
+  check(
+    'в окне запуска только установленные инструменты',
+    filteredTools.values.join(',') === 'claude,opencode,codex' &&
+      filteredTools.labels.every((n) => n !== 'DSH'),
+    filteredTools,
+  );
+  await evaluate(`document.getElementById('launch').close()`);
+  await sleep(100);
+  // Возвращаем агенту прежний вид (без поля tools) для остальных проверок.
+  await evaluate(`window.__sock.emit({ t: 'agents', agents: [{ name: 'ui-test', online: true, os: 'test', version: 'test', sessions: [window.__session] }] })`);
+  await evaluate(`document.getElementById('model-btn').click()`);
 
   await evaluate(`document.querySelectorAll('#sm-providers .sm-provider')[0].click()`);
   const handoffDialog = await waitFor(`(() => {

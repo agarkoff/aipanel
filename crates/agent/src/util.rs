@@ -152,30 +152,55 @@ pub fn set_aipanel_dir(dir: PathBuf) {
     let _ = HOME_OVERRIDE.set(dir);
 }
 
-/// Полный путь к программе: по PATH, затем в `~/.opencode/bin`. Агент может быть
-/// запущен с урезанным PATH, в котором нет каталога установки opencode.
-pub fn resolve_exe(bin: &str) -> String {
+/// Ищет программу: явный путь проверяется как файл, имя — по `PATH` (на Windows
+/// с расширениями `.exe`, `.cmd`, `.bat`). Агент может быть запущен с урезанным
+/// `PATH`, поэтому у инструментов есть свои запасные каталоги установки.
+pub fn find_program(bin: &str) -> Option<PathBuf> {
     if bin.contains(['/', '\\']) {
-        return bin.to_owned();
+        let path = PathBuf::from(bin);
+        return path.is_file().then_some(path);
     }
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            for name in [format!("{bin}.exe"), bin.to_owned()] {
-                let p = dir.join(name);
-                if p.is_file() {
-                    return p.to_string_lossy().into_owned();
-                }
+    let paths = std::env::var_os("PATH")?;
+    let mut names = vec![format!("{bin}.exe"), bin.to_owned()];
+    if cfg!(windows) {
+        names.push(format!("{bin}.cmd"));
+        names.push(format!("{bin}.bat"));
+    }
+    for dir in std::env::split_paths(&paths) {
+        for name in &names {
+            let path = dir.join(name);
+            if path.is_file() {
+                return Some(path);
             }
         }
     }
-    let fallback = home_dir()
-        .join(".opencode")
-        .join("bin")
-        .join(format!("{bin}.exe"));
-    if fallback.is_file() {
-        return fallback.to_string_lossy().into_owned();
+    None
+}
+
+/// Программа opencode: по `PATH`, затем в `~/.opencode/bin`.
+pub fn find_opencode_exe(bin: &str) -> Option<PathBuf> {
+    if let Some(path) = find_program(bin) {
+        return Some(path);
     }
-    bin.to_owned()
+    if bin.contains(['/', '\\']) {
+        return None;
+    }
+    let names = if cfg!(windows) {
+        vec![format!("{bin}.exe"), bin.to_owned()]
+    } else {
+        vec![bin.to_owned()]
+    };
+    let dir = home_dir().join(".opencode").join("bin");
+    names
+        .into_iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.is_file())
+}
+
+/// Полный путь к программе: по PATH, затем в `~/.opencode/bin`. Агент может быть
+/// запущен с урезанным PATH, в котором нет каталога установки opencode.
+pub fn resolve_exe(bin: &str) -> String {
+    find_opencode_exe(bin).map_or_else(|| bin.to_owned(), |p| p.to_string_lossy().into_owned())
 }
 
 pub fn now_ms() -> i64 {
@@ -726,5 +751,19 @@ mod tests {
             ),
             "D:\\p\\a.rs"
         );
+    }
+
+    #[test]
+    fn find_program_checks_explicit_file() {
+        let dir = std::env::temp_dir().join(format!("aipanel-find-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = if cfg!(windows) { "tool.exe" } else { "tool" };
+        let path = dir.join(name);
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(find_program(&path.to_string_lossy()), Some(path.clone()));
+        let missing = dir.join("missing");
+        assert_eq!(find_program(&missing.to_string_lossy()), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

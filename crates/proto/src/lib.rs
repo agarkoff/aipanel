@@ -775,6 +775,11 @@ pub enum AgentMsg {
         name: String,
         version: String,
         os: String,
+        /// Инструменты, доступные на машине агента: включённые в `agent.toml` и
+        /// установленные (их программа найдена). `None` — старый агент, который
+        /// список не присылает: панель тогда показывает прежний полный набор.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tools: Option<Vec<String>>,
     },
     Sessions {
         sessions: Vec<SessionInfo>,
@@ -1459,6 +1464,31 @@ mod scroll_tests {
         .clean()
         .unwrap();
         assert_eq!((big.off, big.top), (-1.0e6, 1.0e9));
+    }
+}
+
+#[cfg(test)]
+mod hello_tests {
+    use super::*;
+
+    #[test]
+    fn hello_tools_round_trip_and_old_agent_compat() {
+        let msg = AgentMsg::Hello {
+            name: "pc".into(),
+            version: "25.48".into(),
+            os: "windows".into(),
+            tools: Some(vec!["claude".into(), "opencode".into()]),
+        };
+        let text = serde_json::to_string(&msg).unwrap();
+        let back: AgentMsg = serde_json::from_str(&text).unwrap();
+        assert!(matches!(back, AgentMsg::Hello { tools: Some(tools), .. }
+            if tools == ["claude", "opencode"]));
+        // Старый агент поле не присылает: это `None`, а не пустой список
+        // установленных инструментов.
+        let old: AgentMsg =
+            serde_json::from_str(r#"{"t":"hello","name":"pc","version":"25.0","os":"linux"}"#)
+                .unwrap();
+        assert!(matches!(old, AgentMsg::Hello { tools: None, .. }));
     }
 }
 

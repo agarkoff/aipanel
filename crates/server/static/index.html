@@ -190,7 +190,8 @@
           </div>
           <div id="sm-limits" class="sm-limits"></div>
         </div>
-        <!-- Продолжение в другом инструменте: три провайдера и модель каждого.
+        <!-- Продолжение в другом инструменте: установленные на машине агента
+             провайдеры и модель каждого.
              Переход живёт только здесь, рядом со счётчиком токенов, а не в шапке. -->
         <div id="sm-handoff-row" class="sm-sec sm-handoff-row" hidden>
           <span class="sm-key">Продолжить в</span>
@@ -664,12 +665,7 @@
   <form id="launch-form">
     <h2 id="launch-title">Новая сессия</h2>
     <label>Инструмент
-      <select id="launch-tool">
-        <option value="claude">Claude Code</option>
-        <option value="opencode">opencode</option>
-        <option value="codex">Codex</option>
-        <option value="dsh">DSH</option>
-      </select>
+      <select id="launch-tool"></select>
     </label>
     <label>Модель
       <input id="launch-model" placeholder="Выберите модель из списка" autocomplete="off" spellcheck="false">

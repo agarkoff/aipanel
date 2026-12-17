@@ -115,6 +115,8 @@ pub struct Dsh {
     events: broadcast::Sender<FeedEvent>,
     search_gen: AtomicU64,
     bin: String,
+    /// Программа DSH найдена на этой машине.
+    installed: bool,
     home: PathBuf,
 }
 
@@ -125,6 +127,7 @@ impl Dsh {
             .clone()
             .unwrap_or_else(|| util::home_dir().join(".dsh"));
         let bin = resolve_bin(&cfg.bin);
+        let installed = find_bin(&cfg.bin).is_some();
         let (events, _) = broadcast::channel(4096);
         Self {
             cfg,
@@ -133,6 +136,7 @@ impl Dsh {
             events,
             search_gen: AtomicU64::new(0),
             bin,
+            installed,
             home,
         }
     }
@@ -1352,9 +1356,10 @@ fn snippet(text: &str, at: usize, len: usize) -> String {
 }
 
 /// Полный путь к DSH: PATH, затем установка десктопного приложения.
-fn resolve_bin(bin: &str) -> String {
+fn find_bin(bin: &str) -> Option<PathBuf> {
     if bin.contains(['/', '\\']) {
-        return bin.to_owned();
+        let path = PathBuf::from(bin);
+        return path.is_file().then_some(path);
     }
     if let Some(paths) = env::var_os("PATH") {
         for dir in env::split_paths(&paths) {
@@ -1365,7 +1370,7 @@ fn resolve_bin(bin: &str) -> String {
             ] {
                 let path = dir.join(name);
                 if path.is_file() {
-                    return path.to_string_lossy().into_owned();
+                    return Some(path);
                 }
             }
         }
@@ -1382,11 +1387,15 @@ fn resolve_bin(bin: &str) -> String {
                 .join("bin")
                 .join(format!("{bin}.cmd"));
             if path.is_file() {
-                return path.to_string_lossy().into_owned();
+                return Some(path);
             }
         }
     }
-    bin.to_owned()
+    None
+}
+
+fn resolve_bin(bin: &str) -> String {
+    find_bin(bin).map_or_else(|| bin.to_owned(), |p| p.to_string_lossy().into_owned())
 }
 
 impl Backend for Dsh {
@@ -1396,6 +1405,10 @@ impl Backend for Dsh {
 
     fn enabled(&self) -> bool {
         self.cfg.enabled
+    }
+
+    fn installed(&self) -> bool {
+        self.installed
     }
 
     fn scan(&self) -> Fut<'_, Vec<SessionInfo>> {

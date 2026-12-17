@@ -20,6 +20,12 @@ pub trait Backend: Send + Sync {
     fn tool(&self) -> &'static str;
     /// Включён ли инструмент в `agent.toml`.
     fn enabled(&self) -> bool;
+    /// Установлен ли инструмент на этой машине: его программа найдена.
+    fn installed(&self) -> bool;
+    /// Доступен ли инструмент панели: включён и установлен.
+    fn available(&self) -> bool {
+        self.enabled() && self.installed()
+    }
 
     /// Сессии этой машины для списка в панели.
     fn scan(&self) -> Fut<'_, Vec<SessionInfo>>;

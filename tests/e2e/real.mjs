@@ -324,6 +324,10 @@ try {
 
   // ---------------------------------------------------------------- агент
   const cfg = path.join(tmp, 'agent.toml');
+  // Программа Claude Code на машине проверки может не стоять (в CI её нет):
+  // агенту для сессий хватит существующего файла, он его не запускает.
+  const claudeBin = path.join(tmp, 'claude-bin');
+  fs.writeFileSync(claudeBin, '', 'utf8');
   fs.writeFileSync(
     cfg,
     `server = "ws://127.0.0.1:${port}/agent"
@@ -332,7 +336,7 @@ name = "e2e"
 
 [claude]
 enabled = true
-bin = "claude"
+bin = "${claudeBin.replace(/\\/g, '/')}"
 home = "${claudeHome.replace(/\\/g, '/')}"
 recent_days = 7
 max_recent = 30

@@ -392,6 +392,8 @@ pub struct OpenCode {
     /// Номер поиска: новый запрос отменяет прежний, чтобы старый не дочитывал
     /// страницы впустую.
     search_gen: AtomicU64,
+    /// Программа opencode найдена на этой машине.
+    installed: bool,
 }
 
 /// Место, с которого продолжается догрузка ранних сообщений сессии.
@@ -438,10 +440,12 @@ impl OpenCode {
             .connect_timeout(Duration::from_secs(10))
             .build()
             .unwrap_or_default();
+        let installed = crate::util::find_opencode_exe(&cfg.bin).is_some();
         Self {
             cfg,
             http,
             stream,
+            installed,
             launched: Mutex::new(HashMap::new()),
             optimistic: Mutex::new(HashMap::new()),
             pages: Mutex::new(HashMap::new()),
@@ -2146,6 +2150,10 @@ impl Backend for Arc<OpenCode> {
 
     fn enabled(&self) -> bool {
         self.cfg.enabled
+    }
+
+    fn installed(&self) -> bool {
+        self.installed
     }
 
     fn scan(&self) -> Fut<'_, Vec<SessionInfo>> {

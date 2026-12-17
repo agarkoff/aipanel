@@ -160,6 +160,8 @@ struct St {
 pub struct Claude {
     cfg: ClaudeCfg,
     home: PathBuf,
+    /// Программа Claude Code найдена на этой машине.
+    installed: bool,
     rescan: Arc<Notify>,
     /// Запросы остатка лимитов на api.anthropic.com (не к локальным файлам).
     http: reqwest::Client,
@@ -182,9 +184,11 @@ impl Claude {
             .timeout(Duration::from_secs(20))
             .build()
             .unwrap_or_default();
+        let installed = crate::util::find_program(&cfg.bin).is_some();
         Self {
             cfg,
             home,
+            installed,
             rescan,
             http,
             search_gen: AtomicU64::new(0),
@@ -1910,6 +1914,10 @@ impl Backend for Arc<Claude> {
 
     fn enabled(&self) -> bool {
         self.cfg.enabled
+    }
+
+    fn installed(&self) -> bool {
+        self.installed
     }
 
     fn scan(&self) -> Fut<'_, Vec<SessionInfo>> {

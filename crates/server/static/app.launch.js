@@ -172,7 +172,9 @@ function onLaunchPrefs(agent) {
   if (!$('session-menu').hidden) renderHeader();
   if (!$('launch').open || $('launch-agent').value !== agent) return;
   const tool = launchToolChoice(agent);
-  const switched = tool && tool !== $('launch-tool').value && !launchToolPinned && !launchToolEdited;
+  const available = agentTools(agents.find((a) => a.name === agent));
+  const switched = tool && available.includes(tool) && tool !== $('launch-tool').value &&
+    !launchToolPinned && !launchToolEdited;
   if (switched) $('launch-tool').value = tool;
   // Поле модели, которое человек не трогал, берём из свежих параметров: у
   // другого инструмента своя модель, а запуск с другого устройства мог сменить
@@ -208,6 +210,28 @@ function syncLaunchModel() {
   requestLaunchModels();
 }
 
+// Список инструментов в окне запуска — только доступные на выбранной машине.
+function fillLaunchTools(agentName) {
+  const agent = agents.find((a) => a.name === agentName);
+  const tools = agentTools(agent);
+  const sel = $('launch-tool');
+  sel.replaceChildren();
+  for (const tool of tools) {
+    const opt = el('option', '', toolName(tool));
+    opt.value = tool;
+    sel.append(opt);
+  }
+  return tools;
+}
+
+// Инструмент окна запуска: выбранный или прошлый, если он есть на машине;
+// иначе Claude Code, а без него — первый доступный.
+function pickLaunchTool(agentName, preferred) {
+  const tools = fillLaunchTools(agentName);
+  if (preferred && tools.includes(preferred)) return preferred;
+  return tools.includes('claude') ? 'claude' : (tools[0] || '');
+}
+
 // Окно «Новая сессия» открывается из шапки и из плюсика у проекта. Второй
 // случай приносит `prefill` — компьютер и каталог того проекта, а не открытой
 // сессии: новая сессия должна стартовать там, куда человек показал.
@@ -229,11 +253,13 @@ function openLaunch(prefill) {
   const cur = current();
   const sameAgent = !want && cur && cur.agent.name === agent;
   launchToolEdited = false;
-  // Инструмент открытой сессии — самый вероятный выбор. Если сессии нет (на
-  // телефоне её обычно и нет), берём тот, которым запускали здесь в прошлый
-  // раз; пока агент не ответил, остаётся Claude Code — первый в списке.
-  launchToolPinned = Boolean(sameAgent && ['claude', 'opencode', 'codex', 'dsh'].includes(cur.session.tool));
-  $('launch-tool').value = launchToolPinned ? cur.session.tool : launchToolChoice(agent) || 'claude';
+  // Инструмент открытой сессии — самый вероятный выбор, но только если он
+  // установлен на этом компьютере. Если сессии нет (на телефоне её обычно и
+  // нет), берём тот, которым запускали здесь в прошлый раз; пока агент не
+  // ответил, остаётся первый доступный.
+  const curTool = sameAgent && cur ? cur.session.tool : '';
+  launchToolPinned = Boolean(curTool && agentTools(agents.find((a) => a.name === agent)).includes(curTool));
+  $('launch-tool').value = pickLaunchTool(agent, launchToolPinned ? curTool : launchToolChoice(agent));
   // Каталог проекта из плюсика, иначе каталог открытой сессии — самый вероятный
   // выбор, а без сессии самый свежий из списка.
   $('launch-cwd').value = want && want.cwd
@@ -301,7 +327,7 @@ $('launch-agent').addEventListener('change', () => {
   // берём из них, а не оставляем от прошлой машины.
   launchToolEdited = false;
   launchToolPinned = false;
-  $('launch-tool').value = launchToolChoice($('launch-agent').value) || 'claude';
+  $('launch-tool').value = pickLaunchTool($('launch-agent').value, launchToolChoice($('launch-agent').value));
   syncLaunchModel();
   requestLaunchPrefs();
 });
@@ -319,6 +345,10 @@ $('launch-form').addEventListener('submit', (e) => {
   const model = $('launch-model').value.trim();
   if (!agent) {
     launchHint('Нет подключённых агентов.', true);
+    return;
+  }
+  if (!tool) {
+    launchHint('На этом компьютере не установлен ни один инструмент.', true);
     return;
   }
   if (!cwd) {

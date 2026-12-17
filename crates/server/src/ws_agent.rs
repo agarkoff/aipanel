@@ -66,6 +66,22 @@ pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control)
 }
 
+/// Список инструментов из `Hello`: только известные панели и без повторов,
+/// чтобы чужой агент не мог раздуть сообщение браузерам.
+fn normalize_tools(tools: Option<Vec<String>>) -> Option<Vec<String>> {
+    tools.map(|list| {
+        let mut out = Vec::new();
+        for tool in list {
+            if matches!(tool.as_str(), "claude" | "opencode" | "codex" | "dsh")
+                && !out.contains(&tool)
+            {
+                out.push(tool);
+            }
+        }
+        out
+    })
+}
+
 /// Идентификатор попадает в URL API opencode, поэтому принимаются только безопасные символы.
 pub(crate) fn safe_id(id: &str) -> bool {
     !id.is_empty()
@@ -79,9 +95,14 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
     let (mut sink, mut stream) = socket.split();
 
     let hello = tokio::time::timeout(Duration::from_secs(15), stream.next()).await;
-    let (name, version, os) = match hello {
+    let (name, version, os, tools) = match hello {
         Ok(Some(Ok(Message::Text(t)))) => match serde_json::from_str::<AgentMsg>(t.as_str()) {
-            Ok(AgentMsg::Hello { name, version, os }) if valid_name(&name) => (name, version, os),
+            Ok(AgentMsg::Hello {
+                name,
+                version,
+                os,
+                tools,
+            }) if valid_name(&name) => (name, version, os, normalize_tools(tools)),
             _ => return,
         },
         _ => return,
@@ -141,6 +162,7 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
                 tx: Some(tx),
                 os,
                 version,
+                tools,
                 sessions,
                 limits,
                 pins: Vec::new(),

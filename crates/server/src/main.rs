@@ -69,6 +69,9 @@ struct AgentEntry {
     tx: Option<mpsc::Sender<ServerMsg>>,
     os: String,
     version: String,
+    /// Инструменты, доступные на машине агента (включены и установлены).
+    /// `None` — старый агент без списка.
+    tools: Option<Vec<String>>,
     sessions: Vec<SessionInfo>,
     /// Последние проверенные лимиты подписок на машине агента.
     limits: Vec<Limits>,
@@ -266,6 +269,7 @@ impl Inner {
                     "online": a.tx.is_some(),
                     "os": a.os,
                     "version": a.version,
+                    "tools": a.tools,
                     "sessions": a.sessions,
                     "limits": a.limits,
                     "pins": a.pins,
@@ -1317,6 +1321,7 @@ mod tests {
             tx: None,
             os: "linux".into(),
             version: "0.1".into(),
+            tools: None,
             sessions: Vec::new(),
             limits: Vec::new(),
             pins: Vec::new(),
@@ -1338,6 +1343,20 @@ mod tests {
         let agents = json["agents"].as_array().unwrap();
         assert_eq!(agents.len(), 1);
         assert_eq!(agents[0]["name"], "pc");
+    }
+
+    #[test]
+    fn agent_tools_reach_browsers() {
+        let mut inner = Inner::default();
+        let mut pc = entry();
+        pc.tools = Some(vec!["claude".into(), "opencode".into()]);
+        inner.agents.insert(("alice".into(), "pc".into()), pc);
+
+        let json: serde_json::Value = serde_json::from_str(&inner.agents_json("alice")).unwrap();
+        assert_eq!(
+            json["agents"][0]["tools"],
+            serde_json::json!(["claude", "opencode"])
+        );
     }
 
     #[test]

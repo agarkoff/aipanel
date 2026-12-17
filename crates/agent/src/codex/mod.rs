@@ -120,6 +120,8 @@ pub struct Codex {
     search_gen: AtomicU64,
     /// Полный путь к программе, найденный при запуске агента.
     bin: String,
+    /// Программа Codex найдена на этой машине.
+    installed: bool,
     /// Будит наблюдателей после отправки сообщения: лента должна показать
     /// сообщение пользователя сразу, а не после конца ответа.
     wake: Arc<Notify>,
@@ -127,6 +129,7 @@ pub struct Codex {
 
 impl Codex {
     pub fn new(cfg: CodexCfg) -> Self {
+        let installed = find_bin(&cfg.bin).is_some();
         let bin = resolve_bin(&cfg.bin);
         Self {
             cfg,
@@ -135,6 +138,7 @@ impl Codex {
             default_model: Mutex::new(None),
             search_gen: AtomicU64::new(0),
             bin,
+            installed,
             wake: Arc::new(Notify::new()),
         }
     }
@@ -1517,16 +1521,17 @@ fn snippet(text: &str, at: usize, len: usize) -> String {
 
 /// Полный путь к Codex: PATH, затем каталог десктопного приложения. Агент
 /// часто запущен с урезанным PATH, а приложение ставит CLI в своё место.
-fn resolve_bin(bin: &str) -> String {
+fn find_bin(bin: &str) -> Option<PathBuf> {
     if bin.contains(['/', '\\']) {
-        return bin.to_owned();
+        let path = PathBuf::from(bin);
+        return path.is_file().then_some(path);
     }
     if let Some(paths) = env::var_os("PATH") {
         for dir in env::split_paths(&paths) {
             for name in [format!("{bin}.exe"), bin.to_owned()] {
                 let path = dir.join(name);
                 if path.is_file() {
-                    return path.to_string_lossy().into_owned();
+                    return Some(path);
                 }
             }
         }
@@ -1550,10 +1555,14 @@ fn resolve_bin(bin: &str) -> String {
             }
         }
         if let Some((_, path)) = best {
-            return path.to_string_lossy().into_owned();
+            return Some(path);
         }
     }
-    bin.to_owned()
+    None
+}
+
+fn resolve_bin(bin: &str) -> String {
+    find_bin(bin).map_or_else(|| bin.to_owned(), |p| p.to_string_lossy().into_owned())
 }
 
 /// Подагент Codex — отдельный поток. Панель просит его ленту по id из карточки.
@@ -1640,6 +1649,10 @@ impl Backend for Codex {
 
     fn enabled(&self) -> bool {
         self.cfg.enabled
+    }
+
+    fn installed(&self) -> bool {
+        self.installed
     }
 
     fn scan(&self) -> Fut<'_, Vec<SessionInfo>> {

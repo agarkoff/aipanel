@@ -373,11 +373,12 @@ function handoffModelName(agent, session, tool) {
 
 function renderHandoff(agent, session) {
   const row = $('sm-handoff-row');
-  row.hidden = !agent.online;
+  const tools = agent.online ? agentTools(agent) : [];
+  row.hidden = !agent.online || !tools.length;
   const list = $('sm-providers');
   list.replaceChildren();
   if (!agent.online) return;
-  for (const tool of TOOL_ORDER) {
+  for (const tool of tools) {
     const current = tool === session.tool;
     const btn = el('button', 'sm-provider');
     btn.type = 'button';

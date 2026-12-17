@@ -766,8 +766,8 @@ impl Agent {
                 let me = Arc::clone(self);
                 tokio::spawn(async move {
                     let models = match me.tool(&tool) {
-                        Ok(backend) => backend.launch_models(&cwd).await,
-                        Err(_) => Vec::new(),
+                        Ok(backend) if backend.available() => backend.launch_models(&cwd).await,
+                        _ => Vec::new(),
                     };
                     // Недавние берём из своего каталога: подсказка одна на все
                     // устройства, а не своя у каждого браузера.
@@ -1445,7 +1445,12 @@ impl Agent {
                     let result = match crate::util::session_dir_with(&cwd, create) {
                         Err(e) => Err(e),
                         Ok(_) => match me.tool(&tool) {
-                            Ok(backend) => backend.start(&cwd, &model).await,
+                            Ok(backend) if backend.available() => {
+                                backend.start(&cwd, &model).await
+                            }
+                            Ok(_) => Err(format!(
+                                "инструмент {tool} недоступен на этой машине"
+                            )),
                             Err(e) => Err(e),
                         },
                     };
@@ -1733,7 +1738,7 @@ impl Agent {
         // задерживать ответ opencode и наоборот.
         let mut tasks = Vec::new();
         for backend in &self.backends {
-            if backend.enabled() {
+            if backend.available() {
                 tasks.push(backend.search(&query));
             }
         }
@@ -1814,8 +1819,10 @@ impl Agent {
         }
         let (cwd, text) = source.handoff_source(id).await?;
         let target = self.tool(tool)?;
-        if !target.enabled() {
-            return Err(format!("инструмент {tool} выключен в agent.toml"));
+        if !target.available() {
+            return Err(format!(
+                "инструмент {tool} недоступен на этой машине (выключен или не установлен)"
+            ));
         }
         // Явная модель из панели главнее сохранённой. Если её не выбрали, берём
         // ту же, что подставлена в окно «Новая сессия»: сохранённую (`launch.json`)
@@ -1892,7 +1899,7 @@ impl Agent {
             }
         }
         for name in order {
-            let Some(backend) = self.tool(&name).ok().filter(|b| b.enabled()) else {
+            let Some(backend) = self.tool(&name).ok().filter(|b| b.available()) else {
                 continue;
             };
             let left = deadline.saturating_duration_since(Instant::now());
@@ -2215,7 +2222,7 @@ async fn scanner(agent: Arc<Agent>) {
         if agent.online.load(Ordering::Relaxed) {
             let mut list = Vec::new();
             for backend in &agent.backends {
-                if backend.enabled() {
+                if backend.available() {
                     list.extend(backend.scan().await);
                 }
             }
@@ -2343,7 +2350,7 @@ async fn schedule_watcher(agent: Arc<Agent>) {
             last_scan = Some(Instant::now());
             let mut statuses = HashMap::new();
             for backend in &agent.backends {
-                if backend.enabled() {
+                if backend.available() {
                     for session in backend.scan().await {
                         statuses.insert(session.key, session.status);
                     }
@@ -2481,7 +2488,7 @@ async fn limits_watcher(agent: Arc<Agent>) {
     loop {
         if agent.online.load(Ordering::Relaxed) {
             for backend in &agent.backends {
-                if !backend.enabled() {
+                if !backend.available() {
                     continue;
                 }
                 let source = sources
@@ -2495,7 +2502,7 @@ async fn limits_watcher(agent: Arc<Agent>) {
             let list: Vec<Limits> = agent
                 .backends
                 .iter()
-                .filter(|backend| backend.enabled())
+                .filter(|backend| backend.available())
                 .filter_map(|backend| {
                     sources
                         .get(backend.tool())
@@ -2549,6 +2556,17 @@ async fn session(agent: &Arc<Agent>, ws: Ws, rx: &mut mpsc::UnboundedReceiver<Ag
         name: agent.cfg.name.clone(),
         version: env!("CARGO_PKG_VERSION").into(),
         os: std::env::consts::OS.into(),
+        // Панель показывает в выборе только те инструменты, что включены и
+        // установлены на этой машине. Пустой список — ни одного, это не «старый
+        // агент»: старое поле вовсе не присылало.
+        tools: Some(
+            agent
+                .backends
+                .iter()
+                .filter(|backend| backend.available())
+                .map(|backend| backend.tool().to_owned())
+                .collect(),
+        ),
     };
     if sink.send(text_msg(&hello)).await.is_err() {
         return;
