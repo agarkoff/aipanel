@@ -277,8 +277,16 @@
         pendingCalls = [];
         container.replaceChildren();
       }
+      // По ссылке показываем только переписку: размышления, вызовы
+      // инструментов, их результаты и служебные строки отбрасываем и здесь,
+      // хотя сервер уже присылает очищенную ленту.
       const list = Array.isArray(items)
-        ? items.filter((item) => item && item.kind !== 'thinking')
+        ? items.filter(
+            (item) =>
+              item &&
+              item.kind === 'text' &&
+              (item.role === 'user' || item.role === 'assistant'),
+          )
         : [];
       if (opts.prepend) {
         const fragment = document.createDocumentFragment();

@@ -1416,32 +1416,22 @@ enabled = false
     await evaluateIn(shareSid, `document.getElementById('share-feed')?.innerText || ''`),
   );
   check(
-    'по ссылке нет размышлений и нет элементов управления панели',
+    'по ссылке только переписка: без размышлений, вызовов инструментов и панели',
     await evaluateIn(
       shareSid,
       `(() => {
         const text = document.getElementById('share-feed')?.innerText || '';
+        const items = [...document.querySelectorAll('#share-feed .item')];
         return !text.includes(${JSON.stringify(THINK_TEXT)})
-          && !document.querySelector('.item.thinking')
+          && !text.includes('подагент закончил')
+          && items.length >= 2
+          && items.every((n) => n.classList.contains('text'))
+          && !document.querySelector('.item.thinking, .item.tool_use, .item.tool_result, .sub-card')
           && !document.querySelector('#composer, #login, #model-btn, #files-view, #git-view, #term-view');
       })()`,
     ),
+    await evaluateIn(shareSid, `document.getElementById('share-feed')?.innerText || ''`),
   );
-  await evaluateIn(shareSid, `document.querySelector('#share-feed .sub-card')?.click()`);
-  check(
-    'по ссылке открывается лента подагента без размышлений',
-    await waitFor(
-      `(() => {
-        const panel = document.getElementById('share-subview');
-        const text = document.getElementById('share-subfeed')?.innerText || '';
-        return panel && !panel.hidden && text.includes(${JSON.stringify(SUB_REPLY)}) && !text.includes(${JSON.stringify(THINK_TEXT)});
-      })()`,
-      15000,
-      shareSid,
-    ),
-    await evaluateIn(shareSid, `document.getElementById('share-subfeed')?.innerText || ''`),
-  );
-  await evaluateIn(shareSid, `document.getElementById('share-subback').click()`);
   await evaluate(`(() => { document.getElementById('sm-share-revoke').click(); return true; })()`);
   check(
     'ссылка отзывается из панели',

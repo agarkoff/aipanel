@@ -782,7 +782,7 @@ pub(crate) async fn browser_conn(
                         if let Ok(msg) = serde_json::from_str::<BrowserMsg>(t.as_str()) {
                             match &bind {
                                 Some(bind) => {
-                                    if let Some(msg) = crate::share::incoming(bind, msg) {
+                                    if let Some(msg) = crate::share::incoming(bind, &msg) {
                                         on_browser_msg(&app, id, msg);
                                     }
                                 }

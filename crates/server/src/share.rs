@@ -3,11 +3,13 @@
 //! Токен — 32 случайных байта, а не ключ сессии: по ссылке нельзя ни узнать
 //! имя агента и сессию, ни открыть обычную панель. Сервер помнит только
 //! SHA-256 токена, поэтому таблица ссылок в памяти не содержит готовых ключей.
-//! Сама ссылка даёт доступ лишь к чтению существующей ленты выбранной сессии:
-//! входящие команды, кроме догрузки ранних сообщений и ленты подагента,
-//! отбрасываются, а исходящие сообщения проходят через белый список и очистку
-//! от размышлений (`thinking`). Ни файлы, ни коммиты, ни черновики, ни список
-//! сессий, ни состояние агентов в такой браузер не попадают.
+//! Сама ссылка даёт доступ лишь к чтению переписки выбранной сессии: входящие
+//! команды, кроме догрузки ранних сообщений и проверки связи, отбрасываются, а
+//! исходящие сообщения проходят через белый список. В ленту попадают только
+//! текстовые сообщения человека и ответы агента: размышления (`thinking`),
+//! вызовы инструментов, их результаты, диффы, уведомления и ленты подагентов
+//! вырезаются. Ни файлы, ни коммиты, ни черновики, ни список сессий, ни
+//! состояние агентов в такой браузер не попадают.
 
 use std::collections::HashSet;
 
@@ -310,24 +312,15 @@ fn close_browsers(inner: &mut Inner, keys: &[String]) {
 }
 
 /// Пропустить входящую команду браузера, открытого по ссылке. Разрешены
-/// только чтение ленты и служебная проверка связи; имена агента и сессии
-/// всегда берутся из привязки ссылки, а не из присланного браузером JSON.
-pub(crate) fn incoming(bind: &ShareBind, msg: BrowserMsg) -> Option<BrowserMsg> {
+/// только догрузка ранней переписки и служебная проверка связи; имена агента
+/// и сессии всегда берутся из привязки ссылки, а не из присланного браузером
+/// JSON.
+pub(crate) fn incoming(bind: &ShareBind, msg: &BrowserMsg) -> Option<BrowserMsg> {
     match msg {
         BrowserMsg::Ping => Some(BrowserMsg::Ping),
         BrowserMsg::Older { .. } => Some(BrowserMsg::Older {
             agent: bind.agent.clone(),
             session: bind.session.clone(),
-        }),
-        BrowserMsg::WatchSub { sub, .. } if safe_id(&sub) => Some(BrowserMsg::WatchSub {
-            agent: bind.agent.clone(),
-            session: bind.session.clone(),
-            sub,
-        }),
-        BrowserMsg::UnwatchSub { sub, .. } if safe_id(&sub) => Some(BrowserMsg::UnwatchSub {
-            agent: bind.agent.clone(),
-            session: bind.session.clone(),
-            sub,
         }),
         _ => None,
     }
@@ -394,15 +387,18 @@ pub(crate) fn outbound(text: &str) -> Option<String> {
     }
 }
 
-/// Элементы ленты без размышлений. Разбираем через `Item`, чтобы в JSON
-/// наружу попали только известные поля и ничего лишнего.
+/// Элементы ленты, которые можно показать по ссылке: только текстовые
+/// сообщения человека и ответы агента. Размышления, вызовы инструментов, их
+/// результаты, диффы и служебные строки содержат внутренние команды и пути и
+/// наружу не уходят. Разбираем через `Item`, чтобы в JSON попали только
+/// известные поля и ничего лишнего.
 fn clean_items(raw: Option<&Value>) -> Vec<Value> {
     raw.and_then(Value::as_array)
         .map(|list| {
             list.iter()
                 .filter_map(|value| {
                     let item: Item = serde_json::from_value(value.clone()).ok()?;
-                    if item.kind == "thinking" {
+                    if !is_visible(&item) {
                         return None;
                     }
                     serde_json::to_value(item).ok()
@@ -410,6 +406,11 @@ fn clean_items(raw: Option<&Value>) -> Vec<Value> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Видно ли сообщение по общей ссылке: только переписка человека и агента.
+fn is_visible(item: &Item) -> bool {
+    item.kind == "text" && matches!(item.role.as_str(), "user" | "assistant")
 }
 
 fn clean_drop(raw: Option<&Value>) -> Vec<String> {
@@ -491,18 +492,24 @@ mod tests {
                 item("u:1", "text", "вопрос"),
                 item("a:1", "thinking", "приватные размышления"),
                 item("a:2", "tool_use", "ls"),
+                item("u:2", "tool_result", "вывод инструмента"),
+                item("a:3", "diff", "патч файла"),
+                item("a:4", "text", "ответ"),
             ],
             "drop": ["a:1"],
         })
         .to_string();
         let clean = outbound(&history).expect("история разрешена");
         assert!(!clean.contains("размышления"));
+        assert!(!clean.contains("вывод инструмента"));
+        assert!(!clean.contains("патч файла"));
         assert!(!clean.contains("claude:secret"));
         let parsed: Value = serde_json::from_str(&clean).unwrap();
         assert_eq!(parsed["agent"], "shared");
         assert_eq!(parsed["session"], "shared");
         assert_eq!(parsed["items"].as_array().unwrap().len(), 2);
         assert_eq!(parsed["items"][0]["text"], "вопрос");
+        assert_eq!(parsed["items"][1]["text"], "ответ");
         assert_eq!(parsed["reset"], true);
         assert_eq!(parsed["more"], true);
         assert!(parsed.get("page").is_none());
@@ -551,9 +558,7 @@ mod tests {
             session: "claude:s1".into(),
             expires_at: u64::MAX,
         };
-        let older = incoming(
-            &bind,
-            BrowserMsg::Older {
+        let older = incoming(&bind, &BrowserMsg::Older {
                 agent: "other".into(),
                 session: "claude:other".into(),
             },
@@ -563,25 +568,22 @@ mod tests {
             older,
             BrowserMsg::Older { ref agent, ref session } if agent == "pc" && session == "claude:s1"
         ));
-        let sub = incoming(
-            &bind,
-            BrowserMsg::WatchSub {
-                agent: "other".into(),
-                session: "other".into(),
-                sub: "sub_1".into(),
-            },
-        )
-        .expect("лента подагента разрешена");
-        assert!(matches!(
-            sub,
-            BrowserMsg::WatchSub { ref agent, ref session, ref sub }
-                if agent == "pc" && session == "claude:s1" && sub == "sub_1"
-        ));
-        assert!(incoming(&bind, BrowserMsg::Ping).is_some());
-        // Любая запись и всё, что не чтение ленты, отбрасывается.
+        assert!(incoming(&bind, &BrowserMsg::Ping).is_some());
+        // Любая запись, лента подагента и всё, что не чтение переписки,
+        // отбрасывается.
         let forbidden = [
             BrowserMsg::Unwatch,
             BrowserMsg::Watch { agent: "pc".into(), session: "claude:s1".into() },
+            BrowserMsg::WatchSub {
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                sub: "sub_1".into(),
+            },
+            BrowserMsg::UnwatchSub {
+                agent: "pc".into(),
+                session: "claude:s1".into(),
+                sub: "sub_1".into(),
+            },
             BrowserMsg::Send { id: "1".into(), agent: "pc".into(), session: "claude:s1".into(), text: "x".into() },
             BrowserMsg::Interrupt { id: "1".into(), agent: "pc".into(), session: "claude:s1".into() },
             BrowserMsg::ShareCreate { id: "1".into(), agent: "pc".into(), session: "claude:s1".into() },
@@ -593,13 +595,17 @@ mod tests {
             BrowserMsg::Draft { agent: "pc".into(), session: "claude:s1".into(), text: "x".into() },
         ];
         for msg in forbidden {
-            assert!(incoming(&bind, msg).is_none());
+            assert!(incoming(&bind, &msg).is_none());
         }
-        let bad_sub = incoming(
-            &bind,
-            BrowserMsg::WatchSub { agent: "pc".into(), session: "claude:s1".into(), sub: "../x".into() },
-        );
-        assert!(bad_sub.is_none());
+        // Из исходящей ленты подагента тоже остаётся только переписка.
+        let sub_out = json!({
+            "t": "sub_history", "agent": "a", "session": "s", "sub": "sub_1",
+            "reset": true, "items": [item("s:1", "thinking", "секрет"), item("s:2", "tool_use", "ls"), item("s:3", "text", "ответ")],
+        })
+        .to_string();
+        let parsed: Value = serde_json::from_str(&outbound(&sub_out).unwrap()).unwrap();
+        assert_eq!(parsed["items"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed["items"][0]["text"], "ответ");
     }
 
     #[test]
