@@ -38,6 +38,12 @@ pub(crate) fn router() -> Router<Arc<App>> {
             "/share.js",
             get(|| async { asset("text/javascript; charset=utf-8", SHARE_JS) }),
         )
+        // Сам файл страницы просмотра тоже отдаётся по имени: так его
+        // сверяет `scripts/wait-deploy.ps1`, как и остальную статику.
+        .route(
+            "/share.html",
+            get(|| async { asset("text/html; charset=utf-8", SHARE_HTML) }),
+        )
         // Service worker для push-уведомлений: лежит в корне, чтобы его область была весь сайт.
         .route(
             "/sw.js",
