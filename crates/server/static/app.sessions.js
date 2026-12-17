@@ -169,7 +169,7 @@ function unfoldSession(agent, key) {
   const byKey = new Map(agent.sessions.map((s) => [s.key, s]));
   const seen = new Set([key]);
   let cur = byKey.get(key);
-  while (cur && cur.parent) {
+  while (cur && cur.parent && !agentPins(agent).includes(cur.key)) {
     const parent = byKey.get(cur.parent);
     if (!parent || seen.has(parent.key)) break;
     seen.add(parent.key);
@@ -333,12 +333,9 @@ function orderedList(agent, list) {
     rankOf(agent.name, b.s, b.group) - rankOf(agent.name, a.s, a.group);
   for (const p of projects) {
     p.items.sort(itemOrder);
-    // Копии — дерево: ребёнок стоит под родителем, если оба в этом проекте и не
-    // закреплены. Глубина любая: копия копии вкладывается дальше. Закреплённые
-    // живут отдельным блоком сверху, поэтому корнями среди них не считаются.
-    const byKey = new Map(
-      p.items.filter((i) => !i.pinned).map((i) => [i.s.key, i]),
-    );
+    // Явный закреп начинает отдельную ветку. Остальные копии следуют
+    // за родителем в пределах проекта, в том числе в «Закреплённые».
+    const byKey = new Map(p.items.map((i) => [i.s.key, i]));
     for (const i of p.items) {
       const parent = i.pinned ? null : byKey.get(i.s.parent || '');
       i.parentItem = parent && parent !== i ? parent : null;
@@ -358,22 +355,17 @@ function orderedList(agent, list) {
         cur = cur.parentItem;
       }
     }
-    p.byKey = byKey;
-    p.children = new Map();
+    // p.items уже отсортирован, поэтому дети сохраняют порядок строк.
     for (const i of p.items) {
-      if (!i.parentItem) continue;
-      let kids = p.children.get(i.parentItem.s.key);
-      if (!kids) p.children.set(i.parentItem.s.key, (kids = []));
-      kids.push(i);
+      if (i.parentItem) (i.parentItem.children ??= []).push(i);
     }
-    for (const kids of p.children.values()) kids.sort(itemOrder);
     p.roots = p.items.filter((i) => !i.pinned && !i.parentItem).sort(itemOrder);
     p.rootOf = new Map();
     p.size = new Map();
     const count = (item, rootKey) => {
       p.rootOf.set(item.s.key, rootKey);
       let n = 1;
-      for (const kid of p.children.get(item.s.key) || []) {
+      for (const kid of item.children || []) {
         n += count(kid, rootKey);
       }
       return n;
@@ -821,11 +813,31 @@ function renderSessions() {
       // Во время поиска проекты раскрыты — иначе совпадение осталось бы за плюсиком.
       const opened = new Map();
       for (const project of projects) opened.set(project.key, !!q || !projectClosed(a.name, project.key));
+      // Открытая (или восстановленная) сессия должна быть видна: свёрнутые
+      // родители раскрываются до того, как строятся их строки. Открытую —
+      // один раз на выбор, восстановленную — один раз на пришедшее место.
+      const mark = selected || lastViewed;
+      if (!q && mark && mark.agent === a.name) unfoldSelected(a, mark.session);
+      const wanted = listRestoreKey(a.name);
+      if (!q && wanted) unfoldSession(a, wanted);
+      const collapsed = agentCollapsed(a);
+      const walk = (item, inProject, depth = 0) => {
+        const kids = item.children || [];
+        const open = !collapsed.includes(item.s.key);
+        plan.push(
+          rowEntry(a, item.s, inProject, { depth, hasChildren: kids.length > 0, open }),
+        );
+        if (!open) return;
+        for (const kid of kids) walk(kid, inProject, depth + 1);
+      };
       // Закреплённые сессии живут отдельным блоком сверху — так их видно всегда,
       // даже когда проект свёрнут. Внутри проекта они не повторяются.
       if (pinned.length) {
         plan.push(groupEntry(a.name, 'pinned', 'Закреплённые'));
-        for (const item of pinned) plan.push(rowEntry(a, item.s, false));
+        for (const item of pinned) {
+          if (q) plan.push(rowEntry(a, item.s, false));
+          else walk(item, false);
+        }
       }
       for (const project of projects) {
         plan.push(projectEntry(a, project, opened.get(project.key)));
@@ -839,27 +851,10 @@ function renderSessions() {
           for (const item of rows) plan.push(rowEntry(a, item.s, true));
           continue;
         }
-        // Открытая (или восстановленная) сессия должна быть видна: свёрнутые
-        // родители раскрываются до того, как строятся их строки. Открытую —
-        // один раз на выбор, восстановленную — один раз на пришедшее место.
-        const mark = selected || lastViewed;
-        if (mark && mark.agent === a.name) unfoldSelected(a, mark.session);
-        const wanted = listRestoreKey(a.name);
-        if (wanted) unfoldSession(a, wanted);
-        const collapsed = agentCollapsed(a);
-        const walk = (item, depth) => {
-          const kids = project.children.get(item.s.key) || [];
-          const open = !collapsed.includes(item.s.key);
-          plan.push(
-            rowEntry(a, item.s, true, { depth, hasChildren: kids.length > 0, open }),
-          );
-          if (!open) return;
-          for (const kid of kids) walk(kid, depth + 1);
-        };
         // Из корней видно не больше пяти: под ними строка «Ещё» догружает
         // следующую пятёрку. Копии едут вместе со своим родителем.
         const roots = project.roots || project.items.filter((i) => !i.pinned);
-        for (const root of roots.slice(0, limit)) walk(root, 0);
+        for (const root of roots.slice(0, limit)) walk(root, true);
         const hidden = roots
           .slice(limit)
           .reduce((n, root) => n + (project.size.get(root.s.key) || 1), 0);

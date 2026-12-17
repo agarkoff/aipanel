@@ -131,7 +131,7 @@ const stub = `
         t: 'agents',
         list_width: state.width,
         agents: [
-          { name: 'pc', online: true, os: 'win', version: window.__agentVersion || '24.15.0', limits: window.__limits, sessions, pins: state.pins, closed: state.closed, collapsed: state.collapsed },
+          { name: 'pc', online: true, os: 'win', version: window.__agentVersion || '25.54.0', limits: window.__limits, sessions, pins: state.pins, closed: state.closed, collapsed: state.collapsed },
         ],
       });
     }
@@ -854,7 +854,7 @@ try {
   await mouse('mouseReleased', oldBox.x1, oldBox.y1, 0);
   await sleep(120);
   check('агент ниже минимума перенос не блокирует', oldGhost);
-  await evaluate(`window.__agentVersion = '24.15.0'`);
+  await evaluate(`window.__agentVersion = '25.54.0'`);
   await sendList(sessions());
   await sleep(80);
 
@@ -1207,6 +1207,22 @@ try {
     JSON.stringify(unfolded) === JSON.stringify(['Родитель', 'Копия', 'Копия копии']),
     unfolded,
   );
+
+  const togglePin = (name) => evaluate(`[...document.querySelectorAll('#sessions .session-row')]
+    .find(r => r.querySelector('.name').textContent === ${JSON.stringify(name)})
+    .querySelector('.session-pin').click()`);
+  await togglePin('Родитель');
+  const branch = await evaluate(view);
+  check('вся ветка переезжает в закреплённые без дублей',
+    JSON.stringify(branch.pinned) === JSON.stringify(unfolded) &&
+      branch.projects.every(p => !p.rows.length), branch);
+  await togglePin('Копия');
+  await togglePin('Родитель');
+  const separate = await evaluate(view);
+  check('отдельный закреп сохраняет свою ветку',
+    JSON.stringify(separate.pinned) === JSON.stringify(['Копия', 'Копия копии']) &&
+      JSON.stringify(separate.projects[0].rows) === JSON.stringify(['Родитель']), separate);
+  await togglePin('Копия');
 
   // Открытая копия не мешает свернуть её ветку: строка выбрана, но стрелка на
   // родителе должна остаться в силе, а не раскрывать ветку обратно.
