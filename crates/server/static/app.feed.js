@@ -1019,6 +1019,65 @@ function buildItem(item, call, opts = {}) {
 // этого не иначе.
 const baseClass = (node) => [...node.classList].filter((c) => c !== 'hl').join(' ');
 
+// Выделение внутри тела, которое перерисовывается на каждом куске текста.
+// Узлы старого тела исчезают, и браузер схлопывает выделение на его месте;
+// поэтому запоминаем границы как номера символов от начала тела, а после
+// пересборки ставим их в новый текст. Смещения не сдвигаются, пока текст
+// только дописывают в конец, — выделенный кусок остаётся выделенным.
+function textPos(root, node, offset) {
+  if (!root.contains(node)) return null;
+  const range = document.createRange();
+  try {
+    range.setStart(root, 0);
+    range.setEnd(node, offset);
+  } catch (e) {
+    return null;
+  }
+  return range.toString().length;
+}
+
+function posInText(root, pos) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let left = pos;
+  let last = null;
+  while (walker.nextNode()) {
+    const text = walker.currentNode;
+    if (left <= text.data.length) return { node: text, offset: left };
+    left -= text.data.length;
+    last = text;
+  }
+  if (last) return { node: last, offset: last.data.length };
+  return { node: root, offset: 0 };
+}
+
+function saveSelection(root) {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
+  if (!root.contains(sel.anchorNode) && !root.contains(sel.focusNode)) return null;
+  const point = (node, offset) => {
+    const pos = textPos(root, node, offset);
+    return pos === null ? { node, offset } : { pos };
+  };
+  return {
+    anchor: point(sel.anchorNode, sel.anchorOffset),
+    focus: point(sel.focusNode, sel.focusOffset),
+  };
+}
+
+function restoreSelection(root, saved) {
+  if (!saved) return;
+  const sel = window.getSelection();
+  if (!sel) return;
+  const resolve = (point) => (point.pos === undefined ? point : posInText(root, point.pos));
+  const anchor = resolve(saved.anchor);
+  const focus = resolve(saved.focus);
+  try {
+    sel.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+  } catch (e) {
+    // Узел снаружи тела могли убрать вместе с элементом ленты — не страшно.
+  }
+}
+
 // Лента перерисовывает элемент целиком на каждом куске текста (размышление,
 // вывод инструмента дописываются). Если устроен он так же, как прежде, меняем
 // содержимое старого узла, а сам `<details>` с его полосой прокрутки оставляем:
@@ -1044,12 +1103,17 @@ function refillItem(old, node) {
   // Полоса могла быть уже подсвечена: текст пришёл новый, подсветку снимаем
   // и вешаем заново — `highlightOnOpen` сначала убирает прежний обработчик.
   wasBody.classList.remove('hl');
+  // Выделение в перерисовываемом теле не должно сбрасываться на каждом куске:
+  // запоминаем его до замены детей и возвращаем после. В подсвеченном выводе
+  // номера строк сдвигают смещения, поэтому там не возвращаем.
+  const selection = now.hlBuild ? null : saveSelection(wasBody);
   // Пока человек у конца блока, дописанное видно сразу; отвёл полосу вверх
   // читать — остаётся там, где читает (как лента за своим концом).
   const followBody = wasBody.scrollHeight - wasBody.scrollTop - wasBody.clientHeight < 24;
   wasBody.replaceChildren(...nowBody.childNodes);
   if (followBody) wasBody.scrollTop = wasBody.scrollHeight;
   if (now.hlBuild) highlightOnOpen(was, wasBody, now.hlBuild);
+  restoreSelection(wasBody, selection);
   // Рядом с `<details>` стоит остальное: картинки вывода инструмента, таймер
   // идущей команды и отметка времени. Берём их из нового узла, иначе они
   // остались бы старыми, — но отметку оставляем прежнюю: она не меняется, а

@@ -2571,6 +2571,40 @@ try {
   check('размышление: прокрутка остаётся на месте', thinking.top === thinking.before, thinking);
   check('размышление: у конца блока дописанное видно сразу', thinking.follows, thinking);
 
+  const thinkingSelection = await evaluate(`(() => {
+    const item = (tail) => ({ id: 'ths1', ts: 0, role: 'assistant', kind: 'thinking',
+      text: 'начало первого абзаца и важный кусок в середине' + (tail ? '\\n\\n' + tail : '') });
+    applyHistory({ items: [item('')] });
+    const body = document.querySelector('#feed .item[data-id="ths1"] .body');
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    let node = null;
+    let at = -1;
+    while (walker.nextNode()) {
+      at = walker.currentNode.data.indexOf('важный кусок');
+      if (at >= 0) { node = walker.currentNode; break; }
+    }
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + 'важный кусок'.length);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const r = { before: sel.toString() };
+    applyHistory({ items: [item('дописанное внизу размышление '.repeat(8))] });
+    const afterBody = document.querySelector('#feed .item[data-id="ths1"] .body');
+    r.after = getSelection().toString();
+    r.collapsed = getSelection().isCollapsed;
+    r.sameBox = afterBody === body;
+    r.inBody = afterBody.contains(getSelection().anchorNode) && afterBody.contains(getSelection().focusNode);
+    getSelection().removeAllRanges();
+    applyHistory({ items: [], drop: ['ths1'] });
+    return r;
+  })()`);
+  check('размышление: дописанное не сбрасывает выделение',
+    thinkingSelection.before === 'важный кусок' && thinkingSelection.after === thinkingSelection.before &&
+      !thinkingSelection.collapsed && thinkingSelection.sameBox && thinkingSelection.inBody,
+    thinkingSelection);
+
   // Ход агента между двумя сообщениями человека: размышления, вызовы, диффы и
   // промежуточные тексты сворачиваются одной плашкой, а последний ответ остаётся.
   const turned = await evaluate(`(() => {
