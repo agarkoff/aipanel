@@ -33,6 +33,7 @@ mod scheduled;
 mod screen;
 mod scroll;
 mod search;
+mod shares;
 mod status;
 mod symbols;
 mod tasks;
@@ -147,6 +148,9 @@ struct Agent {
     /// только свой вопрос и итог. Файл `folds.json` в общем каталоге памяти
     /// панели. Тоже общее для всех устройств.
     folds: Mutex<folds::Store>,
+    /// Ссылки на просмотр лент: файл `shares.json` там же. Хранятся только
+    /// SHA-256 токенов, сами токены ссылок на диск не попадают.
+    shares: Mutex<shares::Store>,
     /// Отложенные сообщения: файл `scheduled.json` в общем каталоге памяти
     /// панели. Их отправляет сам агент — панель и сервер могут быть закрыты.
     schedules: Mutex<scheduled::Store>,
@@ -1509,6 +1513,8 @@ impl Agent {
                         me.forks.lock().unwrap().remove_session(&session);
                         me.scroll.lock().unwrap().remove_session(&session);
                         me.folds.lock().unwrap().remove_session(&session);
+                        // Ссылка на просмотр удалённой сессии тоже больше не нужна.
+                        me.shares.lock().unwrap().remove_session(&session);
                         // И открытая панель Git к удалённой сессии не относится.
                         let _ = me.git.lock().unwrap().remove_session(&session);
                         // Панель терминала — тоже.
@@ -1692,6 +1698,24 @@ impl Agent {
                     };
                     let _ = me.out.send(msg);
                 });
+            }
+            ServerMsg::ShareSet {
+                session,
+                key,
+                expires_at,
+            } => {
+                let now = shares::now_secs();
+                if let Err(e) = self
+                    .shares
+                    .lock()
+                    .unwrap()
+                    .set(&session, &key, expires_at, now)
+                {
+                    util::log(&format!("shares: {e}"));
+                }
+            }
+            ServerMsg::ShareRemove { session } => {
+                self.shares.lock().unwrap().remove_session(&session);
             }
             ServerMsg::Screens { id } => {
                 // Съёмка и сжатие занимают заметное время: держим их вне цикла
@@ -2571,6 +2595,14 @@ async fn session(agent: &Arc<Agent>, ws: Ws, rx: &mut mpsc::UnboundedReceiver<Ag
     if sink.send(text_msg(&hello)).await.is_err() {
         return;
     }
+    // Ссылки на просмотр лент: сервер их не хранит на диске и после
+    // перезапуска узнаёт от агентов. Сам токен ссылки на диск не попадал.
+    let links = AgentMsg::Shares {
+        shares: agent.shares.lock().unwrap().list(shares::now_secs()),
+    };
+    if sink.send(text_msg(&links)).await.is_err() {
+        return;
+    }
     // Подписки на push-уведомления: сервер их не хранит и после перезапуска
     // узнаёт от агентов.
     let subs = AgentMsg::PushSubs {
@@ -2840,6 +2872,7 @@ async fn run(cfg: Config) {
         push: Mutex::new(push::Store::open()),
         scroll: Mutex::new(scroll::Store::open()),
         folds: Mutex::new(folds::Store::open()),
+        shares: Mutex::new(shares::Store::open()),
         schedules: Mutex::new(scheduled::Store::open()),
         schedules_now,
         statuses: Mutex::new(HashMap::new()),

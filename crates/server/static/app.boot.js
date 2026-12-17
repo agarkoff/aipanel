@@ -505,5 +505,9 @@ function onMessage(msg) {
     onScreen(msg);
   } else if (msg.t === 'screens') {
     onScreens(msg);
+  } else if (msg.t === 'share_link') {
+    onShareLink(msg);
+  } else if (msg.t === 'share_revoked') {
+    onShareRevoked(msg);
   }
 }

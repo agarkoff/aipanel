@@ -183,6 +183,16 @@
           <!-- Токены сессии за всё время: вход, выход и сумма. -->
           <span id="sm-total" class="sm-total" hidden></span>
         </div>
+        <!-- Ссылка только для чтения: открывает существующую ленту без входа
+             в панель; файлы, Git, терминал и размышления по ней недоступны. -->
+        <div id="sm-share-row" class="sm-sec sm-share-row">
+          <span class="sm-key">Поделиться</span>
+          <div class="sm-share-actions">
+            <button id="sm-share" class="sm-share-btn" type="button" title="Создать новую ссылку только для чтения и скопировать её">Ссылка для просмотра</button>
+            <button id="sm-share-revoke" class="sm-share-btn danger" type="button" title="Отозвать все ссылки этой сессии">Отозвать</button>
+          </div>
+          <span id="sm-share-status" class="sm-share-status" hidden></span>
+        </div>
         <div id="sm-limits-row" class="sm-sec">
           <div class="sm-limits-head">
             <span id="sm-limits-title" class="sm-key">Остаток лимита</span>
@@ -857,6 +867,7 @@
 <script src="/app.voice.js"></script>
 <script src="/app.composer.js"></script>
 <script src="/app.shots.js"></script>
+<script src="/app.share.js"></script>
 <script src="/app.main.js"></script>
 </body>
 </html>

@@ -767,6 +767,22 @@ pub const PHONE_FEED_PAGE: usize = 40;
 /// всё равно не отдаёт.
 pub const MAX_FEED_PAGE: usize = 200;
 
+/// Ссылка на просмотр ленты сессии. Хранится у агента, чтобы ссылка пережила
+/// перезапуск сервера. Вместо самого токена хранится только его SHA-256:
+/// утечка файла состояния не даёт готовой ссылки.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareLink {
+    /// SHA-256 токена ссылки в hex.
+    pub key: String,
+    /// Ключ сессии `tool:id`.
+    pub session: String,
+    /// Когда ссылка перестаёт работать, секунды с эпохи Unix.
+    pub expires_at: i64,
+}
+
+/// Сколько ссылок на просмотр помнит агент и сервер.
+pub const MAX_SHARE_LINKS: usize = 200;
+
 /// Сообщения от агента серверу.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -783,6 +799,12 @@ pub enum AgentMsg {
     },
     Sessions {
         sessions: Vec<SessionInfo>,
+    },
+    /// Ссылки на просмотр, сохранённые на машине агента. Присылается после
+    /// `Hello`, чтобы после перезапуска сервера ссылки продолжили работать.
+    Shares {
+        #[serde(default)]
+        shares: Vec<ShareLink>,
     },
     /// Результат поиска по тексту сессий (`ServerMsg::Search`): последние
     /// совпадения, новые первыми. Пустой `error` — поиск дошёл до конца.
@@ -2925,5 +2947,16 @@ pub enum ServerMsg {
     /// последнюю порцию вывода с `done`.
     TerminalStop {
         id: String,
+    },
+    /// Запомнить ссылку на просмотр сессии `session`: `key` — SHA-256 её
+    /// токена. Прежняя ссылка этой сессии заменяется. Ответа нет.
+    ShareSet {
+        session: String,
+        key: String,
+        expires_at: i64,
+    },
+    /// Убрать ссылки на просмотр сессии `session`. Ответа нет.
+    ShareRemove {
+        session: String,
     },
 }

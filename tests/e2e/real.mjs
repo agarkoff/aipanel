@@ -27,6 +27,7 @@ const TOKEN = 'e2e-token-1234';
 const SESSION_ID = '11111111-2222-3333-4444-555555555555';
 const USER_TEXT = 'привет из e2e';
 const REPLY_TEXT = 'ответ из e2e';
+const THINK_TEXT = 'секретная мысль e2e';
 // Подагент: вызов `Agent` в основном транскрипте и его собственный транскрипт
 // рядом, в `<sessionId>/subagents` — так их хранит Claude Code.
 const SUB_ID = 'aabbccdd11223344';
@@ -198,7 +199,10 @@ fs.writeFileSync(
       message: {
         id: 'msg_1',
         role: 'assistant',
-        content: [{ type: 'text', text: REPLY_TEXT }],
+        content: [
+          { type: 'thinking', thinking: THINK_TEXT },
+          { type: 'text', text: REPLY_TEXT },
+        ],
         usage: { input_tokens: 12, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 34 },
       },
     }),
@@ -509,7 +513,7 @@ enabled = false
     await waitFor(
       `(() => {
          const t = document.getElementById('sm-total');
-         return t && !t.hidden && t.textContent === '46 токенов · ↑ 12 · ↓ 34';
+         return t && !t.hidden && t.textContent === '↑ 12 вход ↓ 34 выход 46 токенов всего';
        })()`,
       10000,
     ),
@@ -1365,6 +1369,88 @@ enabled = false
     await waitFor(`document.querySelector('#sessions').innerText.includes('E2E сессия')`, 15000),
     await evaluate(`document.querySelector('#sessions')?.innerText || ''`),
   );
+
+  // ------------------------------------------------ ссылка на просмотр сессии
+  check(
+    'обычная лента показывает размышления',
+    await waitFor(`document.querySelector('#feed .item.thinking')?.innerText.includes(${JSON.stringify(THINK_TEXT)}) || false`),
+    await evaluate(`[...document.querySelectorAll('#feed .item')].map((n) => n.className)`),
+  );
+  await evaluate(`(() => { document.getElementById('model-btn').click(); return true; })()`);
+  await evaluate(`(() => { document.getElementById('sm-share').click(); return true; })()`);
+  check(
+    'панель выпустила ссылку на просмотр',
+    await waitFor(`document.getElementById('sm-share-status').innerText.includes('/s/')`, 10000),
+    await evaluate(`document.getElementById('sm-share-status')?.innerText || ''`),
+  );
+  const shareText = await evaluate(`document.getElementById('sm-share-status').innerText`);
+  const shareUrl = (shareText.match(/https?:\/\/\S+\/s\/[0-9a-f]{64}/) || [''])[0];
+  check('ссылка уникальная и не совпадает с рабочей', shareUrl !== '' && !shareUrl.includes('#'), shareText);
+  const shareRes = await fetch(shareUrl);
+  const shareHtml = await shareRes.text();
+  check(
+    'страница по ссылке отдаётся без входа и без данных сессии',
+    shareRes.status === 200 && shareHtml.includes('/share.js') && !shareHtml.includes(USER_TEXT) && !shareHtml.includes(REPLY_TEXT),
+    shareRes.status,
+  );
+  // Стираем cookie браузера: открытая панель уже держит свой сокет, а ссылка
+  // должна открыться в новой вкладке как у человека без входа в панель.
+  await send('Network.clearBrowserCookies');
+  const shareTarget = await send('Target.createTarget', { url: shareUrl });
+  const shareSid = (
+    await send('Target.attachToTarget', { targetId: shareTarget.targetId, flatten: true })
+  ).sessionId;
+  check(
+    'ссылка открывает ленту в отдельном браузере без cookie',
+    await waitFor(
+      `(() => {
+        const feed = document.getElementById('share-feed');
+        const text = feed?.innerText || '';
+        return document.querySelectorAll('#share-feed .item').length >= 2
+          && text.includes(${JSON.stringify(USER_TEXT)})
+          && text.includes(${JSON.stringify(REPLY_TEXT)});
+      })()`,
+      20000,
+      shareSid,
+    ),
+    await evaluateIn(shareSid, `document.getElementById('share-feed')?.innerText || ''`),
+  );
+  check(
+    'по ссылке нет размышлений и нет элементов управления панели',
+    await evaluateIn(
+      shareSid,
+      `(() => {
+        const text = document.getElementById('share-feed')?.innerText || '';
+        return !text.includes(${JSON.stringify(THINK_TEXT)})
+          && !document.querySelector('.item.thinking')
+          && !document.querySelector('#composer, #login, #model-btn, #files-view, #git-view, #term-view');
+      })()`,
+    ),
+  );
+  await evaluateIn(shareSid, `document.querySelector('#share-feed .sub-card')?.click()`);
+  check(
+    'по ссылке открывается лента подагента без размышлений',
+    await waitFor(
+      `(() => {
+        const panel = document.getElementById('share-subview');
+        const text = document.getElementById('share-subfeed')?.innerText || '';
+        return panel && !panel.hidden && text.includes(${JSON.stringify(SUB_REPLY)}) && !text.includes(${JSON.stringify(THINK_TEXT)});
+      })()`,
+      15000,
+      shareSid,
+    ),
+    await evaluateIn(shareSid, `document.getElementById('share-subfeed')?.innerText || ''`),
+  );
+  await evaluateIn(shareSid, `document.getElementById('share-subback').click()`);
+  await evaluate(`(() => { document.getElementById('sm-share-revoke').click(); return true; })()`);
+  check(
+    'ссылка отзывается из панели',
+    await waitFor(`document.getElementById('sm-share-status').innerText.includes('отозваны')`, 10000),
+    await evaluate(`document.getElementById('sm-share-status')?.innerText || ''`),
+  );
+  const revoked = await fetch(shareUrl);
+  check('отозванная ссылка больше не открывается', revoked.status === 404, revoked.status);
+  await send('Target.closeTarget', { targetId: shareTarget.targetId });
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
 } catch (e) {

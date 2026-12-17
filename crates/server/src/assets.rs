@@ -32,6 +32,12 @@ pub(crate) fn router() -> Router<Arc<App>> {
             "/suggest.js",
             get(|| async { asset("text/javascript; charset=utf-8", SUGGEST_JS) }),
         )
+        // Страница просмотра по ссылке: отдельный минимальный интерфейс без
+        // панели сессий, поля ввода и всех действий обычной панели.
+        .route(
+            "/share.js",
+            get(|| async { asset("text/javascript; charset=utf-8", SHARE_JS) }),
+        )
         // Service worker для push-уведомлений: лежит в корне, чтобы его область была весь сайт.
         .route(
             "/sw.js",
@@ -143,12 +149,15 @@ pub(crate) const SCRIPTS: &[(&str, &str)] = &[
         include_str!("../static/app.composer.js"),
     ),
     ("/app.shots.js", include_str!("../static/app.shots.js")),
+    ("/app.share.js", include_str!("../static/app.share.js")),
     ("/app.main.js", include_str!("../static/app.main.js")),
 ];
 pub(crate) const MD_JS: &str = include_str!("../static/md.js");
 pub(crate) const HL_JS: &str = include_str!("../static/hl.js");
 pub(crate) const SUGGEST_JS: &str = include_str!("../static/suggest.js");
+pub(crate) const SHARE_JS: &str = include_str!("../static/share.js");
 pub(crate) const SW_JS: &str = include_str!("../static/sw.js");
+pub(crate) const SHARE_HTML: &str = include_str!("../static/share.html");
 pub(crate) const STYLE_CSS: &str = include_str!("../static/style.css");
 pub(crate) const RELEASES_MD: &str = include_str!("../static/releases.md");
 pub(crate) const ICON_SVG: &str = include_str!("../static/icon.svg");
@@ -161,6 +170,12 @@ pub(crate) const ICON_MASKABLE_512: &[u8] = include_bytes!("../static/icon-maska
 pub(crate) const BADGE: &[u8] = include_bytes!("../static/badge.png");
 pub(crate) fn asset(content_type: &'static str, body: &'static str) -> Response {
     asset_bytes(content_type, body.as_bytes())
+}
+
+/// Страница, открываемая по ссылке на просмотр сессии. Данных сессии в ней
+/// нет — только статика, ленту браузер получает отдельным соединением.
+pub(crate) fn share_page_response() -> Response {
+    asset("text/html; charset=utf-8", SHARE_HTML)
 }
 
 pub(crate) fn asset_bytes(content_type: &'static str, body: &'static [u8]) -> Response {

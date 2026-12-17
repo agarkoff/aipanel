@@ -173,6 +173,16 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
                 terminal: aipanel_proto::TerminalState::default(),
             },
         );
+        // Отзывы, сделанные, пока агент был не в сети, доставляем сразу.
+        let removals: Vec<String> = inner
+            .share_removals
+            .iter()
+            .filter(|(o, a, _)| o == &owner && a == &name)
+            .map(|(_, _, session)| session.clone())
+            .collect();
+        for session in removals {
+            inner.to_agent(&owner, &name, ServerMsg::ShareRemove { session });
+        }
         inner.broadcast_agents();
         (conn, restored)
     };
@@ -241,6 +251,9 @@ pub(crate) fn on_agent_msg(
     let mut inner = app.lock();
     match msg {
         AgentMsg::Hello { .. } => {}
+        AgentMsg::Shares { shares } => {
+            crate::share::sync_from_agent(&mut inner, owner, agent, shares);
+        }
         AgentMsg::Sessions { mut sessions } => {
             sessions.truncate(MAX_SESSIONS_PER_AGENT);
             let mut events = Vec::new();

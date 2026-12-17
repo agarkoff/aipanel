@@ -13,7 +13,7 @@ use aipanel_proto::{
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
-    extract::State,
+    extract::{Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -587,6 +587,20 @@ pub(crate) enum BrowserMsg {
         agent: String,
         id: String,
     },
+    /// Создать новую ссылку только для чтения на ленту сессии `session`.
+    /// Прежняя ссылка этой сессии перестаёт работать. Ответ — `share_link`.
+    ShareCreate {
+        id: String,
+        agent: String,
+        session: String,
+    },
+    /// Отозвать все ссылки на просмотр сессии `session`.
+    /// Ответ — `share_revoked`.
+    ShareRevoke {
+        id: String,
+        agent: String,
+        session: String,
+    },
 }
 
 /// Сколько сообщений просить для первой страницы: телефону — меньше.
@@ -605,17 +619,51 @@ fn is_mobile(ua: &str) -> bool {
     ua.contains("mobile") || ua.contains("android") || ua.contains("iphone")
 }
 
+#[derive(Deserialize)]
+pub(crate) struct WsQuery {
+    /// Токен ссылки на просмотр: вход без cookie, только чтение одной сессии.
+    #[serde(default)]
+    share: Option<String>,
+}
+
 pub(crate) async fn browser_ws(
     State(app): State<Arc<App>>,
+    Query(query): Query<WsQuery>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let Some((owner, session)) = app.authed_session(&headers) else {
-        return StatusCode::UNAUTHORIZED.into_response();
+    let (owner, session, bind) = if let Some(token) = query.share.as_deref() {
+        if !origin_ok(&headers) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let bind = {
+            let mut inner = app.lock();
+            crate::share::lookup(&mut inner, token)
+        };
+        let Some(bind) = bind else {
+            return (
+                StatusCode::NOT_FOUND,
+                "ссылка недействительна или срок её действия истёк",
+            )
+                .into_response();
+        };
+        (bind.owner.clone(), String::new(), Some(bind))
+    } else {
+        let Some((owner, session)) = app.authed_session(&headers) else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        if !origin_ok(&headers) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        // Адрес панели — контакт VAPID по умолчанию: Apple требует настоящий.
+        // Браузер по ссылке состояние сервера менять не должен.
+        if let Some(origin) =
+            header_str(&headers, "origin").filter(|o| o.starts_with("https://") && o.len() <= 200)
+        {
+            app.lock().origin = Some(origin.to_owned());
+        }
+        (owner, session, None)
     };
-    if !origin_ok(&headers) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
     // Устройство нужно в логе: по нему видно, с телефона или с компьютера
     // оборвалась связь (см. `client disconnected`).
     let mobile = header_str(&headers, "user-agent").is_some_and(is_mobile);
@@ -623,55 +671,92 @@ pub(crate) async fn browser_ws(
         .map(|ua| ua.chars().take(80).collect::<String>().trim().to_owned())
         .filter(|ua| !ua.is_empty())
         .unwrap_or_else(|| "unknown".into());
-    // Адрес панели — контакт VAPID по умолчанию: Apple требует настоящий.
-    if let Some(origin) =
-        header_str(&headers, "origin").filter(|o| o.starts_with("https://") && o.len() <= 200)
-    {
-        app.lock().origin = Some(origin.to_owned());
-    }
     // Голосовая запись и части вложения приходят в base64: 1,2 МБ звука — это
     // 1,6 МБ строки, часть вложения — 1,4 МБ. Вложение идёт частями, поэтому
     // предел сообщения остаётся прежним. Остальные команды браузера много
-    // меньше, свой предел у каждой из них есть в обработчике.
-    ws.max_message_size(8 << 20)
-        .on_upgrade(move |socket| browser_conn(app, owner, session, device, mobile, socket))
+    // меньше, свой предел у каждой из них есть в обработчике. Браузеру по
+    // ссылке входящие команды вовсе не нужны больше пары сотен байт.
+    let share = bind.is_some();
+    ws.max_message_size(if share { 4 << 10 } else { 8 << 20 })
+        .on_upgrade(move |socket| browser_conn(app, owner, session, device, mobile, bind, socket))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn browser_conn(
     app: Arc<App>,
     owner: String,
     session: String,
     device: String,
     mobile: bool,
+    bind: Option<crate::share::ShareBind>,
     socket: WebSocket,
 ) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<String>(512);
     let started = Instant::now();
-    eprintln!("client connected: {owner} ({device})");
+    let log_who = if bind.is_some() {
+        "guest".to_owned()
+    } else {
+        owner.clone()
+    };
+    eprintln!("client connected: {log_who} ({device})");
     let id = {
         let mut inner = app.lock();
         let id = inner.id();
-        let _ = tx.try_send(inner.agents_json(&owner));
-        inner.browsers.insert(
-            id,
-            BrowserEntry {
-                tx,
-                // Имя владельца остаётся и для строк лога о подключении.
-                owner: owner.clone(),
-                watching: None,
-                sub: None,
-            },
-        );
-        inner.browser_sessions.insert(id, session);
-        if mobile {
-            inner.mobile_browsers.insert(id);
+        if let Some(bind) = &bind {
+            // Ссылка открывает только одну ленту: подписку на неё оформляем
+            // сразу, а список агентов и остальное состояние не отправляем.
+            let page = feed_page(mobile);
+            if let Some(cached) = inner.cached_feed(&bind.owner, &bind.agent, &bind.session, page) {
+                let _ = tx.try_send(cached);
+            }
+            inner.browsers.insert(
+                id,
+                BrowserEntry {
+                    tx,
+                    owner: bind.owner.clone(),
+                    watching: Some((bind.agent.clone(), bind.session.clone())),
+                    sub: None,
+                },
+            );
+            inner.share_browsers.insert(id, bind.key.clone());
+            if mobile {
+                inner.mobile_browsers.insert(id);
+            }
+            inner.to_agent(
+                &bind.owner,
+                &bind.agent,
+                ServerMsg::Watch {
+                    session: bind.session.clone(),
+                    page,
+                },
+            );
+        } else {
+            let _ = tx.try_send(inner.agents_json(&owner));
+            inner.browsers.insert(
+                id,
+                BrowserEntry {
+                    tx,
+                    // Имя владельца остаётся и для строк лога о подключении.
+                    owner: owner.clone(),
+                    watching: None,
+                    sub: None,
+                },
+            );
+            inner.browser_sessions.insert(id, session);
+            if mobile {
+                inner.mobile_browsers.insert(id);
+            }
         }
         id
     };
 
     let mut ping = tokio::time::interval(PING_EVERY);
     let mut last_rx = Instant::now();
+    // Ограничение темпа команд браузера по ссылке: открытый всем, кто знает
+    // ссылку, сокет не должен заставлять агента перечитывать ленту в цикле.
+    let mut share_budget = 8u32;
+    let mut share_window = Instant::now();
     // Почему закрылось соединение: без этого в логе не отличить телефон,
     // потерявший сеть, от перезапуска панели.
     let reason = loop {
@@ -679,8 +764,31 @@ pub(crate) async fn browser_conn(
             m = stream.next() => match m {
                 Some(Ok(Message::Text(t))) => {
                     last_rx = Instant::now();
-                    if let Ok(msg) = serde_json::from_str::<BrowserMsg>(t.as_str()) {
-                        on_browser_msg(&app, id, msg);
+                    let accept = if bind.is_some() {
+                        if share_window.elapsed() >= Duration::from_secs(1) {
+                            share_window = Instant::now();
+                            share_budget = 8;
+                        }
+                        if share_budget == 0 {
+                            false
+                        } else {
+                            share_budget -= 1;
+                            true
+                        }
+                    } else {
+                        true
+                    };
+                    if accept {
+                        if let Ok(msg) = serde_json::from_str::<BrowserMsg>(t.as_str()) {
+                            match &bind {
+                                Some(bind) => {
+                                    if let Some(msg) = crate::share::incoming(bind, msg) {
+                                        on_browser_msg(&app, id, msg);
+                                    }
+                                }
+                                None => on_browser_msg(&app, id, msg),
+                            }
+                        }
                     }
                 }
                 Some(Ok(Message::Close(_))) => break "браузер закрыл",
@@ -690,6 +798,13 @@ pub(crate) async fn browser_conn(
             },
             m = rx.recv() => match m {
                 Some(text) => {
+                    let text = match &bind {
+                        Some(_) => match crate::share::outbound(&text) {
+                            Some(clean) => clean,
+                            None => continue,
+                        },
+                        None => text,
+                    };
                     if sink.send(Message::Text(text.into())).await.is_err() {
                         break "ошибка отправки";
                     }
@@ -697,6 +812,9 @@ pub(crate) async fn browser_conn(
                 None => break "сервер закрыл",
             },
             _ = ping.tick() => {
+                if bind.as_ref().is_some_and(crate::share::ShareBind::expired) {
+                    break "срок ссылки истёк";
+                }
                 if last_rx.elapsed() > DEAD_AFTER {
                     break "нет ответа 90 с";
                 }
@@ -707,11 +825,12 @@ pub(crate) async fn browser_conn(
         }
     };
     eprintln!(
-        "client disconnected: {owner} ({device}) через {} — {reason}",
+        "client disconnected: {log_who} ({device}) через {} — {reason}",
         human_span(started.elapsed())
     );
 
     let mut inner = app.lock();
+    inner.share_browsers.remove(&id);
     inner.unwatch(id);
     inner.browsers.remove(&id);
     inner.browser_sessions.remove(&id);
@@ -1641,6 +1760,11 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             session,
             close,
         } => {
+            // Удалённую сессию больше нельзя смотреть по ссылке: закрываем
+            // открытые вкладки и забываем её ссылки сразу, не дожидаясь ответа.
+            if let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) {
+                let _ = crate::share::revoke(&mut inner, &owner, &agent, &session);
+            }
             let cmd = format!("{browser}:{}", inner.id());
             command(
                 &mut inner,
@@ -2793,6 +2917,57 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             };
             inner.push_to_agents(&owner, &sub, false);
             reply_ok(&inner, browser, &id);
+        }
+        BrowserMsg::ShareCreate {
+            id,
+            agent,
+            session,
+        } => {
+            if !inner.browser_owns(browser, &agent) || !valid_session(&session) {
+                reply(&inner, browser, &id, "нет доступа к этой сессии");
+                return;
+            }
+            let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
+                return;
+            };
+            let result = crate::share::create(&mut inner, &owner, &agent, &session);
+            let tx = inner.browsers.get(&browser).map(|b| b.tx.clone());
+            if let Some(tx) = tx {
+                let msg = match result {
+                    Ok((token, expires_at)) => json!({
+                        "t": "share_link", "id": id, "ok": true,
+                        "token": token, "expires_at": expires_at,
+                    }),
+                    Err(error) => json!({
+                        "t": "share_link", "id": id, "ok": false, "error": error,
+                    }),
+                };
+                let _ = tx.try_send(msg.to_string());
+            }
+        }
+        BrowserMsg::ShareRevoke {
+            id,
+            agent,
+            session,
+        } => {
+            if !inner.browser_owns(browser, &agent) || !valid_session(&session) {
+                reply(&inner, browser, &id, "нет доступа к этой сессии");
+                return;
+            }
+            let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
+                return;
+            };
+            let result = crate::share::revoke(&mut inner, &owner, &agent, &session);
+            let tx = inner.browsers.get(&browser).map(|b| b.tx.clone());
+            if let Some(tx) = tx {
+                let msg = match result {
+                    Ok(()) => json!({ "t": "share_revoked", "id": id, "ok": true }),
+                    Err(error) => json!({
+                        "t": "share_revoked", "id": id, "ok": false, "error": error,
+                    }),
+                };
+                let _ = tx.try_send(msg.to_string());
+            }
         }
     }
 }

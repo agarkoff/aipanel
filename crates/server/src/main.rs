@@ -7,6 +7,7 @@ mod assets;
 mod auth;
 mod image;
 mod push;
+mod share;
 mod ws_agent;
 mod ws_browser;
 
@@ -98,6 +99,16 @@ struct BrowserEntry {
     watching: Option<(String, String)>,
     /// Подагент, лента которого открыта вкладкой; `None` — показана основная.
     sub: Option<String>,
+}
+
+/// Ссылка на просмотр сессии, которую сервер держит в памяти. Ключ таблицы —
+/// SHA-256 токена: сам токен ни в памяти, ни на диске агента не хранится.
+struct ShareEntry {
+    owner: String,
+    agent: String,
+    session: String,
+    /// Секунды с эпохи Unix.
+    expires_at: u64,
 }
 
 /// Первая страница ленты, которую сервер запомнил: готовая строка сообщения
@@ -250,6 +261,14 @@ struct Inner {
     /// Сессия входа, с которой открыта вкладка: id браузера -> хэш cookie.
     /// По ней `logout` находит и закрывает открытые вкладки этого входа.
     browser_sessions: HashMap<u64, String>,
+    /// Ссылки на просмотр сессий: ключ — SHA-256 токена ссылки.
+    shares: HashMap<String, ShareEntry>,
+    /// Браузер по ссылке: id браузера -> ключ ссылки. По нему отзыв и истечение
+    /// ссылки закрывают открытые по ней вкладки.
+    share_browsers: HashMap<u64, String>,
+    /// Отозванные сессии (пользователь, агент, сессия), пока агент не подтвердил
+    /// удаление ссылки: если агент был не в сети, его старая копия не вернёт ссылку.
+    share_removals: HashSet<(String, String, String)>,
 }
 
 impl Inner {
@@ -874,6 +893,7 @@ async fn main() {
         .route("/api/logout", post(auth::logout))
         .route("/api/me", get(auth::me))
         .route("/api/image", get(image::image))
+        .route("/s/{token}", get(share::share_page))
         .route("/ws", get(ws_browser::browser_ws))
         .route("/agent", get(ws_agent::agent_ws))
         .with_state(app);

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>AiPanel — просмотр сессии</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+</head>
+<body class="share-body">
+  <div class="share-page">
+    <header class="share-head">
+      <img class="logo" src="/icon.svg" alt="" width="22" height="22">
+      <div class="share-titles">
+        <div class="share-title">AiPanel — просмотр сессии</div>
+        <div class="share-subtitle">Только чтение · без размышлений и без доступа к файлам</div>
+      </div>
+      <span class="share-ro">Только чтение</span>
+    </header>
+    <div id="share-state" class="share-state">Загрузка ленты…</div>
+    <button id="share-older" class="older share-older" type="button" hidden>Загрузить ранние сообщения</button>
+    <main class="share-main">
+      <div id="share-feed" class="feed share-feed"></div>
+    </main>
+    <aside id="share-subview" class="share-subview" hidden>
+      <header class="share-subhead">
+        <button id="share-subback" class="share-subback" type="button">← К сессии</button>
+        <div id="share-subtitle" class="share-subtitle"></div>
+      </header>
+      <div id="share-subfeed" class="feed share-feed"></div>
+    </aside>
+  </div>
+  <script src="/hl.js"></script>
+  <script src="/md.js"></script>
+  <script src="/share.js"></script>
+</body>
+</html>
