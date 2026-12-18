@@ -2918,6 +2918,103 @@ try {
   );
   await evaluate(`document.getElementById('hash-test').remove()`);
 
+  // Высокая плашка в невысоком окне: сверху и снизу не хватает места на всё
+  // содержимое. Раньше плашку прижимало к краю экрана, и она ложилась поверх
+  // самого хеша: курсор с него пропадал, клик до ссылки не доходил. Теперь
+  // высота урезается по свободной стороне, а хеш остаётся ссылкой под курсором.
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 1280,
+    height: 700,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+  await sleep(50);
+  const tallHash = 'e'.repeat(40);
+  await evaluate(`(() => {
+    const hash = ${JSON.stringify(tallHash)};
+    const tall = {
+      hash,
+      short: hash.slice(0, 7),
+      subject: 'Коммит во многих ветках',
+      body: 'Длинное описание\\n'.repeat(12),
+      author: 'Ann',
+      ts: Date.now(),
+      branches: Array.from({ length: 12 }, (_, i) => ({ name: 'branch-' + i, current: i === 0 })),
+      tags: ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8'],
+    };
+    rememberGitHash(selected.agent, selected.session, hash, tall);
+    const link = gitHashLink(hash);
+    link.id = 'tall-hash';
+    link.style.cssText = 'position: fixed; left: 100px; top: 300px; z-index: 39;';
+    document.body.append(link);
+    window.__origOpenGitCommit = openGitCommit;
+    window.__tallClick = '';
+    openGitCommit = (_agent, _session, wanted) => {
+      window.__tallClick = wanted;
+    };
+    return true;
+  })()`);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 120, y: 310 });
+  await waitFor(`(() => {
+    const box = document.querySelector('.git-pop');
+    return !!box && !box.hidden;
+  })()`);
+  const tallPop = await evaluate(`(() => {
+    const link = document.getElementById('tall-hash');
+    const box = document.querySelector('.git-pop');
+    const lr = link.getBoundingClientRect();
+    const br = box.getBoundingClientRect();
+    const x = lr.left + lr.width / 2;
+    const y = lr.top + lr.height / 2;
+    const overlap =
+      br.left < lr.right && br.right > lr.left && br.top < lr.bottom && br.bottom > lr.top;
+    return {
+      overlap,
+      hit: document.elementFromPoint(x, y) === link,
+      cursor: getComputedStyle(link).cursor,
+      x,
+      y,
+      inside: br.top >= 8 && br.bottom <= window.innerHeight - 8,
+      scrollable: box.scrollHeight > box.clientHeight,
+    };
+  })()`);
+  await send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: tallPop.x,
+    y: tallPop.y,
+    button: 'left',
+    clickCount: 1,
+    buttons: 1,
+  });
+  await send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: tallPop.x,
+    y: tallPop.y,
+    button: 'left',
+    clickCount: 1,
+    buttons: 0,
+  });
+  const tallClick = await evaluate(`window.__tallClick`);
+  check(
+    'высокая плашка не накрывает хеш и не мешает кликнуть по нему',
+    !tallPop.overlap &&
+      tallPop.hit &&
+      tallPop.cursor === 'pointer' &&
+      tallPop.inside &&
+      tallPop.scrollable &&
+      tallClick === tallHash,
+    { ...tallPop, tallClick },
+  );
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+  await sleep(350);
+  await send('Emulation.clearDeviceMetricsOverride');
+  await evaluate(`(() => {
+    openGitCommit = window.__origOpenGitCommit;
+    document.getElementById('tall-hash')?.remove();
+    return true;
+  })()`);
+
   // Скрытые куски патча: git оставляет вокруг правки три строки, остальное
   // прячет. В колонке номеров у куска стоят стрелки, как в GitLab: вверх —
   // строки ближе к началу файла, вниз — ближе к концу.

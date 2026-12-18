@@ -209,17 +209,48 @@ function fillGitHashPop(link, commit) {
   box.replaceChildren(...parts);
 }
 
+const GIT_POP_GAP = 6;
+const GIT_POP_MARGIN = 8;
+
 function placeGitHashPop(link) {
   const box = gitPop.box;
   if (!box || box.hidden) return;
+  // Размер считаем по всему содержимому: прошлое размещение могло урезать
+  // высоту под короткий экран, и без сброса плашка так и осталась бы низкой.
+  box.style.maxHeight = '';
+  box.style.overflowY = '';
   const rect = link.getBoundingClientRect();
   const w = box.offsetWidth;
   const h = box.offsetHeight;
-  const left = Math.max(8, Math.min(rect.left, window.innerWidth - w - 8));
-  let top = rect.bottom + 6;
-  if (top + h > window.innerHeight - 8) top = rect.top - h - 6;
+  const left = Math.max(
+    GIT_POP_MARGIN,
+    Math.min(rect.left, window.innerWidth - w - GIT_POP_MARGIN),
+  );
+  const below = window.innerHeight - GIT_POP_MARGIN - rect.bottom - GIT_POP_GAP;
+  const above = rect.top - GIT_POP_GAP - GIT_POP_MARGIN;
+  let top;
+  let limit = 0;
+  if (h <= below) {
+    top = rect.bottom + GIT_POP_GAP;
+  } else if (h <= above) {
+    top = rect.top - GIT_POP_GAP - h;
+  } else if (below >= above) {
+    // Места с обеих сторон не хватает на всю плашку. Берём сторону, где его
+    // больше, и урезаем высоту по ней: иначе прижатая к краю экрана плашка
+    // накрыла бы сам хеш — курсор с него пропал бы, а клик не дошёл бы до
+    // ссылки.
+    limit = Math.max(0, Math.floor(below));
+    top = rect.bottom + GIT_POP_GAP;
+  } else {
+    limit = Math.max(0, Math.floor(above));
+    top = rect.top - GIT_POP_GAP - limit;
+  }
+  if (limit > 0) {
+    box.style.maxHeight = `${limit}px`;
+    box.style.overflowY = 'auto';
+  }
   box.style.left = `${Math.round(left)}px`;
-  box.style.top = `${Math.round(Math.max(8, top))}px`;
+  box.style.top = `${Math.round(Math.max(GIT_POP_MARGIN, top))}px`;
 }
 
 function hideGitHashPop() {
