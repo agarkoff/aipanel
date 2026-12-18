@@ -1377,6 +1377,14 @@ enabled = false
     await evaluate(`[...document.querySelectorAll('#feed .item')].map((n) => n.className)`),
   );
   await evaluate(`(() => { document.getElementById('model-btn').click(); return true; })()`);
+  check(
+    'кнопка «Отозвать» скрыта, пока ссылки нет',
+    await waitFor(
+      `document.getElementById('sm-share-revoke').hidden === true`,
+      10000,
+    ),
+    await evaluate(`(() => ({ hidden: document.getElementById('sm-share-revoke')?.hidden }))()`),
+  );
   await evaluate(`(() => { document.getElementById('sm-share').click(); return true; })()`);
   check(
     'панель выпустила ссылку на просмотр',
@@ -1386,6 +1394,10 @@ enabled = false
   const shareText = await evaluate(`document.getElementById('sm-share-status').innerText`);
   const shareUrl = (shareText.match(/https?:\/\/\S+\/s\/[0-9a-f]{64}/) || [''])[0];
   check('ссылка уникальная и не совпадает с рабочей', shareUrl !== '' && !shareUrl.includes('#'), shareText);
+  check(
+    'кнопка «Отозвать» появилась вместе со ссылкой',
+    await waitFor(`document.getElementById('sm-share-revoke').hidden === false`, 10000),
+  );
   const shareRes = await fetch(shareUrl);
   const shareHtml = await shareRes.text();
   check(
@@ -1440,6 +1452,10 @@ enabled = false
   );
   const revoked = await fetch(shareUrl);
   check('отозванная ссылка больше не открывается', revoked.status === 404, revoked.status);
+  check(
+    'после отзыва кнопка «Отозвать» снова скрыта',
+    await waitFor(`document.getElementById('sm-share-revoke').hidden === true`, 10000),
+  );
   await send('Target.closeTarget', { targetId: shareTarget.targetId });
 
   check('ошибок на странице нет', pageErrors.length === 0, pageErrors);

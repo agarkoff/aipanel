@@ -601,6 +601,14 @@ pub(crate) enum BrowserMsg {
         agent: String,
         session: String,
     },
+    /// Спросить, есть ли у сессии `session` действующая ссылка на просмотр.
+    /// Ответ — `share_status`: по нему панель показывает «Отозвать» только
+    /// тогда, когда отзывать действительно есть что.
+    ShareStatus {
+        id: String,
+        agent: String,
+        session: String,
+    },
 }
 
 /// Сколько сообщений просить для первой страницы: телефону — меньше.
@@ -2968,6 +2976,34 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 };
                 let _ = tx.try_send(msg.to_string());
             }
+        }
+        BrowserMsg::ShareStatus {
+            id,
+            agent,
+            session,
+        } => {
+            let tx = inner.browsers.get(&browser).map(|b| b.tx.clone());
+            let Some(tx) = tx else {
+                return;
+            };
+            if !inner.browser_owns(browser, &agent) || !valid_session(&session) {
+                let _ = tx.try_send(
+                    json!({ "t": "share_status", "id": id, "ok": false }).to_string(),
+                );
+                return;
+            }
+            let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
+                return;
+            };
+            let expires_at = crate::share::active_until(&inner, &owner, &agent, &session);
+            let _ = tx.try_send(
+                json!({
+                    "t": "share_status", "id": id, "ok": true,
+                    "active": expires_at.is_some(),
+                    "expires_at": expires_at.unwrap_or(0),
+                })
+                .to_string(),
+            );
         }
     }
 }

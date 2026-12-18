@@ -197,6 +197,18 @@ pub(crate) fn remove_session(inner: &mut Inner, owner: &str, agent: &str, sessio
     }
 }
 
+/// Есть ли у сессии действующая ссылка на просмотр. Возвращает срок её
+/// действия в секундах с эпохи Unix; `None` — ссылки нет или она истекла.
+pub(crate) fn active_until(inner: &Inner, owner: &str, agent: &str, session: &str) -> Option<u64> {
+    let now = unix_now();
+    inner
+        .shares
+        .values()
+        .filter(|e| e.owner == owner && e.agent == agent && e.session == session && e.expires_at > now)
+        .map(|e| e.expires_at)
+        .max()
+}
+
 /// Найти ссылку по токену. Просроченная ссылка удаляется и не принимается.
 pub(crate) fn lookup(inner: &mut Inner, token: &str) -> Option<ShareBind> {
     if !valid_token(token) {
@@ -625,6 +637,12 @@ mod tests {
             }
             other => panic!("неожиданное сообщение агенту: {other:?}"),
         }
+        assert_eq!(
+            active_until(&inner, "alice", "pc", "claude:s1"),
+            Some(expires_at)
+        );
+        assert!(active_until(&inner, "bob", "pc", "claude:s1").is_none());
+        assert!(active_until(&inner, "alice", "pc", "claude:other").is_none());
         let bind = lookup(&mut inner, &token).expect("ссылка найдена");
         assert_eq!((bind.owner.as_str(), bind.agent.as_str(), bind.session.as_str()), ("alice", "pc", "claude:s1"));
         assert!(lookup(&mut inner, &"a".repeat(64)).is_none());
@@ -664,6 +682,7 @@ mod tests {
         let (token, _) = create(&mut inner, "alice", "pc", "claude:s1").unwrap();
         let key = token_key(&token);
         inner.shares.get_mut(&key).unwrap().expires_at = unix_now().saturating_sub(1);
+        assert!(active_until(&inner, "alice", "pc", "claude:s1").is_none());
         assert!(lookup(&mut inner, &token).is_none());
         assert!(!inner.shares.contains_key(&key));
         // Отозвать или создать от имени чужого агента нельзя и без онлайн-агента.

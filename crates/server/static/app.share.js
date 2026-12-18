@@ -8,6 +8,7 @@
 let shareReqId = null;
 let shareAction = '';
 let shareFor = null; // { agent, session } — для какой сессии выпущена ссылка
+let shareStatusReq = null; // ожидающий ответ, есть ли у сессии действующая ссылка
 
 function setShareStatus(text, isError) {
   const box = $('sm-share-status');
@@ -23,11 +24,39 @@ function setShareBusy(busy) {
 
 $('model-btn').addEventListener('click', () => {
   const cur = current();
+  if (!cur) {
+    $('sm-share-revoke').hidden = true;
+    shareStatusReq = null;
+    return;
+  }
   const same = Boolean(
-    cur && shareFor && shareFor.agent === cur.agent.name && shareFor.session === cur.session.key,
+    shareFor && shareFor.agent === cur.agent.name && shareFor.session === cur.session.key,
   );
   if (!same && shareReqId === null) setShareStatus('');
+  if (!same) $('sm-share-revoke').hidden = true;
+  const id = String(++cmdSeq);
+  shareStatusReq = { id, agent: cur.agent.name, session: cur.session.key };
+  if (!send({ t: 'share_status', id, agent: cur.agent.name, session: cur.session.key })) {
+    $('sm-share-revoke').hidden = true;
+    shareStatusReq = null;
+  }
 });
+
+function onShareStatus(msg) {
+  if (!shareStatusReq || msg.id !== shareStatusReq.id) return;
+  const req = shareStatusReq;
+  shareStatusReq = null;
+  const cur = current();
+  if (!cur || cur.agent.name !== req.agent || cur.session.key !== req.session) return;
+  const active = msg.ok === true && msg.active === true;
+  $('sm-share-revoke').hidden = !active;
+  if (active && msg.expires_at) {
+    $('sm-share-revoke').title =
+      `Отозвать ссылку этой сессии (действует до ${new Date(msg.expires_at * 1000).toLocaleString()})`;
+  } else {
+    $('sm-share-revoke').title = 'Отозвать ссылку этой сессии';
+  }
+}
 
 $('sm-share').addEventListener('click', () => {
   const cur = current();
@@ -70,6 +99,7 @@ async function onShareLink(msg) {
   }
   const url = `${location.origin}/s/${msg.token}`;
   const copied = await copyToClipboard(url);
+  $('sm-share-revoke').hidden = false;
   const until = msg.expires_at ? new Date(msg.expires_at * 1000).toLocaleString() : '';
   if (copied) {
     setShareStatus(
@@ -89,5 +119,6 @@ function onShareRevoked(msg) {
     return;
   }
   shareFor = null;
+  $('sm-share-revoke').hidden = true;
   setShareStatus('Ссылки отозваны.');
 }

@@ -509,5 +509,7 @@ function onMessage(msg) {
     onShareLink(msg);
   } else if (msg.t === 'share_revoked') {
     onShareRevoked(msg);
+  } else if (msg.t === 'share_status') {
+    onShareStatus(msg);
   }
 }
