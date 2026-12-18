@@ -339,6 +339,19 @@ pub(crate) enum BrowserMsg {
         agent: String,
         audio: String,
     },
+    /// Собрать PDF одного сообщения через LaTeX на машине агента. Сервер только
+    /// передаёт исходный Markdown и возвращает готовый файл тому же браузеру.
+    ExportPdf {
+        id: String,
+        agent: String,
+        text: String,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        role: String,
+        #[serde(default)]
+        when: String,
+    },
     /// Сохранить вложение в каталог сессии `session`: файл `name` размером
     /// `size` байт идёт частями — `AttachChunk`, пока не придёт `AttachEnd`.
     /// Сохраняет агент на машине сессии, а панель получает обратно
@@ -2543,6 +2556,44 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 &agent,
                 cmd.clone(),
                 ServerMsg::Transcribe { id: cmd, audio },
+            );
+        }
+        BrowserMsg::ExportPdf {
+            id,
+            agent,
+            text,
+            title,
+            role,
+            when,
+        } => {
+            if text.trim().is_empty() {
+                reply(&inner, browser, &id, "пустое сообщение");
+                return;
+            }
+            if text.len() > MAX_TEXT {
+                reply(
+                    &inner,
+                    browser,
+                    &id,
+                    &format!("сообщение длиннее {} МБ", MAX_TEXT >> 20),
+                );
+                return;
+            }
+            let cmd = format!("{browser}:{}", inner.id());
+            let role = if role == "user" { "user" } else { "assistant" };
+            command(
+                &mut inner,
+                browser,
+                id,
+                &agent,
+                cmd.clone(),
+                ServerMsg::ExportPdf {
+                    id: cmd,
+                    text,
+                    title: truncate(title, 200),
+                    role: role.to_owned(),
+                    when: truncate(when, 100),
+                },
             );
         }
         BrowserMsg::AttachBegin {

@@ -136,6 +136,7 @@ pub(crate) const SCRIPTS: &[(&str, &str)] = &[
         "/app.favorites.js",
         include_str!("../static/app.favorites.js"),
     ),
+    ("/app.export.js", include_str!("../static/app.export.js")),
     ("/app.schedule.js", include_str!("../static/app.schedule.js")),
     ("/app.paging.js", include_str!("../static/app.paging.js")),
     ("/app.prompts.js", include_str!("../static/app.prompts.js")),

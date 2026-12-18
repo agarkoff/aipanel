@@ -9,8 +9,8 @@ use std::{
 use aipanel_proto::{
     AgentMsg, PushSub, ServerMsg, IMAGE_MIMES, MAX_CLOSED_PROJECTS, MAX_COLLAPSED_SESSIONS,
     MAX_FAVORITES, MAX_FILE_BYTES, MAX_FILE_ENTRIES, MAX_IMAGE_BYTES, MAX_ITEM_ID,
-    MAX_MODEL_RECENTS, MAX_PINS, MAX_PUSH_SUBS, MAX_SCHEDULES, MAX_SCREENS, MAX_SCREEN_BYTES,
-    MAX_SEARCH_HITS, MAX_SEARCH_TEXT, MAX_TERMINAL_CHUNK,
+    MAX_MODEL_RECENTS, MAX_PDF_BYTES, MAX_PINS, MAX_PUSH_SUBS, MAX_SCHEDULES, MAX_SCREENS,
+    MAX_SCREEN_BYTES, MAX_SEARCH_HITS, MAX_SEARCH_TEXT, MAX_TERMINAL_CHUNK,
 };
 use axum::{
     extract::ws::{Message, WebSocket, WebSocketUpgrade},
@@ -1326,6 +1326,44 @@ pub(crate) fn on_agent_msg(
                     let text = truncate(text, MAX_TRANSCRIPT);
                     let _ = b.tx.try_send(
                         json!({ "t": "transcript", "id": p.id, "text": text, "error": error })
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        AgentMsg::Pdf { id, data, error } => {
+            // PDF — только тому браузеру, который попросил экспорт, и только от
+            // того агента, которому задание отправлено.
+            let allowed = inner
+                .pending
+                .get(&id)
+                .is_some_and(|p| p.owner == owner && p.agent == agent);
+            if !allowed {
+                return None;
+            }
+            if let Some(p) = inner.pending.remove(&id) {
+                let (data, error) = match error {
+                    Some(e) => (String::new(), Some(truncate(e, 1000))),
+                    None => match aipanel_proto::b64::decode(&data) {
+                        Some(bytes)
+                            if bytes.len() as u64 <= MAX_PDF_BYTES
+                                && bytes.starts_with(b"%PDF-") =>
+                        {
+                            (data, None)
+                        }
+                        Some(_) => (
+                            String::new(),
+                            Some("агент прислал повреждённый или слишком большой PDF".into()),
+                        ),
+                        None => (
+                            String::new(),
+                            Some("агент прислал повреждённые данные PDF".into()),
+                        ),
+                    },
+                };
+                if let Some(b) = inner.browsers.get(&p.browser) {
+                    let _ = b.tx.try_send(
+                        json!({ "t": "export_pdf", "id": p.id, "data": data, "error": error })
                             .to_string(),
                     );
                 }

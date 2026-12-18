@@ -1202,6 +1202,16 @@ pub enum AgentMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// Ответ на `ExportPdf`: готовый PDF в base64 или причина, почему его
+    /// собрать не удалось. Собирает агент на своей машине: сервер только
+    /// передаёт задание и файл, а LaTeX нужен на машине с агентом.
+    Pdf {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        data: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// Один экран машины агента на запрос `ServerMsg::Screens`. Снимков приходит
     /// столько, сколько экранов: каждый отдельным сообщением, чтобы не упереться
     /// в предел размера сообщения WebSocket.
@@ -1309,6 +1319,11 @@ pub const MAX_SCHEDULE_TOTAL: usize = 200;
 /// вырастает на треть (10 МБ → 13,4 МБ) и должна поместиться в сообщение
 /// WebSocket агента (16 МБ, `ws_agent`).
 pub const MAX_IMAGE_BYTES: u64 = 10 << 20;
+
+/// Наибольший размер PDF одного сообщения, который агент отдаёт на экспорт.
+/// В base64 он вырастает на треть (4 МБ → 5,3 МБ) и должен поместиться в
+/// сообщение WebSocket браузера (8 МБ, `ws_browser`).
+pub const MAX_PDF_BYTES: u64 = 4 << 20;
 
 /// Наибольшая длина записи для распознавания (`ServerMsg::Transcribe`). В base64
 /// она вырастает на треть — до 1,6 МБ, — поэтому сообщение от браузера сервер
@@ -2574,6 +2589,20 @@ pub enum ServerMsg {
     Transcribe {
         id: String,
         audio: String,
+    },
+    /// Собрать PDF одного сообщения через LaTeX на машине агента. `text` —
+    /// исходный Markdown сообщения, `title` — название сессии для шапки,
+    /// `role` — `user` или `assistant`, `when` — уже отформатированное время.
+    /// Ответ — `AgentMsg::Pdf` с готовым файлом в base64.
+    ExportPdf {
+        id: String,
+        text: String,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        role: String,
+        #[serde(default)]
+        when: String,
     },
     /// Прислать модели, доступные сессии `session` (opencode или Codex).
     Models {

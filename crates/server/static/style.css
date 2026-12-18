@@ -3766,6 +3766,22 @@ a.git-hash:hover { color: var(--accent); }
 }
 .copy-text:hover { color: var(--text); }
 .copy-text.copied { color: var(--idle); }
+/* Экспорт сообщения в PDF: та же строка действий, что копирование и звезда. */
+.export-pdf {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.export-pdf:hover { color: var(--text); }
+.export-pdf:disabled { opacity: .45; cursor: default; }
 /* Звезда избранного у сообщения: контур, а в избранном — залитая жёлтым. */
 .fav {
   flex: none;

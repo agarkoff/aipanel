@@ -378,6 +378,8 @@ function onMessage(msg) {
     }
   } else if (msg.t === 'search') {
     onSearchResult(msg);
+  } else if (msg.t === 'export_pdf') {
+    onExportPdf(msg);
   } else if (msg.t === 'tool_models') {
     const key = launchModelAsks.get(msg.id);
     if (!key) return;
@@ -440,7 +442,8 @@ function onMessage(msg) {
     onUsages(msg);
   } else if (msg.t === 'result') {
     if (onPushResult(msg)) return;
-    if (launchId && msg.id === launchId) onLaunchResult(msg);
+    if (exportWaits.has(msg.id)) onExportPdf({ id: msg.id, error: msg.error || 'агент не ответил' });
+    else if (launchId && msg.id === launchId) onLaunchResult(msg);
     else if (handoffId && msg.id === handoffId) onHandoffResult(msg);
     else if (spawnId && msg.id === spawnId) onSpawnResult(msg);
     else if (cancelQueuedId && msg.id === cancelQueuedId) onCancelQueuedResult(msg);

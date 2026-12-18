@@ -23,6 +23,7 @@ mod install;
 mod launch;
 mod liststate;
 mod opencode;
+mod pdf;
 mod perm;
 mod platform;
 mod procs;
@@ -1697,6 +1698,35 @@ impl Agent {
                         }
                     };
                     let _ = me.out.send(msg);
+                });
+            }
+            ServerMsg::ExportPdf {
+                id,
+                text,
+                title,
+                role,
+                when,
+            } => {
+                // pdflatex — отдельный процесс на секунды, иногда десятки:
+                // остальные команды панели и лента ждать его не должны.
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let msg = match pdf::export(&text, &title, &role, &when).await {
+                        Ok(bytes) => AgentMsg::Pdf {
+                            id,
+                            data: aipanel_proto::b64::encode(&bytes),
+                            error: None,
+                        },
+                        Err(e) => {
+                            util::log(&format!("pdf: {e}"));
+                            AgentMsg::Pdf {
+                                id,
+                                data: String::new(),
+                                error: Some(e),
+                            }
+                        }
+                    };
+                    let _ = out.send(msg);
                 });
             }
             ServerMsg::ShareSet {

@@ -289,6 +289,15 @@ const stub = `
       } else if (msg.t === 'favorites') {
         window.__favAsked += 1;
         setTimeout(() => this.emit({ t: 'favorites', agent: msg.agent, session: msg.session, items: window.__favs }), 0);
+      } else if (msg.t === 'export_pdf') {
+        (window.__exports = window.__exports || []).push(msg);
+        if (window.__exportError) {
+          setTimeout(() => this.emit({ t: 'result', id: msg.id, ok: false, error: window.__exportError }), 0);
+        } else {
+          setTimeout(() => this.emit({
+            t: 'export_pdf', id: msg.id, data: btoa('%PDF-1.4 test'), error: null,
+          }), 0);
+        }
       } else if (msg.t === 'push_subscribe' || msg.t === 'push_unsubscribe') {
         // Подписка на push-уведомления: сервер её принимает или отвечает ошибкой.
         (window.__push = window.__push || []).push(msg);
@@ -650,6 +659,70 @@ try {
   check('после копирования значок сменяется галочкой', copied.during.paths === 1 && copied.during.copied, copied);
   check('галочка возвращается к значку копирования', copied.after.paths === 2 && !copied.after.copied, copied);
   check('при копировании текст внизу панели не появляется', copied.during.hint === copied.before, copied);
+
+  // Экспорт сообщения в PDF: кнопка рядом со звездой и копированием, запрос
+  // уходит агенту с исходным Markdown, а ответ скачивается файлом.
+  const exportUi = await evaluate(`(async () => {
+    const texts = [...document.querySelectorAll('#feed .item.text')];
+    const first = texts[0];
+    const btn = first.querySelector('.foot .export-pdf');
+    const fav = first.querySelector('.foot .fav');
+    const copy = first.querySelector('.foot .copy-text');
+    const btnBox = btn.getBoundingClientRect();
+    const favBox = fav.getBoundingClientRect();
+    const copyBox = copy.getBoundingClientRect();
+    let clicked = null;
+    let blobType = '';
+    let blobSize = 0;
+    const realClick = HTMLAnchorElement.prototype.click;
+    const realCreate = URL.createObjectURL;
+    const realRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = (blob) => { blobType = blob.type; blobSize = blob.size; return 'blob:test'; };
+    URL.revokeObjectURL = () => {};
+    HTMLAnchorElement.prototype.click = function () { clicked = { href: this.href, download: this.download }; };
+    window.__exports = [];
+    btn.click();
+    await new Promise((r) => setTimeout(r, 120));
+    const req = window.__exports && window.__exports[0];
+    const result = {
+      items: texts.length,
+      withButton: texts.filter((n) => n.querySelector('.foot .export-pdf')).length,
+      label: btn.getAttribute('aria-label'),
+      iconPaths: btn.querySelectorAll('svg path').length,
+      between: favBox.right <= btnBox.left + 1 && btnBox.right <= copyBox.left + 1,
+      sameRow: Math.abs(btnBox.top - copyBox.top) < 3,
+      request: req && {
+        t: req.t,
+        agent: req.agent,
+        title: req.title,
+        role: req.role,
+        when: req.when,
+        starts: String(req.text || '').startsWith('Первый вопрос'),
+      },
+      clicked,
+      blobType,
+      blobSize,
+      disabledAfter: btn.disabled,
+      hint: document.getElementById('hint').textContent,
+    };
+    HTMLAnchorElement.prototype.click = realClick;
+    URL.createObjectURL = realCreate;
+    URL.revokeObjectURL = realRevoke;
+    return result;
+  })()`);
+  check('экспорт в PDF есть у каждого сообщения, между звездой и копированием',
+    exportUi.items > 0 && exportUi.withButton === exportUi.items && exportUi.between && exportUi.sameRow, exportUi);
+  check('у кнопки экспорта есть подпись и иконка',
+    exportUi.label === 'Экспортировать сообщение в PDF' && exportUi.iconPaths === 4, exportUi);
+  check('экспорт отправляет сообщение агенту с подписью сессии и роли',
+    exportUi.request && exportUi.request.t === 'export_pdf' && exportUi.request.agent === 'ui-test' &&
+      exportUi.request.title === 'Тест ленты' && exportUi.request.role === 'user' &&
+      exportUi.request.starts && Boolean(exportUi.request.when), exportUi);
+  check('PDF скачивается файлом и кнопка снова доступна',
+    exportUi.clicked && exportUi.clicked.href === 'blob:test' &&
+      exportUi.clicked.download.endsWith('.pdf') && exportUi.clicked.download.includes('Тест ленты') &&
+      exportUi.blobType === 'application/pdf' && exportUi.blobSize > 0 && !exportUi.disabledAfter, exportUi);
+  check('после экспорта панель сообщает, что PDF сохранён', exportUi.hint === 'PDF сохранён.', exportUi);
 
   // ------------------------------------------------------------ избранное
   // Список хранит агент, а не браузер: панель спрашивает его при открытии

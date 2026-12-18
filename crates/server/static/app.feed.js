@@ -998,7 +998,10 @@ function buildItem(item, call, opts = {}) {
     if (!opts.sub && item.kind === 'text' && (item.role === 'user' || item.role === 'assistant')) {
       actions.append(favoriteButton(item));
     }
-    if (item.text) actions.append(copyTextButton(item.text));
+    if (item.text) {
+      if (item.kind === 'text') actions.append(exportButton(item));
+      actions.append(copyTextButton(item.text));
+    }
     if (actions.childElementCount) foot.append(actions);
     node.append(foot);
   }

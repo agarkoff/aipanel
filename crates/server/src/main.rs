@@ -4652,6 +4652,104 @@ mod tests {
         );
     }
 
+    /// PDF на экспорт — ответ на команду одного браузера: чужой агент его не
+    /// пересылает, а мусор вместо PDF не принимается.
+    #[test]
+    fn pdf_reaches_only_the_browser_that_asked() {
+        let (tx, mut rx) = mpsc::channel::<String>(4);
+        let mut inner = Inner::default();
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.pending.insert(
+            "srv:9".into(),
+            Pending {
+                browser: 1,
+                id: "e".into(),
+                owner: "alice".into(),
+                agent: "pc".into(),
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+            login_delay: Duration::ZERO,
+        };
+
+        on_agent_msg(
+            &app,
+            "alice",
+            "laptop",
+            AgentMsg::Pdf {
+                id: "srv:9".into(),
+                data: aipanel_proto::b64::encode(b"%PDF-1.4 test"),
+                error: None,
+            },
+        );
+        assert!(rx.try_recv().is_err(), "PDF от другого агента не пересылается");
+        assert_eq!(app.lock().pending.len(), 1);
+
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Pdf {
+                id: "srv:9".into(),
+                data: aipanel_proto::b64::encode(b"not a pdf"),
+                error: None,
+            },
+        );
+        let sent = rx.try_recv().unwrap();
+        assert!(sent.contains("\"t\":\"export_pdf\""), "{sent}");
+        assert!(sent.contains("\"error\":\""), "{sent}");
+        assert!(app.lock().pending.is_empty());
+
+        inner = Inner::default();
+        let (tx, mut rx) = mpsc::channel::<String>(4);
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.pending.insert(
+            "srv:10".into(),
+            Pending {
+                browser: 1,
+                id: "e2".into(),
+                owner: "alice".into(),
+                agent: "pc".into(),
+            },
+        );
+        *app.lock() = inner;
+        on_agent_msg(
+            &app,
+            "alice",
+            "pc",
+            AgentMsg::Pdf {
+                id: "srv:10".into(),
+                data: aipanel_proto::b64::encode(b"%PDF-1.4 test"),
+                error: None,
+            },
+        );
+        let sent = rx.try_recv().unwrap();
+        assert!(sent.contains("\"t\":\"export_pdf\""), "{sent}");
+        assert!(sent.contains("\"id\":\"e2\""), "{sent}");
+        assert!(sent.contains("\"error\":null"), "{sent}");
+        assert!(app.lock().pending.is_empty());
+    }
+
     /// Путь сохранённого вложения — ответ на команду одного браузера: другой
     /// агент его не пересылает и ожидание не снимает. Иначе путь от чужого
     /// файла встал бы в поле ввода другого человека.
