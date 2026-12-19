@@ -183,6 +183,9 @@ fn build_tex(text: &str, title: &str, role: &str, when: &str) -> Result<String, 
 \\usepackage[T2A]{{fontenc}}\n\
 \\usepackage[utf8]{{inputenc}}\n\
 \\usepackage[russian]{{babel}}\n\
+\\IfFileExists{{lmodern.sty}}{{\\usepackage{{lmodern}}}}{{}}\n\
+\\IfFileExists{{paratype.sty}}{{\\usepackage{{paratype}}}}{{}}\n\
+\\IfFileExists{{microtype.sty}}{{\\usepackage{{microtype}}}}{{}}\n\
 \\usepackage[margin=2cm]{{geometry}}\n\
 \\usepackage{{xcolor}}\n\
 \\usepackage{{amsmath,amssymb}}\n\
