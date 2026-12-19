@@ -91,6 +91,62 @@ pub(crate) fn safe_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// Ставит агента на новое соединение, сохраняя последнее известное состояние:
+/// сессии, лимиты, закрепы, свёрнутые проекты и панели. Свежее придёт от агента
+/// сразу после `Hello`; если очистить поля здесь, на каждом переподключении
+/// свёрнутые проекты на миг раскрывались бы, а открытые панели закрывались.
+fn attach_agent(
+    inner: &mut crate::Inner,
+    key: (String, String),
+    conn: u64,
+    tx: mpsc::Sender<ServerMsg>,
+    os: String,
+    version: String,
+    tools: Option<Vec<String>>,
+) {
+    let (sessions, limits, pins, closed, collapsed, files, git, terminal) =
+        match inner.agents.remove(&key) {
+            Some(a) => (
+                a.sessions,
+                a.limits,
+                a.pins,
+                a.closed,
+                a.collapsed,
+                a.files,
+                a.git,
+                a.terminal,
+            ),
+            None => (
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                aipanel_proto::FilesState::default(),
+                aipanel_proto::GitState::default(),
+                aipanel_proto::TerminalState::default(),
+            ),
+        };
+    inner.agents.insert(
+        key,
+        AgentEntry {
+            conn,
+            tx: Some(tx),
+            os,
+            version,
+            tools,
+            sessions,
+            limits,
+            pins,
+            closed,
+            collapsed,
+            files,
+            git,
+            terminal,
+        },
+    );
+}
+
 pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
 
@@ -150,29 +206,7 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
             let _ = tx.try_send(ServerMsg::WatchSub { session, sub });
         }
         let restored = watched.len();
-        let (sessions, limits) = inner
-            .agents
-            .remove(&key)
-            .map(|a| (a.sessions, a.limits))
-            .unwrap_or_default();
-        inner.agents.insert(
-            key.clone(),
-            AgentEntry {
-                conn,
-                tx: Some(tx),
-                os,
-                version,
-                tools,
-                sessions,
-                limits,
-                pins: Vec::new(),
-                closed: Vec::new(),
-                collapsed: Vec::new(),
-                files: aipanel_proto::FilesState::default(),
-                git: aipanel_proto::GitState::default(),
-                terminal: aipanel_proto::TerminalState::default(),
-            },
-        );
+        attach_agent(&mut inner, key.clone(), conn, tx, os, version, tools);
         // Отзывы, сделанные, пока агент был не в сети, доставляем сразу.
         let removals: Vec<String> = inner
             .share_removals
@@ -1421,4 +1455,41 @@ pub(crate) fn on_agent_msg(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aipanel_proto::{FilesState, GitState, TerminalState};
+
+    #[test]
+    fn reconnect_keeps_known_list_and_panel_state() {
+        let mut inner = crate::Inner::default();
+        let key = ("alice".to_string(), "pc".to_string());
+        inner.agents.insert(
+            key.clone(),
+            AgentEntry {
+                conn: 1,
+                tx: None,
+                os: "windows".into(),
+                version: "25.58".into(),
+                tools: None,
+                sessions: Vec::new(),
+                limits: Vec::new(),
+                pins: vec!["claude:a".into()],
+                closed: vec!["dir:c:\\api".into()],
+                collapsed: vec!["claude:p".into()],
+                files: FilesState::default(),
+                git: GitState::default(),
+                terminal: TerminalState::default(),
+            },
+        );
+        let (tx, _rx) = mpsc::channel(4);
+        attach_agent(&mut inner, key.clone(), 2, tx, "windows".into(), "25.58".into(), None);
+        let a = &inner.agents[&key];
+        assert_eq!(a.conn, 2);
+        assert_eq!(a.pins, ["claude:a"]);
+        assert_eq!(a.closed, ["dir:c:\\api"]);
+        assert_eq!(a.collapsed, ["claude:p"]);
+    }
 }
