@@ -177,7 +177,9 @@ struct Feed {
 impl Feed {
     fn item_hash(item: &Item) -> u64 {
         let mut h = DefaultHasher::new();
-        (&item.kind, &item.text, &item.tool, &item.sub).hash(&mut h);
+        // Место в ленте тоже часть элемента: если опрос узнал `after` позже,
+        // панель должна получить обновление и переставить уже показанную часть.
+        (&item.kind, &item.text, &item.tool, &item.sub, &item.after).hash(&mut h);
         h.finish()
     }
 
@@ -2864,6 +2866,27 @@ mod tests {
         link_after(&mut items);
         let got: Vec<_> = items.iter().map(|i| i.after.as_deref()).collect();
         assert_eq!(got, [None, Some("m:0"), Some("m:reasoning:0")]);
+    }
+
+    /// Опрос узнал место уже показанной части позже потока: смена `after`
+    /// должна дойти до панели, даже если текст не изменился.
+    #[test]
+    fn changed_when_place_becomes_known() {
+        let mut feed = Feed::default();
+        let mut item = Item {
+            id: "m:reasoning:0".into(),
+            ts: 0,
+            role: "assistant".into(),
+            kind: "thinking".into(),
+            text: "итог".into(),
+            tool: None,
+            sub: None,
+            after: None,
+        };
+        assert!(feed.changed(&item));
+        item.after = Some("m:0".into());
+        assert!(feed.changed(&item));
+        assert!(!feed.changed(&item));
     }
 
     #[test]

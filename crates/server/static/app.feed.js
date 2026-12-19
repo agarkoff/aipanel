@@ -1149,6 +1149,18 @@ function placeAt(item, node, target, known) {
   else target.append(node);
 }
 
+// Уже показанный элемент мог остаться не на месте: поток дописал часть в конец,
+// когда места ещё не знал, а опрос потом назвал предыдущий элемент (`after`).
+// Тогда переставляем существующий узел, а не оставляем его после ответа.
+function placeExisting(item, node, target, known) {
+  if (!item.after) return;
+  const prev = known.get(item.after);
+  if (!prev || prev === node || prev.parentNode !== target) return;
+  let next = prev.nextElementSibling;
+  while (next && !next.classList.contains('item')) next = next.nextElementSibling;
+  if (next !== node) prev.after(node);
+}
+
 // Один элемент ленты. `target` — куда его поставить: сама лента для обычных
 // обновлений или фрагмент перед ней, когда догружаются ранние сообщения.
 function placeItem(item, target) {
@@ -1168,6 +1180,7 @@ function placeItem(item, target) {
     renderMarkdown.keepOpenImages(old, node);
     if (refillItem(old, node)) placed = old;
     else old.replaceWith(node);
+    placeExisting(item, placed, target, nodes);
   } else {
     placeAt(item, node, target, nodes);
   }
@@ -1513,6 +1526,7 @@ function applyHistory(msg) {
   }
   const drop = [...(msg.drop || []), ...(quiet || [])];
   for (const id of drop) cacheDrop('', id);
+  const feed = $('feed');
   // Что перерисовывать: в тихом обновлении неизменившиеся элементы не трогаем —
   // сама перерисовка и есть то моргание, которого быть не должно.
   const render = [];
@@ -1521,10 +1535,13 @@ function applyHistory(msg) {
     cachePut('', item);
     // Отправленное из панели уже в ленте: очередь больше не нужна.
     if (rememberRequest(item)) consumeSentRequest(item.text);
-    if (quiet && prev && nodes.has(item.id) && JSON.stringify(prev) === JSON.stringify(item)) continue;
+    if (quiet && prev && nodes.has(item.id) && JSON.stringify(prev) === JSON.stringify(item)) {
+      // Текст не изменился, но место в ленте могло стать известно позже.
+      placeExisting(item, nodes.get(item.id), feed, nodes);
+      continue;
+    }
     render.push(item);
   }
-  const feed = $('feed');
   // Лента следует за концом, только пока человек у низа: «рядом с ним» не в
   // счёт — перечитывающего последние строки новый кусок ответа не двигает.
   const stick = Date.now() > scrollHoldUntil && !feedRestore && followEnd;

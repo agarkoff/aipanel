@@ -2785,6 +2785,26 @@ try {
     late.ids.join() === 'l:0,l:reasoning:0,l:text:0', late);
   check('место части неизвестно — она дописана в конец', late.tail === 'l:lost', late);
 
+  // Часть уже показана в конце (поток успел раньше, чем опрос узнал место), а
+  // потом пришёл `after`: существующий узел переезжает на место, а не остаётся
+  // после ответа до перезагрузки страницы.
+  const moved = await evaluate(`(() => {
+    const item = (id, kind, extra) => ({ id, ts: 0, role: 'assistant', kind, text: id, ...extra });
+    const question = { id: 'mv:q', ts: 0, role: 'user', kind: 'text', text: 'вопрос' };
+    applyHistory({ reset: true, items: [question, item('mv:a', 'text'), item('mv:r', 'thinking')] });
+    applyHistory({ reset: true, items: [
+      question,
+      item('mv:r', 'thinking', { after: 'mv:q' }),
+      item('mv:a', 'text', { after: 'mv:r' }),
+    ] });
+    const ids = [...document.querySelectorAll('#feed .item')]
+      .map((n) => n.dataset.id).filter((id) => id.startsWith('mv:'));
+    applyHistory({ items: [], drop: ['mv:q', 'mv:a', 'mv:r'] });
+    return ids;
+  })()`);
+  check('часть, уже показанная в конце, переезжает на место по after',
+    moved.join() === 'mv:q,mv:r,mv:a', moved);
+
   // Дописанный кусок открытого вызова инструмента: строка следует за текстом,
   // подсветка строится заново (старая была бы от прежних аргументов).
   const refillHl = await evaluate(`(() => {
