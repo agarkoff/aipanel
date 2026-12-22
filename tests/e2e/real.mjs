@@ -291,12 +291,6 @@ const freePort = () =>
   });
 
 const failures = [];
-// Экспорт в PDF собирает pdflatex на машине агента: без него проверку не делаем.
-let hasLatex = false;
-try {
-  execFileSync('pdflatex', ['--version'], { stdio: 'ignore' });
-  hasLatex = true;
-} catch {}
 function check(name, ok, details) {
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}${ok || details === undefined ? '' : ` — ${JSON.stringify(details)}`}`);
   if (!ok) failures.push(name);
@@ -682,45 +676,44 @@ enabled = false
   );
 
   // Экспорт в PDF: браузер просит у агента PDF сообщения, агент собирает
-  // LaTeX через pdflatex и возвращает готовый файл, панель скачивает его.
-  if (hasLatex) {
-    const exported = await evaluate(`(async () => {
-      const btn = document.querySelector('#feed .item.text .foot .export-pdf');
-      if (!btn) return { missing: true };
-      let clicked = null;
-      let blobType = '';
-      let blobSize = 0;
-      const realClick = HTMLAnchorElement.prototype.click;
-      const realCreate = URL.createObjectURL;
-      const realRevoke = URL.revokeObjectURL;
-      URL.createObjectURL = (blob) => { blobType = blob.type; blobSize = blob.size; return 'blob:e2e'; };
-      URL.revokeObjectURL = () => {};
-      HTMLAnchorElement.prototype.click = function () { clicked = { href: this.href, download: this.download }; };
-      btn.click();
-      const start = Date.now();
-      while (!clicked && !document.getElementById('hint').classList.contains('error') && Date.now() - start < 40000) {
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      const result = {
-        clicked,
-        blobType,
-        blobSize,
-        hint: document.getElementById('hint').textContent,
-        disabled: btn.disabled,
-      };
-      HTMLAnchorElement.prototype.click = realClick;
-      URL.createObjectURL = realCreate;
-      URL.revokeObjectURL = realRevoke;
-      return result;
-    })()`);
-    check(
-      'экспорт в PDF: агент собрал LaTeX и отдал файл',
-      exported.clicked && exported.clicked.href === 'blob:e2e' &&
-        exported.clicked.download.endsWith('.pdf') && exported.blobType === 'application/pdf' &&
-        exported.blobSize > 1000 && !exported.disabled,
-      exported,
-    );
-  }
+  // LaTeX через pdflatex (или запасной HTML→PDF через браузер, если LaTeX
+  // нет) и возвращает готовый файл, панель скачивает его.
+  const exported = await evaluate(`(async () => {
+    const btn = document.querySelector('#feed .item.text .foot .export-pdf');
+    if (!btn) return { missing: true };
+    let clicked = null;
+    let blobType = '';
+    let blobSize = 0;
+    const realClick = HTMLAnchorElement.prototype.click;
+    const realCreate = URL.createObjectURL;
+    const realRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = (blob) => { blobType = blob.type; blobSize = blob.size; return 'blob:e2e'; };
+    URL.revokeObjectURL = () => {};
+    HTMLAnchorElement.prototype.click = function () { clicked = { href: this.href, download: this.download }; };
+    btn.click();
+    const start = Date.now();
+    while (!clicked && !document.getElementById('hint').classList.contains('error') && Date.now() - start < 40000) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const result = {
+      clicked,
+      blobType,
+      blobSize,
+      hint: document.getElementById('hint').textContent,
+      disabled: btn.disabled,
+    };
+    HTMLAnchorElement.prototype.click = realClick;
+    URL.createObjectURL = realCreate;
+    URL.revokeObjectURL = realRevoke;
+    return result;
+  })()`);
+  check(
+    'экспорт в PDF: агент собрал PDF и отдал файл',
+    exported.clicked && exported.clicked.href === 'blob:e2e' &&
+      exported.clicked.download.endsWith('.pdf') && exported.blobType === 'application/pdf' &&
+      exported.blobSize > 1000 && !exported.disabled,
+    exported,
+  );
 
   // Состояние списка: свёрнутый проект и закреплённая сессия живут у агента
   // (list.json), а не в браузере — поэтому одинаковы на всех устройствах.

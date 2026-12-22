@@ -1,12 +1,14 @@
-//! Экспорт сообщения в PDF через LaTeX.
+//! Экспорт сообщения в PDF.
 //!
-//! Markdown сообщения превращается в полноценный LaTeX-документ (кириллица
-//! через T2A/babel, формулы сохраняются как LaTeX), а собирает его `pdflatex`
-//! на машине агента: там и памяти больше, и LaTeX обычно уже установлен
-//! (MiKTeX/TeX Live). Готовый файл возвращается панели в base64.
+//! Markdown сообщения превращается в LaTeX-документ (кириллица через
+//! T2A/babel, формулы сохраняются как LaTeX), а собирает его `pdflatex` на
+//! машине агента: там и памяти больше, и LaTeX обычно уже установлен
+//! (MiKTeX/TeX Live). Если `pdflatex` нет или он не справился, тот же Markdown
+//! собирается через установленный Chrome/Edge/Chromium в headless-режиме —
+//! запасной способ без LaTeX. Готовый файл возвращается панели в base64.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -17,15 +19,81 @@ use tokio::process::Command;
 /// Сколько ждём pdflatex: обычный документ собирается меньше секунды, но
 /// первый запуск на новой машине может генерировать шрифты.
 const LATEX_TIMEOUT: Duration = Duration::from_secs(45);
+/// Сколько ждём браузер в запасном способе.
+const HTML_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// Отрендеренный Markdown для запасного HTML→PDF — тот же, что в ленте.
+const MD_JS: &str = include_str!("../../server/static/md.js");
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Собирает PDF сообщения. `title` — название сессии, `role` — `user` или
 /// `assistant`, `when` — уже отформатированное время сообщения.
 pub async fn export(text: &str, title: &str, role: &str, when: &str) -> Result<Vec<u8>, String> {
-    let tex = build_tex(text, title, role, when)?;
-    let program = find_pdflatex()
-        .ok_or_else(|| "LaTeX не найден: установите MiKTeX или TeX Live (нужен pdflatex)".to_owned())?;
+    export_with(
+        text,
+        title,
+        role,
+        when,
+        find_pdflatex(),
+        find_browser(),
+    )
+    .await
+}
+
+async fn export_with(
+    text: &str,
+    title: &str,
+    role: &str,
+    when: &str,
+    pdflatex: Option<PathBuf>,
+    browser: Option<PathBuf>,
+) -> Result<Vec<u8>, String> {
+    let mut latex_error = None;
+    if let Some(program) = pdflatex {
+        let result = match build_tex(text, title, role, when) {
+            Ok(tex) => export_latex(&program, &tex).await,
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) => {
+                crate::util::log(&format!(
+                    "pdf: LaTeX не собрал PDF ({e}), пробую запасной способ через браузер"
+                ));
+                latex_error = Some(e);
+            }
+        }
+    } else {
+        crate::util::log("pdf: pdflatex не найден, собираю PDF через браузер");
+    }
+
+    if let Some(program) = browser {
+        match export_html(&program, text, title, role, when).await {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) => {
+                let message = match latex_error {
+                    Some(le) => {
+                        format!("LaTeX не собрал PDF: {le}; запасной способ через браузер тоже не сработал: {e}")
+                    }
+                    None => format!(
+                        "LaTeX не найден, а запасной способ через браузер не сработал: {e}"
+                    ),
+                };
+                return Err(message);
+            }
+        }
+    }
+
+    Err(match latex_error {
+        Some(le) => format!(
+            "LaTeX не собрал PDF: {le}; браузер для запасного способа (Chrome/Edge/Chromium) не найден"
+        ),
+        None => "PDF не собран: не найден ни LaTeX (pdflatex), ни браузер для запасного способа (Chrome/Edge/Chromium). Установите MiKTeX/TeX Live или браузер.".to_owned(),
+    })
+}
+
+async fn export_latex(program: &Path, tex: &str) -> Result<Vec<u8>, String> {
     let dir = temp_dir();
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("не удалось создать временный каталог для LaTeX: {e}"))?;
@@ -34,7 +102,7 @@ pub async fn export(text: &str, title: &str, role: &str, when: &str) -> Result<V
     std::fs::write(&tex_path, tex.as_bytes())
         .map_err(|e| format!("не удалось записать файл LaTeX: {e}"))?;
 
-    let mut cmd = Command::new(&program);
+    let mut cmd = Command::new(program);
     cmd.arg("-interaction=nonstopmode")
         .arg("-halt-on-error")
         .arg("-disable-installer")
@@ -57,7 +125,7 @@ pub async fn export(text: &str, title: &str, role: &str, when: &str) -> Result<V
         .map_err(|_| "LaTeX не ответил за 45 секунд".to_owned())?
         .map_err(|e| format!("не удалось запустить pdflatex: {e}"))?;
     if !output.status.success() {
-        return Err(format!("LaTeX не собрал PDF: {}", latex_error(&output)));
+        return Err(latex_error(&output));
     }
     let pdf = dir.join("message.pdf");
     let bytes = std::fs::read(&pdf).map_err(|e| format!("LaTeX не оставил PDF: {e}"))?;
@@ -65,6 +133,76 @@ pub async fn export(text: &str, title: &str, role: &str, when: &str) -> Result<V
         return Err("LaTeX вернул не PDF".into());
     }
     Ok(bytes)
+}
+
+async fn export_html(
+    browser: &Path,
+    text: &str,
+    title: &str,
+    role: &str,
+    when: &str,
+) -> Result<Vec<u8>, String> {
+    let html = build_html(text, title, role, when);
+    let dir = temp_dir();
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("не удалось создать временный каталог для PDF: {e}"))?;
+    let _guard = TempDir(dir.clone());
+    let html_path = dir.join("message.html");
+    let pdf_path = dir.join("message.pdf");
+    let profile = dir.join("profile");
+    std::fs::create_dir_all(&profile)
+        .map_err(|e| format!("не удалось создать профиль браузера: {e}"))?;
+    std::fs::write(&html_path, html.as_bytes())
+        .map_err(|e| format!("не удалось записать HTML: {e}"))?;
+
+    let mut cmd = Command::new(browser);
+    cmd.arg("--headless=new")
+        .arg("--disable-gpu")
+        .arg("--no-first-run")
+        .arg("--no-default-browser-check")
+        .arg("--disable-extensions")
+        .arg("--disable-background-networking")
+        .arg("--disable-sync")
+        .arg("--disable-crash-reporter")
+        .arg("--no-pdf-header-footer")
+        .arg("--print-to-pdf-no-header")
+        .arg("--virtual-time-budget=5000")
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .arg(format!("--print-to-pdf={}", pdf_path.display()))
+        .arg(file_url(&html_path))
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(target_os = "linux")]
+    cmd.arg("--disable-dev-shm-usage").arg("--no-sandbox");
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = tokio::time::timeout(HTML_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| "браузер не ответил за 45 секунд".to_owned())?
+        .map_err(|e| format!("не удалось запустить браузер: {e}"))?;
+    // Движок мог успеть записать готовый PDF даже при ненулевом коде выхода
+    // (шумовые сообщения Chromium): если файл целый, отдаём его.
+    if let Ok(bytes) = std::fs::read(&pdf_path) {
+        if bytes.starts_with(b"%PDF-") {
+            return Ok(bytes);
+        }
+    }
+    let reason = output_tail(&output);
+    if output.status.success() {
+        Err(format!("браузер не оставил PDF{reason}"))
+    } else {
+        Err(format!(
+            "браузер завершился с кодом {}{reason}",
+            output.status.code().unwrap_or(-1)
+        ))
+    }
 }
 
 /// Временный каталог убирается при любом исходе, включая ошибку и таймаут.
@@ -130,6 +268,90 @@ fn find_pdflatex() -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Браузер для запасного HTML→PDF: по `PATH`, затем в обычных местах
+/// установки Chrome/Edge/Chromium.
+fn find_browser() -> Option<PathBuf> {
+    for name in ["google-chrome", "chrome", "chromium", "chromium-browser", "msedge"] {
+        if let Some(path) = crate::util::find_program(name) {
+            return Some(path);
+        }
+    }
+    let mut candidates = Vec::new();
+    #[cfg(windows)]
+    {
+        for env in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+            if let Some(base) = std::env::var_os(env) {
+                let base = PathBuf::from(base);
+                candidates.push(
+                    base.join("Google")
+                        .join("Chrome")
+                        .join("Application")
+                        .join("chrome.exe"),
+                );
+                candidates.push(
+                    base.join("Microsoft")
+                        .join("Edge")
+                        .join("Application")
+                        .join("msedge.exe"),
+                );
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from(
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ));
+        candidates.push(PathBuf::from(
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ));
+        candidates.push(PathBuf::from(
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ));
+    }
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+/// Адрес локального файла для headless-браузера.
+fn file_url(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let mut out = if raw.starts_with('/') {
+        String::from("file://")
+    } else {
+        String::from("file:///")
+    };
+    for byte in raw.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
+                out.push(char::from(byte));
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+fn output_tail(output: &std::process::Output) -> String {
+    let mut text = String::from_utf8_lossy(&output.stderr).into_owned();
+    if text.trim().is_empty() {
+        text = String::from_utf8_lossy(&output.stdout).into_owned();
+    }
+    let mut tail: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .rev()
+        .take(3)
+        .collect();
+    tail.reverse();
+    let message = truncate(&tail.join(" "), 400);
+    if message.is_empty() {
+        String::new()
+    } else {
+        format!(": {message}")
+    }
 }
 
 /// Последняя осмысленная ошибка LaTeX из stdout: строки после `!` или
@@ -206,6 +428,91 @@ fn build_tex(text: &str, title: &str, role: &str, when: &str) -> Result<String, 
 \\vspace{{0.7em}}\n\
 \n{body}\\end{{document}}\n"
     ))
+}
+
+/// HTML для запасного PDF без LaTeX: тот же Markdown рендерит штатный
+/// `md.js` из панели, а печатает его headless-браузер. Вёрстка простая,
+/// печатная: A4, заголовок сообщения и читаемые блоки кода и таблиц.
+fn build_html(text: &str, title: &str, role: &str, when: &str) -> String {
+    let who = if role == "user" { "Вопрос" } else { "Ответ" };
+    let title = html_escape(&truncate(title, 160));
+    let when = html_escape(&truncate(when, 80));
+    let payload = aipanel_proto::b64::encode(text.as_bytes());
+    format!(
+        r#"<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>{title}</title>
+<style>
+@page {{ size: A4; margin: 16mm 16mm 18mm; }}
+* {{ box-sizing: border-box; }}
+html {{ -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+body {{ margin: 0; font-family: "Segoe UI", "PT Sans", "DejaVu Sans", Arial, sans-serif;
+  font-size: 11pt; line-height: 1.45; color: #151515; overflow-wrap: break-word; }}
+.message-head {{ border-bottom: 1px solid #999; padding-bottom: 6px; margin-bottom: 12px; }}
+.message-meta {{ display: flex; justify-content: space-between; gap: 12px; font-size: 9pt; color: #666; }}
+.message-who {{ font-size: 16pt; font-weight: 700; margin-top: 4px; }}
+.message-body h1 {{ font-size: 18pt; margin: 14px 0 7px; }}
+.message-body h2 {{ font-size: 15pt; margin: 13px 0 6px; }}
+.message-body h3 {{ font-size: 13pt; margin: 12px 0 5px; }}
+.message-body h4, .message-body h5, .message-body h6 {{ font-size: 11.5pt; margin: 10px 0 4px; }}
+.message-body p {{ margin: 6px 0; }}
+.message-body pre {{ background: #f4f4f4; border: 1px solid #d0d0d0; border-radius: 3px;
+  padding: 7px 9px; white-space: pre-wrap; word-break: break-word;
+  font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 9pt; line-height: 1.35; }}
+.message-body code {{ font-family: Consolas, "DejaVu Sans Mono", monospace; background: #f4f4f4;
+  padding: 0 2px; font-size: 9.5pt; }}
+.message-body pre code {{ background: transparent; padding: 0; font-size: inherit; }}
+.message-body table {{ border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 10pt; }}
+.message-body th, .message-body td {{ border: 1px solid #c5c5c5; padding: 4px 6px;
+  text-align: left; vertical-align: top; }}
+.message-body th {{ background: #f0f0f0; }}
+.message-body blockquote {{ margin: 8px 0; padding: 2px 10px; border-left: 3px solid #b5b5b5; color: #444; }}
+.message-body a {{ color: #0b57d0; text-decoration: underline; }}
+.message-body img {{ max-width: 100%; }}
+.message-body hr {{ border: 0; border-top: 1px solid #bbb; margin: 12px 0; }}
+.message-body ul, .message-body ol {{ padding-left: 22px; margin: 6px 0; }}
+.message-body .table-wrap, .message-body .table-scroll {{ overflow: visible; }}
+.message-body .table-mode {{ display: none; }}
+.message-body input[type=checkbox] {{ margin-right: 4px; }}
+</style>
+</head>
+<body>
+<header class="message-head">
+<div class="message-meta"><span>AiPanel · {title}</span><span>{when}</span></div>
+<div class="message-who">{who}</div>
+</header>
+<main id="message" class="md message-body"></main>
+<script>{MD_JS}</script>
+<script>
+(function () {{
+  var raw = atob("{payload}");
+  var bytes = new Uint8Array(raw.length);
+  for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  var text = new TextDecoder("utf-8").decode(bytes);
+  document.getElementById("message").appendChild(renderMarkdown(text, {{}}));
+}})();
+</script>
+</body>
+</html>
+"#
+    )
+}
+
+fn html_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 fn markdown_to_latex(text: &str) -> Result<String, String> {
@@ -1387,20 +1694,78 @@ mod tests {
         assert!(tex.contains("\\guillemotleft{}"), "{tex}");
     }
 
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn html_has_header_and_escapes_metadata() {
+        let html = build_html("Привет, **мир**!", "Сессия <1>", "user", "22.12.2026");
+        assert!(html.contains("Вопрос"), "{html}");
+        assert!(html.contains("Сессия &lt;1&gt;"), "{html}");
+        assert!(html.contains("renderMarkdown"), "{html}");
+        assert!(
+            html.contains(&aipanel_proto::b64::encode("Привет, **мир**!".as_bytes())),
+            "в HTML нет полезной нагрузки"
+        );
+        assert!(!html.contains("<1>"), "заголовок не экранирован");
+    }
+
     #[test]
     fn export_builds_real_pdf_when_pdflatex_installed() {
         if find_pdflatex().is_none() {
             return;
         }
         let text = "## Проверка\n\nПривет, **мир**! № 1 — «цитата»… ~~старое~~ 😀 α β. Формула $E = mc^2$ и ссылка https://example.com/a_b?x=1&y=2#f, а также [пример](https://example.com/a_b?x=1&y=2#f).\n\n> цитата\n\n1. первый\n2. второй\n\n```rust\nfn main() { println!(\"hi\"); }\n```\n\n| A | B |\n|---|---:|\n| 1 | 2 |\n\n- пункт\n- второй\n\n- [x] сделано";
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let bytes = rt
+        let bytes = runtime()
             .block_on(export(text, "Сессия", "assistant", "18.12.2026, 12:00"))
             .unwrap();
         assert!(bytes.starts_with(b"%PDF-"), "не PDF: {:?}", &bytes[..bytes.len().min(8)]);
         assert!(bytes.len() > 1000);
+    }
+
+    #[test]
+    fn export_falls_back_to_html_without_latex() {
+        let Some(browser) = find_browser() else {
+            return;
+        };
+        let text = "## Проверка\n\nПривет, **мир**! № 1 — «цитата»… ~~старое~~ 😀 α β. Формула $E = mc^2$ и ссылка https://example.com/a_b?x=1&y=2#f, а также [пример](https://example.com/a_b?x=1&y=2#f).\n\n> цитата\n\n1. первый\n2. второй\n\n```rust\nfn main() { println!(\"hi\"); }\n```\n\n| A | B |\n|---|---:|\n| 1 | 2 |\n\n- пункт\n- второй\n\n- [x] сделано";
+        let bytes = runtime()
+            .block_on(export_with(
+                text,
+                "Сессия",
+                "assistant",
+                "18.12.2026, 12:00",
+                None,
+                Some(browser.clone()),
+            ))
+            .unwrap();
+        assert!(bytes.starts_with(b"%PDF-"), "не PDF: {:?}", &bytes[..bytes.len().min(8)]);
+        assert!(bytes.len() > 1000);
+
+        // Сломанный pdflatex тоже не должен мешать: уходим в HTML-запас.
+        let bytes = runtime()
+            .block_on(export_with(
+                "Простой ответ с **жирным**",
+                "Сессия",
+                "user",
+                "22.12.2026",
+                Some(PathBuf::from("aipanel-no-such-pdflatex")),
+                Some(browser),
+            ))
+            .unwrap();
+        assert!(bytes.starts_with(b"%PDF-"));
+    }
+
+    #[test]
+    fn without_latex_and_browser_error_names_both() {
+        let err = runtime()
+            .block_on(export_with("привет", "", "user", "", None, None))
+            .unwrap_err();
+        assert!(err.contains("LaTeX"), "{err}");
+        assert!(err.contains("браузер"), "{err}");
     }
 }
