@@ -1,0 +1,90 @@
+\documentclass[a4paper,11pt]{article}
+\usepackage[T2A]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[russian]{babel}
+\IfFileExists{lmodern.sty}{\usepackage{lmodern}}{}
+\IfFileExists{paratype.sty}{\usepackage{paratype}}{}
+\IfFileExists{microtype.sty}{\usepackage{microtype}}{}
+\usepackage[margin=2cm]{geometry}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\usepackage{hyperref}
+\usepackage{booktabs,longtable,array}
+\usepackage{enumitem}
+\usepackage{textcomp}
+\hypersetup{colorlinks=true,urlcolor=blue,linkcolor=black,pdftitle={Возвраты: сумма возврата}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\emergencystretch=3em
+\begin{document}
+\noindent{\small\color{gray} AiPanel \ensuremath{\cdot} Возвраты: сумма возврата}\hfill{\small\color{gray} 22.12.2026, 10:14}\par
+\vspace{0.25em}
+\noindent{\Large\bfseries Ответ}\par
+\vspace{0.4em}
+\noindent\rule{\linewidth}{0.4pt}
+\vspace{0.7em}
+
+\subsubsection*{Возврат заказа}
+
+Полный возврат обнуляет сумму, частичный — не больше остатка:
+
+\[
+R = \min\bigl(S,\; T - F - D\bigr)
+\]
+
+где $S$ — сумма заказа, $F$ — комиссия, $D$ — доставка.
+
+\begin{longtable}{@{}lr@{}}
+\toprule
+Тип возврата & Сумма \\
+\midrule
+\endhead
+Полный & $T - F - D$ \\
+Частичный & $\min(S,\; T - F - D)$ \\
+\bottomrule
+\end{longtable}
+
+{\small
+\begin{verbatim}
+if base.is_negative() {
+    return Money::zero(order.currency);
+}
+\end{verbatim}
+}
+
+\subsubsection*{Что проверяет тест}
+
+\begin{itemize}[leftmargin=1.4em]
+\item полный возврат после отмены возвращает $T - F - D$;
+\item при \texttt{order.refunded} сумма всегда ноль;
+\item частичный возврат не больше остатка.
+\end{itemize}
+
+{\small
+\begin{verbatim}
+#[test]
+fn refunded_order_returns_zero() {
+    let mut order = Order::sample(4_890);
+    order.refunded = true;
+    assert_eq!(refund_amount(&order), Money::zero());
+}
+\end{verbatim}
+}
+
+\textbf{Итог:} изменения в \texttt{src/order.rs} и \texttt{tests/refund\_test.rs}.
+
+\subsubsection*{Крайние случаи}
+
+\begin{longtable}{@{}lr@{}}
+\toprule
+Случай & Что возвращается \\
+\midrule
+\endhead
+Скидка больше заказа & $0$ \\
+Возврат уже был & $0$ \\
+Доставка и комиссия & не возвращаются \\
+\bottomrule
+\end{longtable}
+
+\textbf{Проверка:} \texttt{cargo test -{}-workspace} — 32 из 32.
+\end{document}

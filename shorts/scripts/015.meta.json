@@ -1,0 +1,19 @@
+{
+  "cards": { "hook": "hook-pdf.png", "cta": "cta-pdf.png" },
+  "layout": {
+    "bandY": 1772,
+    "bandH": 148,
+    "titleY": 1782,
+    "noteY": 1838,
+    "titleSize": 42,
+    "noteSize": 28
+  },
+  "camera": "none",
+  "captions": {
+    "tap": { "title": "Кнопка у сообщения", "note": "экспорт в PDF — рядом с копированием" },
+    "build": { "title": "Агент собирает LaTeX", "note": "Markdown уходит агенту, PDF — обратно" },
+    "doc1": { "title": "Готовый PDF", "note": "заголовок, формула и кириллица" },
+    "doc2": { "title": "Формулы, таблицы, код", "note": "свёрстано LaTeX, а не скриншот" },
+    "saved": { "title": "PDF сохранён", "note": "без LaTeX — запасной путь через Chrome или Edge" }
+  }
+}
