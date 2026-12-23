@@ -1959,9 +1959,39 @@ function diffDocChanges(rows) {
   return { added, removed };
 }
 
+// Таблица блока разметки и её тело — для правок внутри таблицы построчно.
+function blockTable(block) {
+  if (!block.node.classList.contains('table-wrap')) return null;
+  const table = block.node.querySelector('table');
+  const tbody = table && table.querySelector('tbody');
+  return tbody ? { table, tbody } : null;
+}
+
+// Удалённые строки таблицы встают красными строками в ту же таблицу нового
+// документа — на своё место по номерам строк, а не абзацем с вертикальными
+// чертами перед ней.
+function insertRemovedRows(block, run, opts) {
+  const found = blockTable(block);
+  if (!found) return false;
+  const heads = [...found.table.querySelectorAll('thead th')];
+  const rows = renderMarkdown.tableRows(run.lines, heads.length, opts);
+  if (!rows) return false;
+  const labels = heads.map((th) => th.textContent.trim());
+  const at = [...found.tbody.rows].find((tr) => tr.srcLine >= run.at) || null;
+  for (const row of rows) {
+    row.className = 'doc-del';
+    [...row.cells].forEach((cell, k) => {
+      if (labels[k]) cell.dataset.label = labels[k];
+    });
+    found.tbody.insertBefore(row, at);
+  }
+  return true;
+}
+
 // Красное и зелёное в документе патча: изменённые блоки нового файла —
 // зелёным, удалённые куски — красным на их месте в документе. Уровень —
-// блок разметки: абзац, заголовок, список, таблица, блок кода.
+// блок разметки: абзац, заголовок, список, таблица, блок кода. Исключение —
+// таблица: строки в ней помечаются по одной и возвращаются на своё место.
 function paintDocDiff(page, blocks, tab) {
   const rows = diffRows(tab.text);
   if (!rows.length) return;
@@ -1970,14 +2000,27 @@ function paintDocDiff(page, blocks, tab) {
   let k = 0;
   for (const block of blocks) {
     while (k < added.length && added[k] < block.first) k += 1;
-    if (k < added.length && added[k] <= block.last) block.node.classList.add('doc-add');
+    const inside = [];
+    while (k < added.length && added[k] <= block.last) inside.push(added[k++]);
+    if (!inside.length) continue;
+    const found = blockTable(block);
+    const rowAt = found && new Map([...found.tbody.rows].map((tr) => [tr.srcLine, tr]));
+    if (rowAt && inside.every((line) => rowAt.has(line))) {
+      for (const line of inside) rowAt.get(line).classList.add('doc-add');
+    } else {
+      block.node.classList.add('doc-add');
+    }
   }
   const opts = docOptions(tab);
   for (const run of changes.removed) {
+    const target = blocks.find((block) => block.last >= run.at);
+    const table = target && run.at >= target.first && blockTable(target) ? target : blocks.find(
+      (block) => blockTable(block) && block.last + 1 === run.at,
+    );
+    if (table && insertRemovedRows(table, run, opts)) continue;
     const gone = el('div', 'doc-del');
     gone.append(renderMarkdown(run.lines.join('\n'), opts));
     // Удалённое стоит перед блоком, в котором оно было, — так же и в патче.
-    const target = blocks.find((block) => block.last >= run.at);
     if (target) target.node.before(gone);
     else page.append(gone);
   }

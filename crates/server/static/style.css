@@ -1933,6 +1933,16 @@ body.files-resizing { cursor: col-resize; user-select: none; }
 .file-doc .doc-add table, .file-doc .doc-add th, .file-doc .doc-add td,
 .file-doc .doc-del table, .file-doc .doc-del th, .file-doc .doc-del td { background: transparent; }
 .file-doc .doc-del > :last-child { margin-bottom: 0; }
+/* Строки таблицы красятся по одной, оставаясь строками на своих местах.
+   Заливка нужна ячейкам: липкий первый столбец перекрыл бы фон самой строки. */
+.file-doc tr.doc-add,
+.file-doc tr.doc-del { box-shadow: none; border-radius: 0; }
+.file-doc tr.doc-add { background: var(--diff-add); }
+.file-doc tr.doc-del { background: var(--diff-del); opacity: 1; }
+.file-doc tr.doc-add > td { background: var(--diff-add); }
+.file-doc tr.doc-del > td { background: var(--diff-del); }
+.file-doc tr.doc-add > td:first-child { box-shadow: inset 3px 0 0 #3fb950; }
+.file-doc tr.doc-del > td:first-child { box-shadow: inset 3px 0 0 #d1242f; }
 /* Рисунок: по центру, с прокруткой, если не влез; прозрачность видна на фоне
    панели. Щелчок открывает просмотр с увеличением — как у снимка экрана. */
 .file-image { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; }

@@ -321,8 +321,11 @@ const renderMarkdown = (() => {
     // Названия колонок из шапки: на телефоне строка становится карточкой, и имя
     // поля печатается перед значением — отдельно его взять неоткуда.
     const labels = [];
-    const row = (line, tag) => {
+    const row = (line, tag, lineNo) => {
       const tr = node('tr');
+      // Номер строки в исходнике: по нему панель файлов ставит удалённую строку
+      // таблицы на её место в патче.
+      tr.srcLine = lineNo;
       const data = cells(line);
       aligns.forEach((align, k) => {
         const cell = node(tag);
@@ -333,12 +336,15 @@ const renderMarkdown = (() => {
       });
       return tr;
     };
-    const head = row(lines[i], 'th');
+    const head = row(lines[i], 'th', i + 1);
     tbl.appendChild(node('thead')).append(head);
     for (const th of head.cells) labels.push(th.textContent.trim());
     const body = tbl.appendChild(node('tbody'));
     i += 2;
-    while (i < lines.length && lines[i].trim() && lines[i].includes('|')) body.append(row(lines[i++], 'td'));
+    while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+      body.append(row(lines[i], 'td', i + 1));
+      i += 1;
+    }
     // Прокрутка живёт во внутреннем блоке: у наружного остаются кромки-подсказки
     // (`.cut-left`/`.cut-right`), которые иначе уехали бы вместе с таблицей.
     const scroller = node('div');
@@ -541,6 +547,36 @@ const renderMarkdown = (() => {
     } finally {
       localImage = null;
       windowsAgent = false;
+    }
+  };
+
+  // Строки таблицы из куска разметки (удалённые строки патча): каждая строка
+  // становится <tr> с `cols` ячейками, а не абзацем с вертикальными чертами.
+  // null — кусок не похож на строки таблицы с тем же числом колонок.
+  render.tableRows = (lines, cols, opts = {}) => {
+    if (!cols || !lines.length) return null;
+    if (lines.some((line) => !line.includes('|') || RE_TABLE_SEP.test(line))) return null;
+    localImage = typeof opts.localImage === 'function' ? opts.localImage : null;
+    windowsAgent = !!opts.windows;
+    gitHash = typeof opts.gitHash === 'function' ? opts.gitHash : null;
+    try {
+      const rows = [];
+      for (const line of lines) {
+        const data = cells(line);
+        if (data.length !== cols) return null;
+        const tr = node('tr');
+        for (let k = 0; k < cols; k++) {
+          const cell = node('td');
+          inline(cell, data[k]);
+          tr.append(cell);
+        }
+        rows.push(tr);
+      }
+      return rows;
+    } finally {
+      localImage = null;
+      windowsAgent = false;
+      gitHash = null;
     }
   };
 

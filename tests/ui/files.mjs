@@ -114,6 +114,31 @@ const README_AT_COMMIT = '# Проект\n\nНовый абзац\n';
 
 // Длинный документ: правка лежит посередине, поэтому в «Чтении» видно, встал
 // ли документ на изменённое место или показал файл с начала.
+// Патч таблицы: удалённая строка возвращается в таблицу строкой на своё место,
+// а добавленная красится строкой, а не всей таблицей.
+const TABLE_DIFF = [
+  'diff --git a/docs/table.md b/docs/table.md',
+  'index 7777777..8888888 100644',
+  '--- a/docs/table.md',
+  '+++ b/docs/table.md',
+  '@@ -1,9 +1,9 @@',
+  ' # Файлы',
+  ' ',
+  ' | Файл | Что внутри |',
+  ' |---|---|',
+  ' | 01.md | решения |',
+  '-| 02.md | планы |',
+  ' | 03.md | тесты |',
+  '+| 04.md | новые тесты |',
+  ' ',
+  ' Планы ведутся отдельно.',
+  '',
+].join('\n');
+
+const TABLE_AT_COMMIT =
+  '# Файлы\n\n| Файл | Что внутри |\n|---|---|\n| 01.md | решения |\n| 03.md | тесты |' +
+  '\n| 04.md | новые тесты |\n\nПланы ведутся отдельно.\n';
+
 const LONG_HEAD = Array.from({ length: 40 }, (_, i) => `Абзац ${i + 1}`).join('\n\n');
 const LONG_TAIL = Array.from({ length: 60 }, (_, i) => `Абзац ${i + 41}`).join('\n\n');
 const LONG_AT_COMMIT =
@@ -163,6 +188,8 @@ const stub = `
   const readmeAtCommit = ${JSON.stringify(README_AT_COMMIT)};
   const longDiff = ${JSON.stringify(LONG_DIFF)};
   const longAtCommit = ${JSON.stringify(LONG_AT_COMMIT)};
+  const tableDiff = ${JSON.stringify(TABLE_DIFF)};
+  const tableAtCommit = ${JSON.stringify(TABLE_AT_COMMIT)};
   const multiDiff = ${JSON.stringify(MULTI_DIFF)};
   class FakeSocket {
     static OPEN = 1;
@@ -195,7 +222,8 @@ const stub = `
         this.emit({
           t: 'commit_file',
           id: msg.id,
-          text: msg.path === 'README.md' ? readmeAtCommit : msg.path === 'docs/long.md' ? longAtCommit : 'файл из ветки\\n',
+          text: msg.path === 'README.md' ? readmeAtCommit : msg.path === 'docs/long.md' ? longAtCommit
+            : msg.path === 'docs/table.md' ? tableAtCommit : 'файл из ветки\\n',
           truncated: false,
           error: null,
         });
@@ -203,7 +231,8 @@ const stub = `
         this.emit({
           t: 'commit_diff',
           id: msg.id,
-          text: msg.path === 'docs/long.md' ? longDiff : msg.path === 'src/multi.js' ? multiDiff : readmeDiff,
+          text: msg.path === 'docs/long.md' ? longDiff : msg.path === 'docs/table.md' ? tableDiff
+            : msg.path === 'src/multi.js' ? multiDiff : readmeDiff,
           truncated: false,
           error: null,
         });
@@ -1248,6 +1277,42 @@ try {
     mdDiff.buttons,
   );
   check('у патча есть стрелки перехода между изменениями', mdDiff.jumps === 2, mdDiff.jumps);
+
+  // Удалённая и добавленная строки таблицы остаются строками на своих местах:
+  // первая красная, вторая зелёная, а не абзац с вертикальными чертами.
+  await evaluate(`openFileDiff({
+    hash: 'fffffff0123456789abcdef0123456789abcdef0',
+    short: 'fffffff',
+    label: 'HEAD',
+    path: 'docs/table.md',
+    orig: '',
+    agent: 'pc',
+    session: 'opencode:a',
+  })`);
+  await sleep(250);
+  const mdTable = await evaluate(`(() => {
+    const doc = document.querySelector('#file-body .file-doc');
+    const rows = doc ? [...doc.querySelectorAll('table tbody tr')] : [];
+    return {
+      cells: rows.map((tr) => [...tr.cells].map((td) => td.textContent.trim()).join('|')),
+      marks: rows.map((tr) => (tr.classList.contains('doc-del') ? 'del' : tr.classList.contains('doc-add') ? 'add' : '')),
+      stray: doc ? doc.querySelectorAll('.file-doc > .doc-del, .file-doc > .doc-add').length : -1,
+      tableAdd: Boolean(doc && doc.querySelector('.table-wrap.doc-add')),
+    };
+  })()`);
+  check(
+    'удалённая строка таблицы встала строкой на своё место',
+    mdTable.cells.join(',') === '01.md|решения,02.md|планы,03.md|тесты,04.md|новые тесты' &&
+      mdTable.marks.join(',') === ',del,,add',
+    mdTable,
+  );
+  check(
+    'строки таблицы покрашены по одной, а не абзацем с чертами перед таблицей',
+    mdTable.stray === 0 && !mdTable.tableAdd,
+    mdTable,
+  );
+  await evaluate(`document.querySelector('#file-tabs .file-tab.active .file-tab-x').click()`);
+  await sleep(150);
 
   // Длинный документ открывается на правке, а не с начала файла: изменённое
   // место стоит у верха окна чтения, как в патче.
