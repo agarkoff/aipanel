@@ -34,7 +34,7 @@ let shotZoom = { scale: 1, x: 0, y: 0 };
 function openShots() {
   const online = agents.filter((a) => a.online);
   if (!online.length) {
-    setHint('Снимок экрана: агент не в сети.', true);
+    setHint(uiText('Снимок экрана: агент не в сети.'), true);
     return;
   }
   // Сначала компьютер открытой сессии: снимок обычно нужен там, где идёт работа.
@@ -71,7 +71,7 @@ function askShotAgent(online) {
 
 function startShots(agent) {
   closeShots();
-  $('shot').setAttribute('aria-label', 'Снимок экрана');
+  $('shot').setAttribute('aria-label', uiText('Снимок экрана'));
   shot = {
     agent,
     id: String(++cmdSeq),
@@ -87,12 +87,12 @@ function startShots(agent) {
   renderShot();
   if (!$('shot').open) $('shot').showModal();
   if (!send({ t: 'screens', id: shot.id, agent })) {
-    shotError('нет соединения с сервером');
+    shotError(uiText('нет соединения с сервером'));
     return;
   }
   shot.timer = setTimeout(() => {
     if (shot && !shot.done) {
-      shotError('агент не ответил');
+      shotError(uiText('агент не ответил'));
     }
   }, SHOT_TIMEOUT);
 }
@@ -114,13 +114,13 @@ function closeShots() {
 function viewImage(url, label) {
   if (!url) return;
   closeShots();
-  $('shot').setAttribute('aria-label', 'Просмотр картинки');
+  $('shot').setAttribute('aria-label', uiText('Просмотр картинки'));
   shot = {
     agent: '',
     id: '',
     total: 1,
     index: 0,
-    pages: [{ label: String(label || 'Картинка'), width: 0, height: 0, url: String(url) }],
+    pages: [{ label: String(label || uiText('Картинка')), width: 0, height: 0, url: String(url) }],
     nodes: [],
     timer: null,
     done: true,
@@ -140,7 +140,7 @@ function onScreen(msg) {
   if (!data) return;
   shot.total = total;
   shot.pages[index] = {
-    label: String(msg.label || `Экран ${index + 1}`),
+    label: String(msg.label || uiFormat`Экран ${index + 1}`),
     width: Number(msg.width) || 0,
     height: Number(msg.height) || 0,
     url: `data:image/png;base64,${data}`,
@@ -156,7 +156,7 @@ function onScreens(msg) {
   clearTimeout(shot.timer);
   shot.timer = null;
   if (msg.error) shot.error = String(msg.error);
-  else if (!shot.pages.some(Boolean)) shot.error = 'агент не прислал ни одного экрана';
+  else if (!shot.pages.some(Boolean)) shot.error = uiText('агент не прислал ни одного экрана');
   renderShot();
 }
 
@@ -247,8 +247,8 @@ function updateShotLabel() {
   const size = page && page.width && page.height ? ` · ${page.width}×${page.height}` : '';
   let text;
   if (page) text = `${page.label}${size}${zoomed}`;
-  else if (count > 1) text = `Экран ${shot.index + 1} из ${count}${zoomed}`;
-  else text = `Снимаю экран…${zoomed}`;
+  else if (count > 1) text = uiFormat`Экран ${shot.index + 1} из ${count}${zoomed}`;
+  else text = uiFormat`Снимаю экран…${zoomed}`;
   // Подпись обновляется на каждом движении пальца: лишнюю перерисовку не делаем.
   const label = $('shot-label');
   if (label.textContent !== text) label.textContent = text;
@@ -266,7 +266,7 @@ function renderShot() {
     resetShotZoom();
     for (let i = 0; i < count; i++) {
       const page = el('div', 'shot-page');
-      const slot = el('span', 'shot-wait', 'Снимаю экран…');
+      const slot = el('span', 'shot-wait', uiText('Снимаю экран…'));
       page.append(slot);
       strip.append(page);
       shot.nodes.push({ page, slot, url: '' });
@@ -308,7 +308,7 @@ function renderShot() {
     for (let i = 0; i < count; i++) {
       const dot = el('button', 'shot-dot');
       dot.type = 'button';
-      dot.setAttribute('aria-label', `Экран ${i + 1}`);
+      dot.setAttribute('aria-label', uiFormat`Экран ${i + 1}`);
       dot.addEventListener('click', () => gotoShot(i));
       dots.append(dot);
     }

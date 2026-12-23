@@ -27,7 +27,7 @@ function isFavorite(id) {
 
 function setFavoriteButton(btn, on) {
   btn.classList.toggle('on', on);
-  btn.title = on ? 'Убрать из избранного' : 'Добавить в избранное';
+  btn.title = on ? uiText('Убрать из избранного') : uiText('Добавить в избранное');
   btn.setAttribute('aria-label', btn.title);
   btn.setAttribute('aria-pressed', String(on));
 }
@@ -64,7 +64,7 @@ function sendFavorite(fav, on) {
   };
   if (fav.of) msg.of = fav.of;
   if (!send(msg)) {
-    setHint('Нет соединения с сервером.', true);
+    setHint(uiText('Нет соединения с сервером.'), true);
     return false;
   }
   // Звезда загорается сразу: агент пришлёт полный список следом и подтвердит его.
@@ -79,7 +79,7 @@ function applyFavorites() {
   const ids = new Set(favorites.map((f) => f.id));
   for (const [id, btn] of favButtons) setFavoriteButton(btn, ids.has(id));
   const btn = $('favorites');
-  btn.title = favorites.length ? `Избранное: ${favorites.length}` : 'Избранное';
+  btn.title = favorites.length ? uiFormat`Избранное: ${favorites.length}` : uiText('Избранное');
   btn.setAttribute('aria-label', btn.title);
   btn.classList.toggle('on', favorites.length > 0);
   // Счётчик у звезды: сколько сообщений этой сессии в избранном.
@@ -99,7 +99,7 @@ function setFavoritesMenu(open) {
 function renderFavoritesMenu() {
   const box = $('favorites-list');
   if (!favorites.length) {
-    box.replaceChildren(el('p', 'fav-empty', 'Пока пусто. Звезда у сообщения добавляет его сюда, а выделенный кусок текста — звезда на плашке под выделением.'));
+    box.replaceChildren(el('p', 'fav-empty', uiText('Пока пусто. Звезда у сообщения добавляет его сюда, а выделенный кусок текста — звезда на плашке под выделением.')));
     return;
   }
   const rows = favorites.map((f) => {
@@ -107,11 +107,11 @@ function renderFavoritesMenu() {
     const row = el('button', 'fav-row');
     row.type = 'button';
     const head = el('span', 'fav-row-head');
-    head.append(el('span', 'fav-who', f.role === 'user' ? 'Вы' : 'Агент'));
-    if (f.of) head.append(el('span', 'fav-part', 'фрагмент'));
+    head.append(el('span', 'fav-who', f.role === 'user' ? uiText('Вы') : uiText('Агент')));
+    if (f.of) head.append(el('span', 'fav-part', uiText('фрагмент')));
     if (f.ts) head.append(el('span', 'fav-when', new Date(f.ts).toLocaleString()));
-    row.append(head, el('span', 'fav-preview', firstLine(f.text || '') || 'Сообщение'));
-    row.title = f.text || 'Сообщение';
+    row.append(head, el('span', 'fav-preview', firstLine(f.text || '') || uiText('Сообщение')));
+    row.title = f.text || uiText('Сообщение');
     row.addEventListener('click', () => {
       setFavoritesMenu(false);
       if (f.of) gotoFragment(f);
@@ -120,7 +120,7 @@ function renderFavoritesMenu() {
     // Убрать из списка можно прямо здесь: у фрагмента нет своей звезды в ленте.
     const remove = el('button', 'fav-remove');
     remove.type = 'button';
-    remove.title = 'Убрать из избранного';
+    remove.title = uiText('Убрать из избранного');
     remove.setAttribute('aria-label', remove.title);
     remove.append(icon(['M4.5 4.5l7 7', 'M11.5 4.5l-7 7']));
     remove.addEventListener('click', (e) => {
@@ -140,7 +140,7 @@ function renderFavoritesMenu() {
 function gotoMessage(id) {
   const node = nodes.get(id);
   if (!node) {
-    setHint('Это сообщение не загружено в ленту: прокрутите её вверх — ранние сообщения подгрузятся.', true);
+    setHint(uiText('Это сообщение не загружено в ленту: прокрутите её вверх — ранние сообщения подгрузятся.'), true);
     return false;
   }
   jumpToNode(node);
@@ -224,27 +224,27 @@ document.addEventListener('keydown', (e) => {
 const selBar = el('div', 'sel-bar');
 selBar.hidden = true;
 selBar.setAttribute('role', 'toolbar');
-selBar.setAttribute('aria-label', 'Выделенный текст');
+selBar.setAttribute('aria-label', uiText('Выделенный текст'));
 const selCopy = el('button', 'sel-copy');
 selCopy.type = 'button';
-selCopy.title = 'Скопировать выделенное';
+selCopy.title = uiText('Скопировать выделенное');
 selCopy.setAttribute('aria-label', selCopy.title);
 const selCopyIcon = icon([
   'M7 5.5h5A1.5 1.5 0 0 1 13.5 7v5a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 12V7A1.5 1.5 0 0 1 7 5.5Z',
   'M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5',
 ]);
-selCopy.append(selCopyIcon, el('span', '', 'Копировать'));
+selCopy.append(selCopyIcon, el('span', '', uiText('Копировать')));
 const selSpawn = el('button', 'sel-spawn');
 selSpawn.type = 'button';
-selSpawn.title = 'Создать копию сессии и обсудить выделенное';
+selSpawn.title = uiText('Создать копию сессии и обсудить выделенное');
 selSpawn.setAttribute('aria-label', selSpawn.title);
 selSpawn.append(
   icon(['M4.5 3v10', 'M4.5 7.5h4a3 3 0 0 1 3 3v2.5']),
-  el('span', '', 'Обсудить'),
+  el('span', '', uiText('Обсудить')),
 );
 const selFav = el('button', 'sel-fav');
 selFav.type = 'button';
-selFav.append(icon([STAR]), el('span', '', 'В избранное'));
+selFav.append(icon([STAR]), el('span', '', uiText('В избранное')));
 selBar.append(selCopy, selSpawn, selFav);
 document.body.append(selBar);
 
@@ -299,17 +299,17 @@ function updateSelBar() {
   if (!same) {
     clearTimeout(selDoneTimer);
     selBar.classList.remove('done');
-    selCopy.replaceChildren(selCopyIcon, el('span', '', 'Копировать'));
+    selCopy.replaceChildren(selCopyIcon, el('span', '', uiText('Копировать')));
   }
   selFav.hidden = !info.msg;
   selSpawn.hidden = spawnId !== null;
   if (info.msg) {
     const on = !!savedFragment(info.msg.dataset.id, info.text);
     selFav.classList.toggle('on', on);
-    selFav.title = on ? 'Убрать фрагмент из избранного' : 'Добавить выделенное в избранное';
+    selFav.title = on ? uiText('Убрать фрагмент из избранного') : uiText('Добавить выделенное в избранное');
     selFav.setAttribute('aria-label', selFav.title);
     selFav.setAttribute('aria-pressed', String(on));
-    selFav.lastChild.textContent = on ? 'В избранном' : 'В избранное';
+    selFav.lastChild.textContent = on ? uiText('В избранном') : uiText('В избранное');
   }
   selBar.hidden = false;
   placeSelBar(info.range);
@@ -373,10 +373,10 @@ selCopy.addEventListener('click', async () => {
   const text = selState.text;
   const ok = await copyToClipboard(text);
   if (!ok) {
-    setHint('Не удалось скопировать текст.', true);
+    setHint(uiText('Не удалось скопировать текст.'), true);
     return;
   }
-  selCopy.replaceChildren(icon(['M3.5 8.5 6.5 11.5 12.5 5']), el('span', '', 'Скопировано'));
+  selCopy.replaceChildren(icon(['M3.5 8.5 6.5 11.5 12.5 5']), el('span', '', uiText('Скопировано')));
   selBar.classList.add('done');
   clearTimeout(selDoneTimer);
   selDoneTimer = setTimeout(hideSelBar, 1200);
@@ -392,12 +392,12 @@ selSpawn.addEventListener('click', () => {
   // того места, а не с конца сессии.
   const until = selState.until || undefined;
   if (!send({ t: 'spawn', id, agent: cur.agent.name, session: cur.session.key, text, until })) {
-    setHint('Нет соединения с сервером.', true);
+    setHint(uiText('Нет соединения с сервером.'), true);
     return;
   }
   spawnId = id;
   spawnRequest = { agent: cur.agent.name, text };
-  setHint('Создаём копию сессии…');
+  setHint(uiText('Создаём копию сессии…'));
   // Выделение больше не нужно: копия откроется сразу, как только появится в списке.
   window.getSelection().removeAllRanges();
   hideSelBar();
@@ -428,14 +428,14 @@ function cancelQueued(item) {
   if (!cur || !item.id.startsWith('queue:')) return;
   const id = String(++cmdSeq);
   if (!send({ t: 'cancel_queued', id, agent: cur.agent.name, session: cur.session.key, queue: item.id.slice(6) })) {
-    setHint('Нет соединения с сервером.', true);
+    setHint(uiText('Нет соединения с сервером.'), true);
     return;
   }
   cancelQueuedId = id;
-  setHint('Убираем сообщение из очереди…');
+  setHint(uiText('Убираем сообщение из очереди…'));
 }
 
 function onCancelQueuedResult(msg) {
   cancelQueuedId = null;
-  setHint(msg.ok ? 'Сообщение убрано из очереди.' : `Ошибка: ${msg.error || 'неизвестная'}`, !msg.ok);
+  setHint(msg.ok ? uiText('Сообщение убрано из очереди.') : uiFormat`Ошибка: ${msg.error || uiText('неизвестная')}`, !msg.ok);
 }

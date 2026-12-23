@@ -235,6 +235,7 @@ struct Inner {
     /// показывает сессии всех агентов сразу, поэтому ширина у него одна, а
     /// хранится у агентов — сервер помнит последнее значение, чтобы отдать его
     /// браузеру и агентам после перезапуска.
+    language: HashMap<String, (i64, aipanel_proto::UiLanguage)>,
     list_width: HashMap<String, (i64, u32)>,
     /// (пользователь, агент, сессия), о которых устройствам уже отправлено
     /// уведомление: когда сессию откроют, эти плашки нужно убрать.
@@ -307,7 +308,7 @@ impl Inner {
         // сессии всех агентов видны в одном списке.
         let list_width = self.list_width.get(owner).map_or(0, |(_, width)| *width);
         json!({
-            "t": "agents", "agents": agents, "scroll": scroll, "list_width": list_width,
+            "t": "agents", "agents": agents, "scroll": scroll, "list_width": list_width, "language": self.language.get(owner).map(|v| v.1),
         })
         .to_string()
     }
@@ -3540,6 +3541,47 @@ mod tests {
             serde_json::from_str(&app.lock().agents_json("alice")).unwrap();
         assert_eq!(json["scroll"]["id"], "row:pc\nopencode:s1");
         assert_eq!(json["scroll"]["top"], 900.0);
+    }
+
+    #[test]
+    fn language_is_kept_for_all_agents_of_the_owner() {
+        use aipanel_proto::UiLanguage::{En, Ru};
+        let (a1, mut r1) = mpsc::channel::<ServerMsg>(4);
+        let (a2, mut r2) = mpsc::channel::<ServerMsg>(4);
+        let (btx, mut brx) = mpsc::channel::<String>(4);
+        let mut inner = Inner::default();
+        let mut first = entry();
+        first.tx = Some(a1);
+        let mut second = entry();
+        second.conn = 2;
+        second.tx = Some(a2);
+        inner.agents.insert(("alice".into(), "pc".into()), first);
+        inner.agents.insert(("alice".into(), "pc2".into()), second);
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: btx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        let app = App {
+            inner: Mutex::new(inner),
+            users: BTreeMap::new(),
+            vapid: None,
+            vapid_contact: None,
+            login_delay: Duration::ZERO,
+        };
+
+        on_browser_msg(&app, 1, BrowserMsg::Language { language: En });
+        for rx in [&mut r1, &mut r2] {
+            assert!(matches!(rx.try_recv(), Ok(ServerMsg::Language { language: En, .. })));
+        }
+        let json: serde_json::Value = serde_json::from_str(&brx.try_recv().unwrap()).unwrap();
+        assert_eq!(json["language"], "en");
+        on_agent_msg(&app, "alice", "pc", AgentMsg::Language { language: Ru, ts: 1 });
+        assert!(matches!(r1.try_recv(), Ok(ServerMsg::Language { language: En, .. })));
     }
 
     #[test]

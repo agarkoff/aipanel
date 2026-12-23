@@ -66,7 +66,7 @@ function slashItems() {
   // Модель можно менять у opencode, Codex и DSH: `/models` — действие панели, а не
   // команда инструмента, поэтому пункт добавляем сами.
   if ((cur.session.tool === 'opencode' || cur.session.tool === 'codex' || cur.session.tool === 'dsh') && !items.some((i) => i.value === 'models')) {
-    items.push({ value: 'models', label: 'models', hint: 'Сменить модель сессии', action: 'models' });
+    items.push({ value: 'models', label: 'models', hint: uiText('Сменить модель сессии'), action: 'models' });
     items.sort((a, b) => a.value.localeCompare(b.value));
   }
   return items;
@@ -97,18 +97,18 @@ function slashEmptyText() {
   if (!cur) return '';
   const key = commandKey(cur.agent.name, cur.session.key);
   if (!slashAllowed(cur)) {
-    if (!cur.agent.online) return 'Агент не в сети.';
+    if (!cur.agent.online) return uiText('Агент не в сети.');
     return cur.session.tool === 'claude'
-      ? 'Команды Claude Code есть только у открытой в терминале сессии.'
-      : 'В эту сессию команды отправить нельзя.';
+      ? uiText('Команды Claude Code есть только у открытой в терминале сессии.')
+      : uiText('В эту сессию команды отправить нельзя.');
   }
   const list = sessionCommands.get(key);
-  if (list) return list.length ? 'Ничего не найдено' : 'Команд нет';
-  if (!connUp()) return 'Нет соединения с сервером.';
+  if (list) return list.length ? uiText('Ничего не найдено') : uiText('Команд нет');
+  if (!connUp()) return uiText('Нет соединения с сервером.');
   const asked = commandsAsked.get(key);
   // Ответа нет дольше шести секунд: агент отключился или не ответил.
-  if (asked && Date.now() - asked > 6000) return 'Список не пришёл: агент не ответил.';
-  return 'Загружаем команды…';
+  if (asked && Date.now() - asked > 6000) return uiText('Список не пришёл: агент не ответил.');
+  return uiText('Загружаем команды…');
 }
 
 // ------------------------------------------------------------ модель сессии
@@ -128,7 +128,7 @@ function openModels() {
   if (!cur || (cur.session.tool !== 'opencode' && cur.session.tool !== 'codex' && cur.session.tool !== 'dsh') || !cur.agent.online) return;
   modelsHandoff = null;
   modelsSession = { agent: cur.agent.name, session: cur.session.key, current: cur.session.model || '' };
-  prepareModels('Модель сессии', '');
+  prepareModels(uiText('Модель сессии'), '');
   askModels(modelsSession.agent, modelsSession.session);
 }
 
@@ -156,8 +156,8 @@ function openHandoffModel(tool) {
   modelsHandoff = { agent: cur.agent.name, tool, cwd: cur.session.cwd, session: cur.session.key };
   const name = toolName(tool);
   prepareModels(
-    `Продолжить в ${name}`,
-    `В этом каталоге откроется новая сессия ${name} и получит выжимку из переписки этой сессии.`,
+    uiFormat`Продолжить в ${name}`,
+    uiFormat`В этом каталоге откроется новая сессия ${name} и получит выжимку из переписки этой сессии.`,
   );
   requestToolModels(modelsHandoff.agent, tool, modelsHandoff.cwd);
 }
@@ -198,13 +198,13 @@ function renderModels() {
   if (!req) return;
   const all = modelsList(req);
   if (!all) {
-    list.append(el('div', 'models-empty', 'Загружаем модели…'));
+    list.append(el('div', 'models-empty', uiText('Загружаем модели…')));
     return;
   }
   const q = $('models-filter').value.trim().toLowerCase();
   const rows = all.filter((m) => !q || `${m.name} ${m.provider} ${m.id}`.toLowerCase().includes(q));
   if (!rows.length) {
-    list.append(el('div', 'models-empty', all.length ? 'Ничего не найдено.' : 'Список моделей пуст.'));
+    list.append(el('div', 'models-empty', all.length ? uiText('Ничего не найдено.') : uiText('Список моделей пуст.')));
     return;
   }
   const current = req.tool ? handoffCurrent(req) : req.current;
@@ -246,7 +246,7 @@ function setSessionModel(m) {
     model: m.id,
   });
   if (!ok) {
-    setModelsHint('Нет соединения с сервером.', true);
+    setModelsHint(uiText('Нет соединения с сервером.'), true);
     return;
   }
   modelSet = {
@@ -256,7 +256,7 @@ function setSessionModel(m) {
     agent: modelsSession.agent,
     session: modelsSession.session,
   };
-  setModelsHint(`Переключаем на ${label}…`);
+  setModelsHint(uiFormat`Переключаем на ${label}…`);
   for (const b of $('models-list').querySelectorAll('.model')) b.disabled = true;
 }
 
@@ -265,7 +265,7 @@ function onModelResult(msg) {
   modelSet = null;
   for (const b of $('models-list').querySelectorAll('.model')) b.disabled = false;
   if (!msg.ok) {
-    setModelsHint(`Ошибка: ${msg.error || 'неизвестная'}`, true);
+    setModelsHint(uiFormat`Ошибка: ${msg.error || uiText('неизвестная')}`, true);
     return;
   }
   // Модель использована — агент запомнил её в недавних (`launch.json`), так что
@@ -280,7 +280,7 @@ function onModelResult(msg) {
     // короткое имя в кнопке, и строку «Модель», и текущего провайдера.
     renderHeader();
   }
-  setHint(done && done.label ? `Модель: ${done.label}` : 'Модель переключена.');
+  setHint(done && done.label ? uiFormat`Модель: ${done.label}` : uiText('Модель переключена.'));
 }
 
 // Строка «Модель» в панели сессии (и команда `/models`) открывает список

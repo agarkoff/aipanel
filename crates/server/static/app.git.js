@@ -180,12 +180,12 @@ function fillGitHashPop(link, commit) {
   const box = gitPopBox();
   const parts = [];
   if (commit.ts) parts.push(el('div', 'git-pop-when', gitStamp(commit.ts)));
-  parts.push(el('div', 'git-pop-subject', commit.subject || '(без темы)'));
+  parts.push(el('div', 'git-pop-subject', commit.subject || uiText('(без темы)')));
   const body = String(commit.body || '').trim();
   if (body) parts.push(el('div', 'git-pop-body', body.length > 600 ? `${body.slice(0, 599)}…` : body));
 
   const rows = el('div', 'git-pop-rows');
-  if (commit.author) rows.append(gitPopRow('Автор', el('span', 'git-pop-value', commit.author)));
+  if (commit.author) rows.append(gitPopRow(uiText('Автор'), el('span', 'git-pop-value', commit.author)));
   const branches = Array.isArray(commit.branches) ? commit.branches : [];
   if (branches.length) {
     const list = el('span', 'git-pop-branches');
@@ -195,15 +195,15 @@ function fillGitHashPop(link, commit) {
         el('span', branch.current ? 'git-pop-branch current' : 'git-pop-branch', String(branch.name || '')),
       );
     }
-    if (branches.length > 12) list.append(el('span', 'git-pop-more', `ещё ${branches.length - 12}`));
-    rows.append(gitPopRow('Ветки', list));
+    if (branches.length > 12) list.append(el('span', 'git-pop-more', uiFormat`ещё ${branches.length - 12}`));
+    rows.append(gitPopRow(uiText('Ветки'), list));
   }
   const tags = Array.isArray(commit.tags) ? commit.tags : [];
   if (tags.length) {
     const list = el('span', 'git-pop-tags');
     for (const tag of tags.slice(0, 8)) list.append(el('span', 'git-pop-tag', String(tag)));
-    if (tags.length > 8) list.append(el('span', 'git-pop-more', `ещё ${tags.length - 8}`));
-    rows.append(gitPopRow('Теги', list));
+    if (tags.length > 8) list.append(el('span', 'git-pop-more', uiFormat`ещё ${tags.length - 8}`));
+    rows.append(gitPopRow(uiText('Теги'), list));
   }
   if (rows.childElementCount) parts.push(rows);
   box.replaceChildren(...parts);
@@ -430,7 +430,7 @@ function gitHashLink(hash) {
   link.dataset.hash = want;
   link.dataset.agent = agent;
   link.dataset.session = session;
-  link.setAttribute('aria-label', `Коммит ${hash}: открыть в панели Git`);
+  link.setAttribute('aria-label', uiFormat`Коммит ${hash}: открыть в панели Git`);
   const known = gitHashInfo.get(key);
   if (known) {
     link.gitCommit = known;
@@ -867,7 +867,7 @@ function rememberGitAuthors(commits) {
     gitPanel.authors.push(author);
     added = true;
   }
-  if (added) gitPanel.authors.sort((a, b) => a.localeCompare(b, 'ru', { sensitivity: 'base' }));
+  if (added) gitPanel.authors.sort((a, b) => a.localeCompare(b, uiLocale, { sensitivity: 'base' }));
 }
 
 function rememberGitQuery(text) {
@@ -1109,14 +1109,14 @@ function showSearchRecent(anchorId, input, apply) {
   if (gitPanel.recent.length) {
     items.push({ sep: true });
     items.push({
-      label: 'Очистить недавние',
+      label: uiText('Очистить недавние'),
       action: () => {
         gitPanel.recent = [];
         saveGitState();
       },
     });
   } else {
-    items.push({ label: 'Недавних запросов нет' });
+    items.push({ label: uiText('Недавних запросов нет') });
   }
   showGitMenu(anchorId, items);
 }
@@ -1131,7 +1131,7 @@ function showGitSearchRecent() {
 
 function showGitBranchMenu(keep) {
   const items = [{
-    label: 'Все ветки',
+    label: uiText('Все ветки'),
     checked: !gitPanel.branchFilter,
     action: () => {
       gitPanel.branchFilter = '';
@@ -1140,7 +1140,7 @@ function showGitBranchMenu(keep) {
   }];
   const add = (branch) => items.push({
     label: branch.name,
-    hint: branch.current ? 'текущая' : '',
+    hint: branch.current ? uiText('текущая') : '',
     checked: gitPanel.branchFilter === branch.name,
     action: () => {
       gitPanel.branchFilter = branch.name;
@@ -1159,7 +1159,7 @@ function showGitBranchMenu(keep) {
 
 function showGitUserMenu() {
   const items = [{
-    label: 'Все пользователи',
+    label: uiText('Все пользователи'),
     checked: !gitPanel.userFilter,
     action: () => {
       gitPanel.userFilter = '';
@@ -1176,13 +1176,13 @@ function showGitUserMenu() {
       },
     });
   }
-  if (!gitPanel.authors.length) items.push({ label: 'Авторов пока нет' });
+  if (!gitPanel.authors.length) items.push({ label: uiText('Авторов пока нет') });
   showGitMenu('git-user-filter', items);
 }
 
 function gitDateLabel() {
-  if (gitPanel.datePreset === '24h') return '24 часа';
-  if (gitPanel.datePreset === '7d') return '7 дней';
+  if (gitPanel.datePreset === '24h') return uiText('24 часа');
+  if (gitPanel.datePreset === '7d') return uiText('7 дней');
   if (gitPanel.datePreset === 'custom') {
     const day = (ts) => {
       const d = new Date(ts);
@@ -1190,7 +1190,7 @@ function gitDateLabel() {
     };
     return `${day(gitPanel.since)} – ${day(gitPanel.until)}`;
   }
-  return 'Все время';
+  return uiText('Все время');
 }
 
 function showGitDateMenu() {
@@ -1203,23 +1203,23 @@ function showGitDateMenu() {
   };
   showGitMenu('git-date-filter', [
     {
-      label: 'Все время',
+      label: uiText('Все время'),
       checked: gitPanel.datePreset === 'all',
       action: () => set('all', 0, 0),
     },
     {
-      label: 'Последние 24 часа',
+      label: uiText('Последние 24 часа'),
       checked: gitPanel.datePreset === '24h',
       action: () => set('24h', now - 86_400_000, 0),
     },
     {
-      label: 'Последние 7 дней',
+      label: uiText('Последние 7 дней'),
       checked: gitPanel.datePreset === '7d',
       action: () => set('7d', now - 7 * 86_400_000, 0),
     },
     { sep: true },
     {
-      label: 'Свой период…',
+      label: uiText('Свой период…'),
       checked: gitPanel.datePreset === 'custom',
       action: () => openGitDateDialog(),
     },
@@ -1246,11 +1246,11 @@ function onGitDateSubmit(e) {
   const from = new Date($('git-date-from').value).getTime();
   const to = new Date($('git-date-to').value).getTime();
   if (!Number.isFinite(from) || !Number.isFinite(to)) {
-    $('git-date-hint').textContent = 'Укажите начало и конец периода.';
+    $('git-date-hint').textContent = uiText('Укажите начало и конец периода.');
     return;
   }
   if (from > to) {
-    $('git-date-hint').textContent = 'Начало периода позже конца.';
+    $('git-date-hint').textContent = uiText('Начало периода позже конца.');
     return;
   }
   $('git-date-dialog').close();
@@ -1274,16 +1274,16 @@ function syncGitCherry() {
   const many = gitPanel.selected.size > 1;
   button.disabled = !commit || many || Boolean(gitPanel.cherryReq);
   button.title = many
-    ? 'Cherry-pick: выберите один коммит'
+    ? uiText('Cherry-pick: выберите один коммит')
     : commit
-      ? `Cherry-pick ${commit.short || ''} в текущую ветку`
-      : 'Cherry-pick: выберите коммит';
+      ? uiFormat`Cherry-pick ${commit.short || ''} в текущую ветку`
+      : uiText('Cherry-pick: выберите коммит');
 }
 
 function openGitCherry() {
   const commit = gitFocusCommit();
   if (!commit || gitPanel.cherryReq) return;
-  $('git-cherry-text').textContent = `${commit.short || commit.hash} · ${commit.subject || '(без темы)'}`;
+  $('git-cherry-text').textContent = `${commit.short || commit.hash} · ${commit.subject || uiText('(без темы)')}`;
   $('git-cherry').showModal();
 }
 
@@ -1300,10 +1300,10 @@ function onGitCherrySubmit(e) {
     gitPanel.cherryReq = '';
     gitPanel.cherryTimer = null;
     syncGitCherry();
-    setHint('Cherry-pick: агент не ответил.', true);
+    setHint(uiText('Cherry-pick: агент не ответил.'), true);
   }, GIT_TIMEOUT);
   syncGitCherry();
-  setHint('Переношу коммит в текущую ветку…');
+  setHint(uiText('Переношу коммит в текущую ветку…'));
   if (!send({
     t: 'cherry_pick',
     id,
@@ -1315,7 +1315,7 @@ function onGitCherrySubmit(e) {
     gitPanel.cherryTimer = null;
     gitPanel.cherryReq = '';
     syncGitCherry();
-    setHint('Нет соединения с панелью.', true);
+    setHint(uiText('Нет соединения с панелью.'), true);
   }
 }
 
@@ -1328,7 +1328,7 @@ function onCherryPick(msg) {
   if (msg.error) {
     setHint(`Cherry-pick: ${msg.error}`, true);
   } else {
-    setHint('Коммит перенесён в текущую ветку.');
+    setHint(uiText('Коммит перенесён в текущую ветку.'));
     loadCommits();
     loadGitBranches();
   }
@@ -1341,7 +1341,7 @@ function onCherryPickError(id, error) {
   gitPanel.cherryTimer = null;
   gitPanel.cherryReq = '';
   syncGitCherry();
-  setHint(`Cherry-pick: ${error || 'агент не ответил'}`, true);
+  setHint(`Cherry-pick: ${error || uiText('агент не ответил')}`, true);
   return true;
 }
 
@@ -1362,7 +1362,7 @@ function loadCommits() {
     gitPanel.req = '';
     gitPanel.reqMode = '';
     gitPanel.loading = false;
-    gitPanel.error = 'Агент не ответил.';
+    gitPanel.error = uiText('Агент не ответил.');
     renderGitList();
   }, GIT_TIMEOUT);
   if (
@@ -1381,7 +1381,7 @@ function loadCommits() {
     gitPanel.req = '';
     gitPanel.reqMode = '';
     gitPanel.loading = false;
-    gitPanel.error = 'Нет соединения с панелью.';
+    gitPanel.error = uiText('Нет соединения с панелью.');
   }
   renderGitList();
 }
@@ -1403,7 +1403,7 @@ function loadMoreCommits() {
     gitPanel.reqMode = '';
     gitPanel.more = false;
     gitPanel.hasMore = false;
-    gitPanel.moreError = 'Агент не ответил.';
+    gitPanel.moreError = uiText('Агент не ответил.');
     renderGitList();
   }, GIT_TIMEOUT);
   if (
@@ -1423,7 +1423,7 @@ function loadMoreCommits() {
     gitPanel.reqMode = '';
     gitPanel.more = false;
     gitPanel.hasMore = false;
-    gitPanel.moreError = 'Нет соединения с панелью.';
+    gitPanel.moreError = uiText('Нет соединения с панелью.');
   }
   renderGitList();
 }
@@ -1541,12 +1541,12 @@ function onCommitsError(id, error) {
   gitPanel.more = false;
   if (mode === 'more') {
     gitPanel.hasMore = false;
-    gitPanel.moreError = error || 'Не удалось догрузить историю.';
+    gitPanel.moreError = error || uiText('Не удалось догрузить историю.');
     gitPanel.jump = '';
     renderGitList();
     return true;
   }
-  gitPanel.error = error || 'Не удалось прочитать историю.';
+  gitPanel.error = error || uiText('Не удалось прочитать историю.');
   gitPanel.focus = '';
   gitPanel.jump = '';
   clearGitDetail();
@@ -1648,7 +1648,7 @@ function loadGitDetail(hash, base = '') {
     if (gitPanel.detailReq !== id) return;
     gitPanel.detailReq = '';
     gitPanel.detailLoading = false;
-    gitPanel.detailError = 'Агент не ответил.';
+    gitPanel.detailError = uiText('Агент не ответил.');
     renderGitDetail();
   }, GIT_TIMEOUT);
   if (!send({ t: 'commit', id, agent: gitPanel.agent, session: gitPanel.session, hash, base })) {
@@ -1656,7 +1656,7 @@ function loadGitDetail(hash, base = '') {
     gitPanel.detailTimer = null;
     gitPanel.detailReq = '';
     gitPanel.detailLoading = false;
-    gitPanel.detailError = 'Нет соединения с панелью.';
+    gitPanel.detailError = uiText('Нет соединения с панелью.');
   }
   renderGitDetail();
   // Выбранный коммит сменился — заранее готовим следующие.
@@ -1685,7 +1685,7 @@ function onCommit(msg) {
   // Ответ мог прийти на коммит, который уже сменили стрелками.
   if (gitPanel.detail && String(gitPanel.detail.hash) !== gitPanel.detailHash) {
     gitPanel.detail = null;
-    if (!gitPanel.detailError) gitPanel.detailError = 'Ответ пришёл на другой коммит.';
+    if (!gitPanel.detailError) gitPanel.detailError = uiText('Ответ пришёл на другой коммит.');
   }
   if (gitPanel.detail && !gitPanel.detailError) {
     cacheGitDetail(gitDetailKey(gitPanel.detailBase, gitPanel.detailHash), gitPanel.detail);
@@ -1704,7 +1704,7 @@ function onCommitError(id, error) {
   gitPanel.detailTimer = null;
   gitPanel.detailReq = '';
   gitPanel.detailLoading = false;
-  gitPanel.detailError = error || 'Не удалось прочитать коммит.';
+  gitPanel.detailError = error || uiText('Не удалось прочитать коммит.');
   renderGitDetail();
   return true;
 }
@@ -1726,11 +1726,12 @@ function clearGitDetail() {
 // ------------------------------------------------------------ отрисовка
 
 function commitWord(n) {
+  if (uiLocale === 'en') return n === 1 ? 'commit' : 'commits';
   const tail = n % 100;
-  if (tail >= 11 && tail <= 14) return 'коммитов';
-  if (n % 10 === 1) return 'коммит';
-  if (n % 10 >= 2 && n % 10 <= 4) return 'коммита';
-  return 'коммитов';
+  if (tail >= 11 && tail <= 14) return uiText('коммитов');
+  if (n % 10 === 1) return uiText('коммит');
+  if (n % 10 >= 2 && n % 10 <= 4) return uiText('коммита');
+  return uiText('коммитов');
 }
 
 function gitFiltered() {
@@ -1739,10 +1740,10 @@ function gitFiltered() {
 
 function renderGitTitle() {
   const branch = gitPanel.branchFilter;
-  $('git-branch').textContent = branch || 'Все ветки';
-  $('git-branch').title = branch || 'Все ветки';
-  $('git-user').textContent = gitPanel.userFilter || 'Все';
-  $('git-user').title = gitPanel.userFilter || 'Все пользователи';
+  $('git-branch').textContent = branch || uiText('Все ветки');
+  $('git-branch').title = branch || uiText('Все ветки');
+  $('git-user').textContent = gitPanel.userFilter || uiText('Все');
+  $('git-user').title = gitPanel.userFilter || uiText('Все пользователи');
   $('git-date').textContent = gitDateLabel();
   $('git-date').title = gitDateLabel();
   $('git-regex').classList.toggle('on', gitPanel.regex);
@@ -1752,7 +1753,7 @@ function renderGitTitle() {
   const parts = [];
   if (!gitPanel.loading && !gitPanel.error && gitPanel.commits.length) {
     parts.push(`${gitPanel.commits.length} ${commitWord(gitPanel.commits.length)}`);
-    parts.push(gitFiltered() ? 'по фильтру' : 'все ветки');
+    parts.push(gitFiltered() ? uiText('по фильтру') : uiText('все ветки'));
   }
   $('git-meta').textContent = parts.join(' · ');
   syncGitCherry();
@@ -1988,19 +1989,19 @@ function renderGitList() {
   if (list) list.style.setProperty('--git-graph', '0px');
 
   if (gitPanel.loading && !gitPanel.commits.length) {
-    box.append(el('div', 'git-note', 'Загрузка истории…'));
+    box.append(el('div', 'git-note', uiText('Загрузка истории…')));
   } else if (gitPanel.error) {
     box.append(el('div', 'git-note error', gitPanel.error));
   } else if (!gitPanel.commits.length) {
     if (gitFiltered()) {
       const query = gitPanel.query.length > 80 ? `${gitPanel.query.slice(0, 79)}…` : gitPanel.query;
-      box.append(el('div', 'git-note', query ? `Ничего не найдено по запросу «${query}».` : 'Ничего не найдено.'));
-      const reset = el('button', 'git-note-reset', 'Сбросить фильтры');
+      box.append(el('div', 'git-note', query ? uiFormat`Ничего не найдено по запросу «${query}».` : uiText('Ничего не найдено.')));
+      const reset = el('button', 'git-note-reset', uiText('Сбросить фильтры'));
       reset.type = 'button';
       reset.addEventListener('click', resetGitFilters);
       box.append(reset);
     } else {
-      box.append(el('div', 'git-note', gitPanel.loaded ? 'В репозитории нет коммитов.' : 'Загрузка истории…'));
+      box.append(el('div', 'git-note', gitPanel.loaded ? uiText('В репозитории нет коммитов.') : uiText('Загрузка истории…')));
     }
   } else {
     const graph = layoutGitGraph(gitPanel.commits);
@@ -2012,7 +2013,7 @@ function renderGitList() {
       box.append(renderGitCommit(commit, i, graph.rows[i], width, lane)),
     );
     fitGitAuthor(box);
-    if (gitPanel.more) box.append(el('div', 'git-note', 'Загрузка…'));
+    if (gitPanel.more) box.append(el('div', 'git-note', uiText('Загрузка…')));
     else if (gitPanel.moreError) box.append(el('div', 'git-note error', gitPanel.moreError));
   }
 
@@ -2125,7 +2126,7 @@ function renderGitCommit(commit, index, laneRow, graphWidth, lane = GIT_LANE) {
   // колонками с постоянной шириной, поэтому строки выровнены друг под другом.
   const cell = el('span', 'git-subject-cell');
   const main = el('span', 'git-subject-main');
-  main.append(gitSubjectNode(commit.subject || '(без темы)'));
+  main.append(gitSubjectNode(commit.subject || uiText('(без темы)')));
   // Поиск нашёл текст только в теле сообщения: показываем строку с ним, иначе
   // кажется, что коммит попал в выдачу без совпадения.
   if (commit.snippet) main.append(gitSubjectNode(commit.snippet, 'git-match'));
@@ -2170,21 +2171,22 @@ function renderGitCommit(commit, index, laneRow, graphWidth, lane = GIT_LANE) {
 // ------------------------------------------------------------ панель коммита
 
 function fileWord(n) {
+  if (uiLocale === 'en') return n === 1 ? 'file' : 'files';
   const tail = n % 100;
-  if (tail >= 11 && tail <= 14) return 'файлов';
-  if (n % 10 === 1) return 'файл';
-  if (n % 10 >= 2 && n % 10 <= 4) return 'файла';
-  return 'файлов';
+  if (tail >= 11 && tail <= 14) return uiText('файлов');
+  if (n % 10 === 1) return uiText('файл');
+  if (n % 10 >= 2 && n % 10 <= 4) return uiText('файла');
+  return uiText('файлов');
 }
 
 const GIT_STATUS_WORDS = {
-  A: 'добавлен',
-  M: 'изменён',
-  D: 'удалён',
-  R: 'переименован',
-  C: 'скопирован',
-  T: 'сменился тип',
-  U: 'конфликт',
+  A: uiText('добавлен'),
+  M: uiText('изменён'),
+  D: uiText('удалён'),
+  R: uiText('переименован'),
+  C: uiText('скопирован'),
+  T: uiText('сменился тип'),
+  U: uiText('конфликт'),
 };
 
 // Цвет имени файла вместо буквы статуса: новый — зелёный, изменённый — синий,
@@ -2334,12 +2336,12 @@ function gitTypeIcon(name, dir) {
 
 // Метка проверки подписи коммита — те же состояния, что у GitHub и Gitea.
 const GIT_SIGNATURE_WORDS = {
-  verified: 'Подпись проверена',
-  unverified: 'Ключ не подтверждён',
-  bad: 'Подпись неверна',
-  expired: 'Срок ключа истёк',
-  revoked: 'Ключ отозван',
-  missing: 'Подпись не проверена',
+  verified: uiText('Подпись проверена'),
+  unverified: uiText('Ключ не подтверждён'),
+  bad: uiText('Подпись неверна'),
+  expired: uiText('Срок ключа истёк'),
+  revoked: uiText('Ключ отозван'),
+  missing: uiText('Подпись не проверена'),
 };
 
 function signatureTone(state) {
@@ -2372,7 +2374,7 @@ function renderGitDetail() {
   const commit = gitPanel.detail;
   const body = $('git-detail-body');
   if (gitPanel.detailLoading) {
-    body.replaceChildren(el('div', 'git-note', 'Загрузка коммита…'));
+    body.replaceChildren(el('div', 'git-note', uiText('Загрузка коммита…')));
     return;
   }
   if (gitPanel.detailError) {
@@ -2380,7 +2382,7 @@ function renderGitDetail() {
     return;
   }
   if (!commit) {
-    body.replaceChildren(el('div', 'git-note', 'Выберите коммит.'));
+    body.replaceChildren(el('div', 'git-note', uiText('Выберите коммит.')));
     return;
   }
   body.replaceChildren(renderCommitDetail(commit, info));
@@ -2388,14 +2390,14 @@ function renderGitDetail() {
 
 function renderCommitDetail(commit, info) {
   const box = el('div', 'git-detail-inner');
-  box.append(el('h3', 'git-detail-subject', commit.subject || '(без темы)'));
+  box.append(el('h3', 'git-detail-subject', commit.subject || uiText('(без темы)')));
 
   // Общий дифф нескольких коммитов: текст, автор и время — от последнего по
   // дате, а строкой ниже видно, сколько коммитов в выборке и какой она охват.
   if (info) {
     const line = el('div', 'git-detail-range');
     line.append(
-      el('span', 'git-detail-range-text', `Общий дифф ${info.count} ${commitWord(info.count)}`),
+      el('span', 'git-detail-range-text', uiFormat`Общий дифф ${info.count} ${commitWord(info.count)}`),
     );
     line.append(
       el(
@@ -2427,13 +2429,13 @@ function renderCommitDetail(commit, info) {
   // Порядок — по актуальности, его присылает агент вместе с подробностями.
   if (Array.isArray(commit.branches) && commit.branches.length) {
     const line = el('div', 'git-branches');
-    line.append(el('span', 'git-branches-label', commit.branches.length === 1 ? 'Ветка' : 'Ветки'));
+    line.append(el('span', 'git-branches-label', commit.branches.length === 1 ? uiText('Ветка') : uiText('Ветки')));
     const list = el('span', 'git-branches-list');
     for (const branch of commit.branches) {
       const name = String((branch && branch.name) || '');
       if (!name) continue;
       const label = el('span', `git-branch-name${branch.current ? ' current' : ''}`, name);
-      if (branch.current) label.title = 'Текущая ветка';
+      if (branch.current) label.title = uiText('Текущая ветка');
       list.append(label);
     }
     line.append(list);
@@ -2444,7 +2446,7 @@ function renderCommitDetail(commit, info) {
   // видно за версту и не спутать с именами веток.
   if (Array.isArray(commit.tags) && commit.tags.length) {
     const line = el('div', 'git-tags');
-    line.append(el('span', 'git-tags-label', commit.tags.length === 1 ? 'Тег' : 'Теги'));
+    line.append(el('span', 'git-tags-label', commit.tags.length === 1 ? uiText('Тег') : uiText('Теги')));
     const list = el('span', 'git-tags-list');
     for (const tag of commit.tags) {
       const name = String(tag || '');
@@ -2467,9 +2469,9 @@ function renderCommitDetail(commit, info) {
   const author = [commit.author, commit.email ? `<${commit.email}>` : '']
     .filter(Boolean)
     .join(' ');
-  if (author) meta.append(row('Автор', author));
-  if (commit.ts) meta.append(row('Дата', gitStamp(commit.ts)));
-  meta.append(row('Хеш', commit.hash || '', true));
+  if (author) meta.append(row(uiText('Автор'), author));
+  if (commit.ts) meta.append(row(uiText('Дата'), gitStamp(commit.ts)));
+  meta.append(row(uiText('Хеш'), commit.hash || '', true));
   box.append(meta);
 
   // Сообщение целиком: тема уже стоит заголовком, ниже — остальное.
@@ -2483,7 +2485,7 @@ function renderCommitDetail(commit, info) {
   box.append(head);
 
   if (!files.length) {
-    box.append(el('div', 'git-note', 'В коммите нет изменённых файлов.'));
+    box.append(el('div', 'git-note', uiText('В коммите нет изменённых файлов.')));
   } else {
     // Файлы — деревом каталогов, как в окне коммита IDEA: папки сворачиваются,
     // порядок — папки раньше файлов, внутри по имени.
@@ -2492,7 +2494,7 @@ function renderCommitDetail(commit, info) {
     for (const node of gitTreeNodes(buildGitTree(files), 0)) tree.append(node);
     box.append(tree);
   }
-  if (commit.files_truncated) box.append(el('div', 'git-note', 'Показаны не все файлы.'));
+  if (commit.files_truncated) box.append(el('div', 'git-note', uiText('Показаны не все файлы.')));
   return box;
 }
 
@@ -2524,7 +2526,7 @@ function gitTreeNodes(node, depth) {
   const out = [];
   const kids = [...node.children.values()].sort((a, b) => {
     if (Boolean(a.file) !== Boolean(b.file)) return a.file ? 1 : -1;
-    return a.path.localeCompare(b.path, 'ru', { sensitivity: 'base' });
+    return a.path.localeCompare(b.path, uiLocale, { sensitivity: 'base' });
   });
   for (const child of kids) {
     if (child.file) {
@@ -2542,7 +2544,7 @@ function gitTreeNodes(node, depth) {
     row.style.setProperty('--depth', String(depth));
     const twist = el('button', 'git-dir-twist');
     twist.type = 'button';
-    twist.setAttribute('aria-label', collapsed ? 'Развернуть папку' : 'Свернуть папку');
+    twist.setAttribute('aria-label', collapsed ? uiText('Развернуть папку') : uiText('Свернуть папку'));
     twist.append(icon(['M6 3l5 5-5 5']));
     twist.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -2603,9 +2605,9 @@ function renderCommitFile(file, depth) {
   // У картинки git не считает строки: в столбце изменений — её вид. У SVG
   // строки есть, поэтому там остаются счётчики, как у текста.
   if (isImagePath(file.path) && file.binary) {
-    stat.append(el('span', 'git-file-bin', 'рисунок'));
+    stat.append(el('span', 'git-file-bin', uiText('рисунок')));
   } else if (file.binary) {
-    stat.append(el('span', 'git-file-bin', 'двоичный'));
+    stat.append(el('span', 'git-file-bin', uiText('двоичный')));
   } else {
     if (file.additions) stat.append(el('span', 'add', `+${file.additions}`));
     if (file.deletions) stat.append(el('span', 'del', `−${file.deletions}`));
@@ -2738,11 +2740,11 @@ const GIT_SYNC_LABEL = {
   push: 'Push',
 };
 const GIT_SYNC_BUSY = {
-  fetch: 'обновляем…',
-  pull_ff: 'подтягиваем…',
-  pull_rebase: 'подтягиваем…',
-  pull_merge: 'подтягиваем…',
-  push: 'отправляем…',
+  fetch: uiText('обновляем…'),
+  pull_ff: uiText('подтягиваем…'),
+  pull_rebase: uiText('подтягиваем…'),
+  pull_merge: uiText('подтягиваем…'),
+  push: uiText('отправляем…'),
 };
 
 const gitSync = {
@@ -2783,23 +2785,23 @@ function gitSyncSelected() {
 
 function gitSyncAge(ts) {
   const at = Number(ts) || 0;
-  if (!at) return 'состояние ещё не считали';
+  if (!at) return uiText('состояние ещё не считали');
   const min = Math.max(0, Math.floor((Date.now() - at) / 60_000));
-  if (min < 1) return 'обновлено только что';
-  if (min < 60) return `обновлено ${min} мин назад`;
-  return `обновлено ${Math.floor(min / 60)} ч назад`;
+  if (min < 1) return uiText('обновлено только что');
+  if (min < 60) return uiFormat`обновлено ${min} мин назад`;
+  return uiFormat`обновлено ${Math.floor(min / 60)} ч назад`;
 }
 
 // Подсказка шапки: с чем сравниваем, что делаем и когда смотрели.
 function gitSyncHint(repo) {
   if (!repo) return '';
   const parts = [];
-  if (repo.detached) parts.push('HEAD отсоединён — выберите ветку');
+  if (repo.detached) parts.push(uiText('HEAD отсоединён — выберите ветку'));
   else if (repo.upstream) parts.push(repo.upstream);
-  else if (repo.url) parts.push('upstream не настроен');
-  if (repo.empty) parts.push('в репозитории нет коммитов');
-  if (repo.state) parts.push(`${repo.state} идёт`);
-  if (repo.locked) parts.push('идёт операция git в другом окне');
+  else if (repo.url) parts.push(uiText('upstream не настроен'));
+  if (repo.empty) parts.push(uiText('в репозитории нет коммитов'));
+  if (repo.state) parts.push(uiFormat`${repo.state} идёт`);
+  if (repo.locked) parts.push(uiText('идёт операция git в другом окне'));
   if (gitSyncReady(repo)) parts.push(gitSyncAge(repo.checked_at));
   return parts.join(' · ');
 }
@@ -2827,14 +2829,14 @@ function renderGitSync(force) {
   box.hidden = false;
   box.title = gitSyncHint(repo);
   if (gitSync.pending) {
-    box.append(el('span', 'sync-busy', GIT_SYNC_BUSY[gitSync.action] || 'выполняем…'));
+    box.append(el('span', 'sync-busy', GIT_SYNC_BUSY[gitSync.action] || uiText('выполняем…')));
     return;
   }
-  if (repo.state) box.append(el('span', 'sync-state', `${repo.state} идёт`));
+  if (repo.state) box.append(el('span', 'sync-state', uiFormat`${repo.state} идёт`));
   if (Number(repo.ahead) > 0) {
     const ahead = el('button', 'sync-push sync-ahead', `↑${repo.ahead}`);
     ahead.type = 'button';
-    ahead.title = `Отправить ${repo.ahead} ${commitWord(repo.ahead)} в ${repo.upstream || 'origin'}`;
+    ahead.title = uiFormat`Отправить ${repo.ahead} ${commitWord(repo.ahead)} в ${repo.upstream || 'origin'}`;
     ahead.addEventListener('click', confirmGitSyncPush);
     box.append(ahead);
   }
@@ -2843,15 +2845,15 @@ function renderGitSync(force) {
     behind.type = 'button';
     behind.id = 'sync-behind';
     behind.title = repo.upstream
-      ? `Подтянуть ${repo.behind} ${commitWord(repo.behind)} из ${repo.upstream}`
-      : 'Upstream не настроен';
+      ? uiFormat`Подтянуть ${repo.behind} ${commitWord(repo.behind)} из ${repo.upstream}`
+      : uiText('Upstream не настроен');
     behind.addEventListener('click', () => onGitSyncPull('sync-behind'));
     box.append(behind);
   }
   if (repo.dirty) {
     const dirty = el('button', 'sync-dirty', '·');
     dirty.type = 'button';
-    dirty.title = 'Есть незакоммиченные изменения: открыть панель Git';
+    dirty.title = uiText('Есть незакоммиченные изменения: открыть панель Git');
     dirty.addEventListener('click', () => showGitPanel(true));
     box.append(dirty);
   }
@@ -2860,14 +2862,14 @@ function renderGitSync(force) {
     up.type = 'button';
     up.id = 'sync-up';
     up.title = repo.empty
-      ? 'Upstream не настроен; отправлять пока нечего'
-      : 'Upstream не настроен: Push (-u origin HEAD)';
+      ? uiText('Upstream не настроен; отправлять пока нечего')
+      : uiText('Upstream не настроен: Push (-u origin HEAD)');
     // Меню из одного пункта, как в ТЗ: у ✎ нет второй трактовки, но нажатие
     // сначала показывает, что именно уйдёт в origin.
     up.addEventListener('click', () => {
       showGitMenu('sync-up', [
         repo.empty
-          ? { label: 'Отправлять нечего: в репозитории нет коммитов' }
+          ? { label: uiText('Отправлять нечего: в репозитории нет коммитов') }
           : { label: 'Push (-u origin HEAD)', action: confirmGitSyncPush },
       ]);
     });
@@ -2890,46 +2892,46 @@ function renderGitSyncButtons() {
   if (!repo) {
     if (fetch) fetch.hidden = true;
     if (push) push.hidden = true;
-    set('git-pull', true, 'Нет репозитория');
+    set('git-pull', true, uiText('Нет репозитория'));
     return;
   }
   if (fetch) fetch.hidden = !repo.url;
   if (push) push.hidden = !repo.url;
   const base = !gitSyncReady(repo)
-    ? 'Агент не умеет синхронизацию: обновите агента'
+    ? uiText('Агент не умеет синхронизацию: обновите агента')
     : pending
-      ? 'Идёт операция…'
+      ? uiText('Идёт операция…')
       : repo.locked
-        ? 'Идёт операция git в другом окне'
+        ? uiText('Идёт операция git в другом окне')
         : '';
   let fetchReason = base;
-  if (!fetchReason && !repo.url) fetchReason = 'Нет remote';
-  if (!fetchReason && !repo.upstream) fetchReason = 'Upstream не настроен';
-  set('git-fetch', Boolean(fetchReason), fetchReason || `Fetch: обновить ${repo.url}`);
+  if (!fetchReason && !repo.url) fetchReason = uiText('Нет remote');
+  if (!fetchReason && !repo.upstream) fetchReason = uiText('Upstream не настроен');
+  set('git-fetch', Boolean(fetchReason), fetchReason || uiFormat`Fetch: обновить ${repo.url}`);
   let pullReason = base;
-  if (!pullReason && !repo.url) pullReason = 'Нет remote';
-  if (!pullReason && repo.detached) pullReason = 'HEAD отсоединён — выберите ветку';
-  if (!pullReason && repo.empty) pullReason = 'В репозитории нет коммитов';
-  if (!pullReason && !repo.upstream) pullReason = 'Upstream не настроен';
-  if (!pullReason && repo.state) pullReason = `Идёт ${repo.state}`;
-  if (!pullReason && Number(repo.behind) === 0) pullReason = 'Нечего подтягивать';
+  if (!pullReason && !repo.url) pullReason = uiText('Нет remote');
+  if (!pullReason && repo.detached) pullReason = uiText('HEAD отсоединён — выберите ветку');
+  if (!pullReason && repo.empty) pullReason = uiText('В репозитории нет коммитов');
+  if (!pullReason && !repo.upstream) pullReason = uiText('Upstream не настроен');
+  if (!pullReason && repo.state) pullReason = uiFormat`Идёт ${repo.state}`;
+  if (!pullReason && Number(repo.behind) === 0) pullReason = uiText('Нечего подтягивать');
   if (!pullReason && Number(repo.ahead) > 0 && repo.dirty) {
-    pullReason = 'Сначала закоммитьте или спрячьте изменения';
+    pullReason = uiText('Сначала закоммитьте или спрячьте изменения');
   }
-  set('git-pull', Boolean(pullReason), pullReason || `Pull: ${repo.behind} из ${repo.upstream}`);
+  set('git-pull', Boolean(pullReason), pullReason || uiFormat`Pull: ${repo.behind} из ${repo.upstream}`);
   let pushReason = base;
-  if (!pushReason && !repo.url) pushReason = 'Нет remote';
-  if (!pushReason && repo.detached) pushReason = 'HEAD отсоединён — выберите ветку';
-  if (!pushReason && repo.empty) pushReason = 'В репозитории нет коммитов';
+  if (!pushReason && !repo.url) pushReason = uiText('Нет remote');
+  if (!pushReason && repo.detached) pushReason = uiText('HEAD отсоединён — выберите ветку');
+  if (!pushReason && repo.empty) pushReason = uiText('В репозитории нет коммитов');
   if (!pushReason && repo.upstream && Number(repo.ahead) === 0) {
     pushReason = repo.dirty
-      ? 'Нечего отправлять: изменения не закоммичены'
-      : 'Нечего отправлять: своих коммитов нет';
+      ? uiText('Нечего отправлять: изменения не закоммичены')
+      : uiText('Нечего отправлять: своих коммитов нет');
   }
   set(
     'git-push',
     Boolean(pushReason),
-    pushReason || (repo.upstream ? `Push: ${repo.ahead} в ${repo.upstream}` : 'Push (-u origin HEAD)'),
+    pushReason || (repo.upstream ? uiFormat`Push: ${repo.ahead} в ${repo.upstream}` : 'Push (-u origin HEAD)'),
   );
 }
 
@@ -2946,15 +2948,15 @@ function confirmGitSyncPush() {
   const repo = gitSyncSelected();
   if (!repo || gitSync.pending) return;
   if (!gitSyncReady(repo)) {
-    setHint('Агент не умеет синхронизацию: обновите агента.', true);
+    setHint(uiText('Агент не умеет синхронизацию: обновите агента.'), true);
     return;
   }
   if (repo.locked) {
-    setHint('Идёт операция git в другом окне: дождитесь её конца.', true);
+    setHint(uiText('Идёт операция git в другом окне: дождитесь её конца.'), true);
     return;
   }
   if (repo.empty) {
-    setHint('В репозитории ещё нет коммитов: отправлять нечего.', true);
+    setHint(uiText('В репозитории ещё нет коммитов: отправлять нечего.'), true);
     return;
   }
   const where = repo.upstream || 'origin';
@@ -2963,25 +2965,25 @@ function confirmGitSyncPush() {
     if (ahead === 0) {
       setHint(
         repo.dirty
-          ? 'Нечего отправлять: изменения не закоммичены.'
-          : 'Нечего отправлять: своих коммитов нет.',
+          ? uiText('Нечего отправлять: изменения не закоммичены.')
+          : uiText('Нечего отправлять: своих коммитов нет.'),
         true,
       );
       return;
     }
     showGitSyncDialog(
-      'Отправить коммиты?',
-      `Отправить ${ahead} ${commitWord(ahead)} в ${where}?`,
-      repo.dirty ? 'Уйдут только коммиты, незакоммиченные изменения останутся локально.' : '',
+      uiText('Отправить коммиты?'),
+      uiFormat`Отправить ${ahead} ${commitWord(ahead)} в ${where}?`,
+      repo.dirty ? uiText('Уйдут только коммиты, незакоммиченные изменения останутся локально.') : '',
       'Push',
       'push',
     );
     return;
   }
   showGitSyncDialog(
-    'Отправить ветку?',
-    `Upstream не настроен. Ветка ${repo.branch || 'сессии'} уйдёт в origin и станет отслеживать его.`,
-    'Команда: git push -u origin HEAD. Незакоммиченные изменения останутся локально.',
+    uiText('Отправить ветку?'),
+    uiFormat`Upstream не настроен. Ветка ${repo.branch || uiText('сессии')} уйдёт в origin и станет отслеживать его.`,
+    uiText('Команда: git push -u origin HEAD. Незакоммиченные изменения останутся локально.'),
     'Push (-u origin HEAD)',
     'push',
   );
@@ -2992,11 +2994,11 @@ function confirmGitSyncPull(action) {
   if (!repo || gitSync.pending) return;
   const rebase = action === 'pull_rebase';
   showGitSyncDialog(
-    rebase ? 'Подтянуть с перебазированием?' : 'Подтянуть слиянием?',
-    `Ветка ${repo.branch || 'сессии'} разошлась с ${repo.upstream}: ${repo.ahead} ${commitWord(repo.ahead)} своих и ${repo.behind} ${commitWord(repo.behind)} чужих.`,
+    rebase ? uiText('Подтянуть с перебазированием?') : uiText('Подтянуть слиянием?'),
+    uiFormat`Ветка ${repo.branch || uiText('сессии')} разошлась с ${repo.upstream}: ${repo.ahead} ${commitWord(repo.ahead)} своих и ${repo.behind} ${commitWord(repo.behind)} чужих.`,
     rebase
-      ? 'Свои коммиты будут перенесены поверх чужих. Рабочая копия должна быть чистой.'
-      : 'Останется коммит слияния. Рабочая копия должна быть чистой.',
+      ? uiText('Свои коммиты будут перенесены поверх чужих. Рабочая копия должна быть чистой.')
+      : uiText('Останется коммит слияния. Рабочая копия должна быть чистой.'),
     rebase ? 'Pull (rebase)' : 'Pull (merge)',
     action,
   );
@@ -3008,28 +3010,28 @@ function onGitSyncPull(anchorId) {
   const repo = gitSyncSelected();
   if (!repo || gitSync.pending) return;
   if (!gitSyncReady(repo)) {
-    setHint('Агент не умеет синхронизацию: обновите агента.', true);
+    setHint(uiText('Агент не умеет синхронизацию: обновите агента.'), true);
     return;
   }
   if (repo.locked) {
-    setHint('Идёт операция git в другом окне: дождитесь её конца.', true);
+    setHint(uiText('Идёт операция git в другом окне: дождитесь её конца.'), true);
     return;
   }
   if (!repo.upstream) {
-    setHint('Upstream не настроен: сначала Push (-u origin HEAD).', true);
+    setHint(uiText('Upstream не настроен: сначала Push (-u origin HEAD).'), true);
     return;
   }
   if (repo.state) {
-    setHint(`${repo.state} идёт: pull не предлагается, закончите его в терминале.`, true);
+    setHint(uiFormat`${repo.state} идёт: pull не предлагается, закончите его в терминале.`, true);
     return;
   }
   if (Number(repo.behind) === 0) {
-    setHint('Подтягивать нечего: ветка не отстаёт.', true);
+    setHint(uiText('Подтягивать нечего: ветка не отстаёт.'), true);
     return;
   }
   if (Number(repo.ahead) > 0) {
     if (repo.dirty) {
-      setHint('Ветка разошлась, а в рабочей копии есть незакоммиченное: сначала закоммитьте или спрячьте изменения.', true);
+      setHint(uiText('Ветка разошлась, а в рабочей копии есть незакоммиченное: сначала закоммитьте или спрячьте изменения.'), true);
       return;
     }
     showGitMenu(anchorId, [
@@ -3047,14 +3049,14 @@ function startGitSync(action, force = true) {
   const repo = cur.session.repo;
   if (!repo) return false;
   if (!gitSyncReady(repo)) {
-    setHint('Агент не умеет синхронизацию: обновите агента.', true);
+    setHint(uiText('Агент не умеет синхронизацию: обновите агента.'), true);
     return false;
   }
   if (gitSync.pending) return false;
   const agent = cur.agent.name;
   const key = gitSyncKey(agent, cur.session.cwd || '');
   const busy = gitSync.busy.get(key) || 0;
-  if (busy > 0) setHint('Идёт операция в другой сессии этого каталога: ждём её конца…');
+  if (busy > 0) setHint(uiText('Идёт операция в другой сессии этого каталога: ждём её конца…'));
   const id = String(++cmdSeq);
   gitSync.pending = id;
   gitSync.action = action;
@@ -3068,7 +3070,7 @@ function startGitSync(action, force = true) {
   gitSync.timer = setTimeout(() => {
     if (gitSync.pending !== id) return;
     finishGitSync();
-    setHint(`${GIT_SYNC_LABEL[action] || 'Синхронизация'}: агент не ответил.`, true);
+    setHint(uiFormat`${GIT_SYNC_LABEL[action] || uiText('Синхронизация')}: агент не ответил.`, true);
   }, GIT_SYNC_WAIT);
   renderGitSync(true);
   renderGitSyncButtons();
@@ -3083,7 +3085,7 @@ function startGitSync(action, force = true) {
     })
   ) {
     finishGitSync();
-    setHint('Нет соединения с панелью.', true);
+    setHint(uiText('Нет соединения с панелью.'), true);
     return false;
   }
   return true;
@@ -3132,7 +3134,7 @@ function gitSyncError(text) {
     .trim()
     .split(/\r?\n/)
     .slice(0, 3);
-  return lines.join('\n') || 'git не смог выполнить операцию';
+  return lines.join('\n') || uiText('git не смог выполнить операцию');
 }
 
 function gitSyncDone(action, before, msg) {
@@ -3156,7 +3158,7 @@ function onGitSync(msg) {
   if (cur && cur.agent.name === agent && cur.session.key === sessionKey) {
     renderGitSync(true);
     renderGitSyncButtons();
-    if (msg.error) setHint(`${GIT_SYNC_LABEL[action] || 'Синхронизация'}: ${gitSyncError(msg.error)}`, true);
+    if (msg.error) setHint(`${GIT_SYNC_LABEL[action] || uiText('Синхронизация')}: ${gitSyncError(msg.error)}`, true);
     else setHint(gitSyncDone(action, before, msg));
   }
   if (gitPanel.shown && gitPanel.agent === agent && gitPanel.session === sessionKey) {
@@ -3170,7 +3172,7 @@ function onGitSyncError(id, error) {
   if (!gitSync.pending || id !== gitSync.pending) return false;
   const action = gitSync.action;
   finishGitSync();
-  setHint(`${GIT_SYNC_LABEL[action] || 'Синхронизация'}: ${error || 'агент не ответил'}`, true);
+  setHint(`${GIT_SYNC_LABEL[action] || uiText('Синхронизация')}: ${error || uiText('агент не ответил')}`, true);
   return true;
 }
 
@@ -3426,7 +3428,7 @@ function resetGitView() {
   gitPanel.detailPending.clear();
   clearGitDetail();
   $('git-body').replaceChildren();
-  $('git-branch').textContent = 'Все ветки';
+  $('git-branch').textContent = uiText('Все ветки');
   $('git-meta').textContent = '';
   renderGitTitle();
   gitPanel.shown = false;

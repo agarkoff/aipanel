@@ -46,7 +46,7 @@ function pushSubJson(sub) {
 function sendPush(msg, done) {
   const id = String(++cmdSeq);
   if (!send({ ...msg, id })) {
-    if (done) done({ ok: false, error: 'нет соединения с сервером' });
+    if (done) done({ ok: false, error: uiText('нет соединения с сервером') });
     return;
   }
   if (done) pushReplies.set(id, done);
@@ -86,19 +86,19 @@ function renderPush() {
   btn.setAttribute('aria-pressed', String(on));
   btn.disabled = pushBusy;
   btn.title = on
-    ? 'Уведомления включены на этом устройстве. Нажмите, чтобы выключить'
-    : 'Включить уведомления на этом устройстве: сессия ждёт ответа или закончила ход';
+    ? uiText('Уведомления включены на этом устройстве. Нажмите, чтобы выключить')
+    : uiText('Включить уведомления на этом устройстве: сессия ждёт ответа или закончила ход');
 }
 
 $('push').addEventListener('click', async () => {
   if (pushBusy) return;
   if (isIOS() && !isStandalone()) {
-    setHint('На iPhone уведомления работают в установленной панели: «Поделиться» → «На экран Домой», затем откройте её оттуда и нажмите колокольчик.');
+    setHint(uiText('На iPhone уведомления работают в установленной панели: «Поделиться» → «На экран Домой», затем откройте её оттуда и нажмите колокольчик.'));
     return;
   }
   if (!pushCapable()) return;
   if (Notification.permission === 'denied') {
-    setHint('Уведомления запрещены в настройках браузера для этого сайта. Разрешите их там и нажмите колокольчик снова.', true);
+    setHint(uiText('Уведомления запрещены в настройках браузера для этого сайта. Разрешите их там и нажмите колокольчик снова.'), true);
     return;
   }
   pushBusy = true;
@@ -116,7 +116,7 @@ async function pushOn() {
   // Разрешение — первым делом: Safari даёт спросить только сразу по нажатию.
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') {
-    setHint('Уведомления не разрешены.', true);
+    setHint(uiText('Уведомления не разрешены.'), true);
     return;
   }
   let sub;
@@ -125,17 +125,17 @@ async function pushOn() {
     await navigator.serviceWorker.ready;
     sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlBytes(who.push_key) });
   } catch (e) {
-    setHint(`Не удалось подписаться на уведомления: ${e.message || e}`, true);
+    setHint(uiFormat`Не удалось подписаться на уведомления: ${e.message || e}`, true);
     return;
   }
   const reply = await new Promise((done) => sendPush({ t: 'push_subscribe', sub: pushSubJson(sub) }, done));
   if (!reply.ok) {
     await sub.unsubscribe().catch(() => {});
-    setHint(`Уведомления не включены: ${reply.error || 'ошибка сервера'}`, true);
+    setHint(uiFormat`Уведомления не включены: ${reply.error || uiText('ошибка сервера')}`, true);
     return;
   }
   pushSub = sub;
-  setHint('Уведомления включены на этом устройстве.');
+  setHint(uiText('Уведомления включены на этом устройстве.'));
 }
 
 async function pushOff() {
@@ -143,7 +143,7 @@ async function pushOff() {
   await pushSub.unsubscribe().catch(() => {});
   pushSub = null;
   sendPush({ t: 'push_unsubscribe', endpoint });
-  setHint('Уведомления на этом устройстве выключены.');
+  setHint(uiText('Уведомления на этом устройстве выключены.'));
 }
 
 // Ответ сервера на подписку; true — ответ был для неё.

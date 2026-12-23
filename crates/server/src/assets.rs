@@ -110,6 +110,7 @@ pub(crate) const INDEX_HTML: &str = include_str!("../static/index.html");
 /// Части панели. Порядок тот же, что у тегов в `index.html`: каждая часть
 /// видит объявления предыдущих, поэтому сборка не нужна — файлы отдаются как есть.
 pub(crate) const SCRIPTS: &[(&str, &str)] = &[
+    ("/app.i18n.js", include_str!("../static/app.i18n.js")),
     ("/app.core.js", include_str!("../static/app.core.js")),
     ("/app.boot.js", include_str!("../static/app.boot.js")),
     (

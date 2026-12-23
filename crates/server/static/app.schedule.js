@@ -47,17 +47,17 @@ function scheduleSameDay(a, b) {
 // Подпись отложки: «После конца хода», «Сегодня, 18:30», «Завтра, 09:00» или
 // дата. Время показываем местное, как и в выборе времени.
 function scheduleWhen(item) {
-  if (item.after_turn) return 'После конца хода';
+  if (item.after_turn) return uiText('После конца хода');
   const at = new Date(item.at);
-  if (!Number.isFinite(at.getTime())) return 'Время не выбрано';
+  if (!Number.isFinite(at.getTime())) return uiText('Время не выбрано');
   const now = new Date();
   const tomorrow = new Date(now);
   tomorrow.setDate(now.getDate() + 1);
-  if (scheduleSameDay(at, now)) return `Сегодня, ${scheduleTime(at)}`;
-  if (scheduleSameDay(at, tomorrow)) return `Завтра, ${scheduleTime(at)}`;
+  if (scheduleSameDay(at, now)) return uiFormat`Сегодня, ${scheduleTime(at)}`;
+  if (scheduleSameDay(at, tomorrow)) return uiFormat`Завтра, ${scheduleTime(at)}`;
   const opts = { day: 'numeric', month: 'short' };
   if (at.getFullYear() !== now.getFullYear()) opts.year = 'numeric';
-  return `${at.toLocaleDateString('ru-RU', opts)}, ${scheduleTime(at)}`;
+  return `${at.toLocaleDateString(uiLocale, opts)}, ${scheduleTime(at)}`;
 }
 
 function sortSchedules(list) {
@@ -77,7 +77,7 @@ function syncScheduleButton() {
   const show = Boolean(selected) && scheduled.length > 0;
   const btn = $('schedule-btn');
   btn.hidden = !show;
-  btn.title = show ? `Отложенные: ${scheduled.length}` : 'Отложенные сообщения';
+  btn.title = show ? uiFormat`Отложенные: ${scheduled.length}` : uiText('Отложенные сообщения');
   btn.setAttribute('aria-label', btn.title);
 }
 
@@ -150,12 +150,12 @@ function scheduleRow(item) {
   actions.append(
     scheduleAction(
       ['M3.2 8h8.6', 'M8.6 4.6 12 8l-3.4 3.4'],
-      item.error ? 'Повторить отправку' : 'Отправить сейчас',
+      item.error ? uiText('Повторить отправку') : uiText('Отправить сейчас'),
       () => sendScheduleCommand('now', item),
     ),
     scheduleAction(
       ['M4.5 4.5l7 7', 'M11.5 4.5l-7 7'],
-      'Убрать из отложенных',
+      uiText('Убрать из отложенных'),
       () => sendScheduleCommand('delete', item),
     ),
   );
@@ -179,19 +179,19 @@ function renderScheduled() {
   const body = $('scheduled-body');
   const cur = current();
   $('scheduled-subtitle').textContent = cur
-    ? `${cur.session.title} · отложено: ${scheduled.length}`
+    ? uiFormat`${cur.session.title} · отложено: ${scheduled.length}`
     : '';
   if (!scheduled.length) {
     body.replaceChildren(
-      el('p', 'sched-empty', 'Отложенных сообщений нет. Напишите текст и нажмите правой кнопкой на кнопку отправки.'),
+      el('p', 'sched-empty', uiText('Отложенных сообщений нет. Напишите текст и нажмите правой кнопкой на кнопку отправки.')),
     );
     return;
   }
   const turn = scheduled.filter((item) => item.after_turn);
   const timed = scheduled.filter((item) => !item.after_turn);
   const groups = [];
-  if (turn.length) groups.push(scheduleGroup('После конца хода', turn));
-  if (timed.length) groups.push(scheduleGroup('По времени', timed));
+  if (turn.length) groups.push(scheduleGroup(uiText('После конца хода'), turn));
+  if (timed.length) groups.push(scheduleGroup(uiText('По времени'), timed));
   body.replaceChildren(...groups);
 }
 
@@ -209,7 +209,7 @@ function rememberScheduleReq(id, req) {
   req.timer = setTimeout(() => {
     if (!scheduleReqs.has(id)) return;
     scheduleReqs.delete(id);
-    const text = 'Отложка: агент не ответил. Возможно, его нужно обновить.';
+    const text = uiText('Отложка: агент не ответил. Возможно, его нужно обновить.');
     if (schedulesShown()) schedHint(text, true);
     else setHint(text, true);
   }, SCHEDULE_TIMEOUT);
@@ -228,14 +228,14 @@ function sendScheduleCommand(kind, item) {
     schedule: item.id,
   };
   if (!send(msg)) {
-    schedHint('Нет соединения с сервером.', true);
+    schedHint(uiText('Нет соединения с сервером.'), true);
     return;
   }
   rememberScheduleReq(id, { kind, agent: cur.agent, session: cur.session });
   // Кнопки строки гаснут до ответа: второй раз нажать «отправить сейчас» незачем.
   const row = $('scheduled-body').querySelector(`.sched-row[data-id="${CSS.escape(item.id)}"]`);
   if (row) for (const btn of row.querySelectorAll('.sched-action')) btn.disabled = true;
-  schedHint(kind === 'delete' ? 'Убираю…' : 'Отправляю…');
+  schedHint(kind === 'delete' ? uiText('Убираю…') : uiText('Отправляю…'));
 }
 
 // ------------------------------------------------------------ меню у кнопки
@@ -253,8 +253,8 @@ function setScheduleMenu(open) {
 // при откладывании они, как и при обычной отправке, сначала сохраняются в
 // каталог проекта, а в сообщение попадают их пути — дальше это обычный текст.
 function scheduleBlocked() {
-  if (!selected) return 'Сессия не открыта.';
-  if (!$('text').value.trim() && !pendingImages.length) return 'Напишите сообщение, чтобы отложить его.';
+  if (!selected) return uiText('Сессия не открыта.');
+  if (!$('text').value.trim() && !pendingImages.length) return uiText('Напишите сообщение, чтобы отложить его.');
   return '';
 }
 
@@ -273,7 +273,7 @@ function openScheduleDialog() {
   const at = Date.now() + 60 * 60 * 1000;
   $('schedule-at').value = scheduleInputValue(Math.ceil(at / 300_000) * 300_000);
   const text = $('text').value.trim();
-  $('schedule-preview').textContent = text ? firstLine(text) : 'Сообщение с картинками';
+  $('schedule-preview').textContent = text ? firstLine(text) : uiText('Сообщение с картинками');
   $('schedule-hint').textContent = '';
   $('schedule-dialog').showModal();
 }
@@ -317,7 +317,7 @@ async function addScheduled(kind, at) {
     try {
       paths = await saveImagesForSend(agent, session);
     } catch (err) {
-      setHint(err.message || 'Картинки не сохранились.', true);
+      setHint(err.message || uiText('Картинки не сохранились.'), true);
       return;
     } finally {
       imageSending = false;
@@ -325,7 +325,7 @@ async function addScheduled(kind, at) {
       updateSendButton();
     }
     if (!selected || selected.agent !== agent || selected.session !== session) {
-      setHint('Картинки сохранены в проект, но открыта другая сессия — сообщение не отложено.', true);
+      setHint(uiText('Картинки сохранены в проект, но открыта другая сессия — сообщение не отложено.'), true);
       return;
     }
   }
@@ -344,7 +344,7 @@ async function addScheduled(kind, at) {
   };
   if (kind === 'time') msg.at = at;
   if (!send(msg)) {
-    setHint('Нет соединения с сервером.', true);
+    setHint(uiText('Нет соединения с сервером.'), true);
     return;
   }
   rememberScheduleReq(id, {
@@ -355,7 +355,7 @@ async function addScheduled(kind, at) {
     images,
     afterTurn: kind === 'turn',
   });
-  setHint(kind === 'turn' ? 'Уйдёт после конца хода.' : 'Откладываю…');
+  setHint(kind === 'turn' ? uiText('Уйдёт после конца хода.') : uiText('Откладываю…'));
 }
 
 // Ответ агента на добавление, отмену или отправку отложки.
@@ -365,13 +365,13 @@ function onScheduleResult(msg) {
   scheduleReqs.delete(msg.id);
   clearTimeout(req.timer);
   if (!msg.ok) {
-    const text = `Отложка: ${msg.error || 'агент не ответил'}`;
+    const text = uiFormat`Отложка: ${msg.error || uiText('агент не ответил')}`;
     if (schedulesShown()) schedHint(text, true);
     else setHint(text, true);
     return;
   }
   if (req.kind !== 'add') {
-    if (schedulesShown()) schedHint(req.kind === 'delete' ? 'Отложенное сообщение убрано.' : 'Отправлено.');
+    if (schedulesShown()) schedHint(req.kind === 'delete' ? uiText('Отложенное сообщение убрано.') : uiText('Отправлено.'));
     return;
   }
   // Поле очищаем, только если это всё ещё та сессия и тот же текст: пока шёл
@@ -390,7 +390,7 @@ function onScheduleResult(msg) {
     // повторно в следующем сообщении не нужны.
     forgetScheduledImages(req.images || []);
   }
-  setHint(req.afterTurn ? 'Отложено: уйдёт после конца хода.' : 'Сообщение отложено.');
+  setHint(req.afterTurn ? uiText('Отложено: уйдёт после конца хода.') : uiText('Сообщение отложено.'));
 }
 
 // ------------------------------------------------------------ обработчики
@@ -401,7 +401,7 @@ $('scheduled-back').addEventListener('click', closeScheduled);
 $('send-later').addEventListener('click', openScheduleDialog);
 $('send-after-turn').addEventListener('click', () => {
   setScheduleMenu(false);
-  addScheduled('turn', 0).catch((err) => setHint(err.message || 'Не удалось отложить.', true));
+  addScheduled('turn', 0).catch((err) => setHint(err.message || uiText('Не удалось отложить.'), true));
 });
 
 // Правая кнопка на кнопке отправки — меню, как в Telegram. На телефоне то же
@@ -469,15 +469,15 @@ $('schedule-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const at = new Date($('schedule-at').value).getTime();
   if (!Number.isFinite(at)) {
-    $('schedule-hint').textContent = 'Укажите дату и время.';
+    $('schedule-hint').textContent = uiText('Укажите дату и время.');
     return;
   }
   if (at <= Date.now() + 5000) {
-    $('schedule-hint').textContent = 'Это время уже прошло — выберите будущее.';
+    $('schedule-hint').textContent = uiText('Это время уже прошло — выберите будущее.');
     return;
   }
   $('schedule-dialog').close();
-  addScheduled('time', at).catch((err) => setHint(err.message || 'Не удалось отложить.', true));
+  addScheduled('time', at).catch((err) => setHint(err.message || uiText('Не удалось отложить.'), true));
 });
 $('schedule-cancel').addEventListener('click', () => $('schedule-dialog').close());
 

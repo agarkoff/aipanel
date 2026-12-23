@@ -9,10 +9,10 @@
 function ago(ts) {
   if (!ts) return '';
   const s = Math.max(0, (Date.now() - ts) / 1000);
-  if (s < 60) return 'сейчас';
-  if (s < 3600) return `${Math.floor(s / 60)} мин`;
-  if (s < 86400) return `${Math.floor(s / 3600)} ч`;
-  return `${Math.floor(s / 86400)} дн`;
+  if (s < 60) return uiText('сейчас');
+  if (s < 3600) return uiFormat`${Math.floor(s / 60)} мин`;
+  if (s < 86400) return uiFormat`${Math.floor(s / 3600)} ч`;
+  return uiFormat`${Math.floor(s / 86400)} дн`;
 }
 
 function dotClass(agent, s) {
@@ -58,7 +58,7 @@ function projectLabels(projects) {
   for (const p of projects) {
     const own = parts.get(p.key);
     if (!own.length) {
-      labels.set(p.key, 'Без каталога');
+      labels.set(p.key, uiText('Без каталога'));
       continue;
     }
     let take = 1;
@@ -158,7 +158,7 @@ function setSessionCollapsed(agentName, key, on) {
     ? [...agentCollapsed(agent).filter((k) => k !== key), key]
     : agentCollapsed(agent).filter((k) => k !== key);
   if (!send({ t: 'collapse_session', agent: agentName, session: key, on })) {
-    setHint('Нет соединения с сервером.', true);
+    setHint(uiText('Нет соединения с сервером.'), true);
   }
   renderSessions();
 }
@@ -211,7 +211,7 @@ function togglePin(agentName, key) {
   // мгновенно, а подтверждение придёт следующим списком.
   agent.pins = on ? [key, ...agentPins(agent).filter((k) => k !== key)] : agentPins(agent).filter((k) => k !== key);
   if (!send({ t: 'pin_session', agent: agentName, session: key, on })) {
-    setHint('Нет соединения с сервером.', true);
+    setHint(uiText('Нет соединения с сервером.'), true);
   }
   renderSessions();
 }
@@ -229,7 +229,7 @@ function toggleProject(agentName, key) {
   if (on) projectShown.delete(projectId(agentName, key));
   agent.closed = on ? [...agentClosed(agent), key] : agentClosed(agent).filter((k) => k !== key);
   if (!send({ t: 'collapse_project', agent: agentName, project: key, on })) {
-    setHint('Нет соединения с сервером.', true);
+    setHint(uiText('Нет соединения с сервером.'), true);
   }
   renderSessions();
 }
@@ -410,7 +410,7 @@ function agentEntry(a) {
     },
     update(entry) {
       entry.dot.className = a.online ? 'dot idle' : 'dot';
-      entry.name.textContent = a.online ? a.name : `${a.name} — не в сети`;
+      entry.name.textContent = a.online ? a.name : uiFormat`${a.name} — не в сети`;
     },
   };
 }
@@ -484,20 +484,20 @@ function projectEntry(agent, project, expanded) {
       entry.name.textContent = project.label;
       // Подсказка объясняет, что за проект: репозиторий или каталог.
       entry.name.title = project.cwd
-        ? `${project.repo ? 'Репозиторий' : 'Каталог'}: ${project.cwd}`
-        : 'Каталог неизвестен';
+        ? `${project.repo ? uiText('Репозиторий') : uiText('Каталог')}: ${project.cwd}`
+        : uiText('Каталог неизвестен');
       entry.count.textContent = String(project.items.length);
       entry.dot.className = project.dot;
       entry.main.setAttribute(
         'aria-label',
-        `${project.label}: ${project.items.length} ${sessionsWord(project.items.length)}, ${expanded ? 'свернуть' : 'развернуть'}`,
+        `${project.label}: ${project.items.length} ${sessionsWord(project.items.length)}, ${expanded ? uiText('свернуть') : uiText('развернуть')}`,
       );
       // Запускать негде, если компьютер не в сети или каталог неизвестен:
       // кнопка остаётся на месте, но не нажимается, и подсказка говорит почему.
-      const why = !agent.online ? 'Компьютер не в сети' : !entry.dir ? 'Каталог неизвестен' : '';
+      const why = !agent.online ? uiText('Компьютер не в сети') : !entry.dir ? uiText('Каталог неизвестен') : '';
       entry.add.disabled = Boolean(why);
-      entry.add.title = why || 'Новая сессия в этом каталоге';
-      entry.add.setAttribute('aria-label', why || `Новая сессия в ${project.label}`);
+      entry.add.title = why || uiText('Новая сессия в этом каталоге');
+      entry.add.setAttribute('aria-label', why || uiFormat`Новая сессия в ${project.label}`);
     },
   };
 }
@@ -527,11 +527,12 @@ function toggleIcon() {
 
 // «1 сессия», «2 сессии», «5 сессий» — для подписи проекта.
 function sessionsWord(n) {
+  if (uiLocale === 'en') return n === 1 ? 'session' : 'sessions';
   const mod10 = n % 10;
   const mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return 'сессия';
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'сессии';
-  return 'сессий';
+  if (mod10 === 1 && mod100 !== 11) return uiText('сессия');
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return uiText('сессии');
+  return uiText('сессий');
 }
 
 // Сколько строк проекта видно: первые пять и догруженные. Закреплённые в
@@ -580,8 +581,8 @@ function moreEntry(project, hidden) {
       entry.node.addEventListener('click', () => loadProjectMore(entry.projectId));
     },
     update(entry) {
-      entry.text.textContent = `Ещё ${hidden} ${sessionsWord(hidden)}`;
-      entry.node.setAttribute('aria-label', `Показать ещё ${hidden} ${sessionsWord(hidden)}`);
+      entry.text.textContent = uiFormat`Ещё ${hidden} ${sessionsWord(hidden)}`;
+      entry.node.setAttribute('aria-label', uiFormat`Показать ещё ${hidden} ${sessionsWord(hidden)}`);
     },
   };
 }
@@ -650,8 +651,8 @@ function rowEntry(agent, session, inProject, tree) {
       // У закрытой сессии закрывать нечего: кнопки нет, а свайп сразу ведёт к удалению.
       entry.stop = el('button', 'session-close');
       entry.stop.type = 'button';
-      entry.stop.title = 'Закрыть консоль';
-      entry.stop.setAttribute('aria-label', 'Закрыть консоль');
+      entry.stop.title = uiText('Закрыть консоль');
+      entry.stop.setAttribute('aria-label', uiText('Закрыть консоль'));
       entry.stop.append(icon(['M12.6 4.2a6 6 0 1 1-9.2 0', 'M8 1.5v6']));
       entry.stop.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -662,8 +663,8 @@ function rowEntry(agent, session, inProject, tree) {
       entry.del = el('button', 'session-delete');
       entry.del.append(icon(['M5 5l6 6', 'M11 5l-6 6']));
       entry.del.type = 'button';
-      entry.del.title = 'Удалить сессию';
-      entry.del.setAttribute('aria-label', 'Удалить сессию');
+      entry.del.title = uiText('Удалить сессию');
+      entry.del.setAttribute('aria-label', uiText('Удалить сессию'));
       entry.del.addEventListener('click', (e) => {
         e.stopPropagation();
         askDelete(entry.agentName, entry.session);
@@ -705,7 +706,7 @@ function rowEntry(agent, session, inProject, tree) {
       entry.toggle.classList.toggle('open', open);
       entry.toggle.tabIndex = hasChildren ? 0 : -1;
       entry.toggle.setAttribute('aria-expanded', String(hasChildren && open));
-      const toggleTitle = hasChildren ? (open ? 'Свернуть вложенные' : 'Показать вложенные') : '';
+      const toggleTitle = hasChildren ? (open ? uiText('Свернуть вложенные') : uiText('Показать вложенные')) : '';
       entry.toggle.title = toggleTitle;
       entry.toggle.setAttribute('aria-label', toggleTitle);
       const pinned = isPinned(agentName, key);
@@ -723,13 +724,13 @@ function rowEntry(agent, session, inProject, tree) {
       entry.name.classList.toggle('rename-target', entry.renamable);
       // Длинное название обрезается: в подсказке оно целиком.
       entry.name.title = entry.renamable
-        ? `${session.title || key}\nНажмите, чтобы переименовать`
+        ? uiFormat`${session.title || key}\nНажмите, чтобы переименовать`
         : session.title || key;
       entry.stop.hidden = !session.live;
       entry.node.classList.toggle('pinned', pinned);
       entry.node.classList.toggle('in-project', inProject);
       entry.pin.classList.toggle('on', pinned);
-      entry.pin.title = pinned ? 'Открепить сессию' : 'Закрепить сессию';
+      entry.pin.title = pinned ? uiText('Открепить сессию') : uiText('Закрепить сессию');
       entry.pin.setAttribute('aria-label', entry.pin.title);
       entry.pin.setAttribute('aria-pressed', String(pinned));
     },
@@ -794,7 +795,7 @@ function renderSessions() {
   const plan = [];
   plan.push(...searchPlan(q));
   if (!agents.length) {
-    plan.push(emptyEntry('empty:agents', 'Нет подключённых агентов. Запустите aipanel-agent на своей машине.'));
+    plan.push(emptyEntry('empty:agents', uiText('Нет подключённых агентов. Запустите aipanel-agent на своей машине.')));
   } else {
     revealWaiting();
     for (const a of agents) {
@@ -805,7 +806,7 @@ function renderSessions() {
         return `${s.title} ${s.cwd} ${r.name || ''} ${r.url || ''} ${r.branch || ''}`.toLowerCase().includes(q);
       });
       if (!list.length) {
-        plan.push(emptyEntry(`empty:${a.name}`, 'Сессий нет.'));
+        plan.push(emptyEntry(`empty:${a.name}`, uiText('Сессий нет.')));
         continue;
       }
       const { pinned, projects } = orderedList(a, list);
@@ -833,7 +834,7 @@ function renderSessions() {
       // Закреплённые сессии живут отдельным блоком сверху — так их видно всегда,
       // даже когда проект свёрнут. Внутри проекта они не повторяются.
       if (pinned.length) {
-        plan.push(groupEntry(a.name, 'pinned', 'Закреплённые'));
+        plan.push(groupEntry(a.name, 'pinned', uiText('Закреплённые')));
         for (const item of pinned) {
           if (q) plan.push(rowEntry(a, item.s, false));
           else walk(item, false);
@@ -1117,7 +1118,7 @@ function attachSwipe(row, btn, action, actions) {
   let swiped = false;
   const showAction = (dist) => {
     const del = !actions.closable || dist >= DELETE_AT;
-    action.textContent = del ? 'Удалить' : 'Закрыть';
+    action.textContent = del ? uiText('Удалить') : uiText('Закрыть');
     action.className = del ? 'swipe-action delete' : 'swipe-action close';
   };
   showAction(0);
@@ -1242,7 +1243,7 @@ function dragLabel(node) {
 
 function beginDrag(row, session, agent, x, y, pointerId) {
   if (session.tool !== 'opencode') {
-    setHint('Перемещать можно только сессии opencode: у Claude Code переписка привязана к каталогу проекта.', true);
+    setHint(uiText('Перемещать можно только сессии opencode: у Claude Code переписка привязана к каталогу проекта.'), true);
     return;
   }
   const ghost = el('div', 'drag-ghost');
@@ -1261,7 +1262,7 @@ function beginDrag(row, session, agent, x, y, pointerId) {
   dragSuppressClick = Date.now() + 600;
   moveGhost(x, y);
   if (!dragScrollTimer) dragScrollTimer = setInterval(dragScrollTick, 16);
-  setHint('Отпустите над проектом, куда переместить сессию.');
+  setHint(uiText('Отпустите над проектом, куда переместить сессию.'));
 }
 
 function moveGhost(x, y) {
@@ -1408,16 +1409,16 @@ document.addEventListener('keydown', (e) => {
 function askClose(agent, session) {
   const id = String(++cmdSeq);
   if (!send({ t: 'close', id, agent, session: session.key })) {
-    setHint('Нет соединения с сервером.', true);
+    setHint(uiText('Нет соединения с сервером.'), true);
     return;
   }
   closeIds.add(id);
-  setHint(`Закрываем консоль «${session.title || session.key}»…`);
+  setHint(uiFormat`Закрываем консоль «${session.title || session.key}»…`);
 }
 
 function onCloseResult(msg) {
   closeIds.delete(msg.id);
-  setHint(msg.ok ? 'Консоль закрыта.' : `Ошибка: ${msg.error || 'неизвестная'}`, !msg.ok);
+  setHint(msg.ok ? uiText('Консоль закрыта.') : uiFormat`Ошибка: ${msg.error || uiText('неизвестная')}`, !msg.ok);
 }
 
 // ------------------------------------------------------------ перемещение сессии
@@ -1430,29 +1431,29 @@ const moveIds = new Map(); // id команды -> { title, label }
 function askMove(agentName, session, cwd, label) {
   const agent = agentByName(agentName);
   if (!agent || !agent.online) {
-    setHint('Агент не в сети: переместить сессию нельзя.', true);
+    setHint(uiText('Агент не в сети: переместить сессию нельзя.'), true);
     return;
   }
   if (session.tool !== 'opencode') {
-    setHint('Перемещать можно только сессии opencode: у Claude Code переписка привязана к каталогу проекта.', true);
+    setHint(uiText('Перемещать можно только сессии opencode: у Claude Code переписка привязана к каталогу проекта.'), true);
     return;
   }
   const id = String(++cmdSeq);
   if (!send({ t: 'move', id, agent: agentName, session: session.key, cwd })) {
-    setHint('Нет соединения с сервером.', true);
+    setHint(uiText('Нет соединения с сервером.'), true);
     return;
   }
   const title = session.title || session.key;
   moveIds.set(id, { title, label });
   const busy = ['busy', 'stalled'].includes(session.status);
-  setHint(`Перемещаем «${title}» в «${label}»${busy ? ' — на границе шага' : ''}…`);
+  setHint(uiFormat`Перемещаем «${title}» в «${label}»${busy ? uiText(' — на границе шага') : ''}…`);
 }
 
 function onMoveResult(msg) {
   const req = moveIds.get(msg.id);
   moveIds.delete(msg.id);
-  if (msg.ok) setHint(req ? `Сессия «${req.title}» переехала в «${req.label}».` : 'Сессия перемещена.');
-  else setHint(`Ошибка: ${msg.error || 'не удалось переместить сессию'}`, true);
+  if (msg.ok) setHint(req ? uiFormat`Сессия «${req.title}» переехала в «${req.label}».` : uiText('Сессия перемещена.'));
+  else setHint(uiFormat`Ошибка: ${msg.error || uiText('не удалось переместить сессию')}`, true);
 }
 
 // ------------------------------------------------------------ переименование
@@ -1476,7 +1477,7 @@ function dropRename() {
 
 function startRename(place, agent, session, row) {
   if (!agent.online) {
-    setHint('Агент не в сети: переименовать нельзя.', true);
+    setHint(uiText('Агент не в сети: переименовать нельзя.'), true);
     return;
   }
   commitRename();
@@ -1488,7 +1489,7 @@ function startRename(place, agent, session, row) {
   input.maxLength = RENAME_MAX;
   input.autocomplete = 'off';
   input.spellcheck = false;
-  input.setAttribute('aria-label', 'Название сессии');
+  input.setAttribute('aria-label', uiText('Название сессии'));
   input.setAttribute('enterkeyhint', 'done');
   // Свайп строки не должен ловить движение пальца по полю.
   for (const type of ['pointerdown', 'pointermove', 'pointerup', 'click']) {
@@ -1538,9 +1539,9 @@ function commitRename() {
     const id = String(++cmdSeq);
     if (send({ t: 'rename', id, agent: r.agent, session: r.session, title: value })) {
       renameIds.add(id);
-      setHint('Переименовываем…');
+      setHint(uiText('Переименовываем…'));
     } else {
-      setHint('Нет соединения с сервером.', true);
+      setHint(uiText('Нет соединения с сервером.'), true);
     }
   }
   renderSessions();
@@ -1550,7 +1551,7 @@ function commitRename() {
 function onRenameResult(msg) {
   renameIds.delete(msg.id);
   // Новое имя придёт следующим списком сессий от агента.
-  setHint(msg.ok ? 'Сессия переименована.' : `Ошибка: ${msg.error || 'не удалось переименовать'}`, !msg.ok);
+  setHint(msg.ok ? uiText('Сессия переименована.') : uiFormat`Ошибка: ${msg.error || uiText('не удалось переименовать')}`, !msg.ok);
 }
 
 $('title').addEventListener('click', () => {
@@ -1579,7 +1580,7 @@ function askDelete(agent, session) {
   if (deleteId !== null) return;
   deleteRequest = { agent, session: session.key, title: session.title || session.key };
   $('delete-text').textContent =
-    `Сессия «${deleteRequest.title}» будет удалена с компьютера без возможности восстановления.`;
+    uiFormat`Сессия «${deleteRequest.title}» будет удалена с компьютера без возможности восстановления.`;
   deleteHint('');
   // Галочка включена при каждом открытии: открытую сессию иначе не удалить.
   $('delete-close').checked = true;
@@ -1601,14 +1602,14 @@ $('delete-form').addEventListener('submit', (e) => {
   const id = String(++cmdSeq);
   const close = $('delete-close').checked;
   if (!send({ t: 'delete', id, agent: deleteRequest.agent, session: deleteRequest.session, close })) {
-    deleteHint('Нет соединения с сервером.', true);
+    deleteHint(uiText('Нет соединения с сервером.'), true);
     return;
   }
   deleteId = id;
   $('delete-close').disabled = true;
   $('delete-ok').disabled = true;
   $('delete-cancel').disabled = true;
-  deleteHint('Удаляем…');
+  deleteHint(uiText('Удаляем…'));
 });
 
 $('delete-cancel').addEventListener('click', closeDeleteDialog);
@@ -1627,7 +1628,7 @@ function onDeleteResult(msg) {
   $('delete-ok').disabled = false;
   $('delete-cancel').disabled = false;
   if (!msg.ok) {
-    deleteHint(`Ошибка: ${msg.error || 'неизвестная'}`, true);
+    deleteHint(uiFormat`Ошибка: ${msg.error || uiText('неизвестная')}`, true);
     return;
   }
   const req = deleteRequest;
@@ -1644,7 +1645,7 @@ function onDeleteResult(msg) {
   draftHold.delete(`${req.agent}\n${req.session}`);
   if (selected && selected.agent === req.agent && selected.session === req.session) closeView();
   else renderSessions();
-  setHint('Сессия удалена.');
+  setHint(uiText('Сессия удалена.'));
 }
 
 function current() {
@@ -1788,7 +1789,7 @@ function select(agent, session, sub, item) {
   $('feed').replaceChildren();
   clearTimeout(feedWaitTimer);
   feedWaitTimer = setTimeout(() => {
-    if (!nodes.size) $('feed').replaceChildren(el('div', 'empty', 'Загрузка ленты…'));
+    if (!nodes.size) $('feed').replaceChildren(el('div', 'empty', uiText('Загрузка ленты…')));
   }, FEED_WAIT);
   resetPin();
   resetOlder();
@@ -1941,21 +1942,21 @@ function startHandoff(tool, model) {
   if (!cur || handoffId !== null || !tool || tool === cur.session.tool) return;
   const value = String(model || '').trim();
   if (!value) {
-    setHint('Выберите модель для продолжения.', true);
+    setHint(uiText('Выберите модель для продолжения.'), true);
     return;
   }
   const id = String(++cmdSeq);
   // Снимок ключей: новая сессия ищется как появившаяся в этом каталоге.
   const keys = new Set(cur.agent.sessions.map((s) => s.key));
   if (!send({ t: 'handoff', id, agent: cur.agent.name, session: cur.session.key, tool, model: value })) {
-    setHint('Нет соединения с сервером.', true);
+    setHint(uiText('Нет соединения с сервером.'), true);
     return;
   }
   handoffId = id;
   handoffRequest = { agent: cur.agent.name, tool, cwd: cur.session.cwd, keys };
   // Строки провайдеров гаснут на время перехода.
   renderHeader();
-  setHint(`Собираем выжимку и открываем сессию ${toolName(tool)} в этом каталоге…`);
+  setHint(uiFormat`Собираем выжимку и открываем сессию ${toolName(tool)} в этом каталоге…`);
 }
 
 function onHandoffResult(msg) {
@@ -1965,7 +1966,7 @@ function onHandoffResult(msg) {
   renderHeader();
   if (!req) return;
   if (!msg.ok) {
-    setHint(`Ошибка: ${msg.error || 'неизвестная'}`, true);
+    setHint(uiFormat`Ошибка: ${msg.error || uiText('неизвестная')}`, true);
     return;
   }
   pendingLaunch = {
@@ -1978,12 +1979,12 @@ function onHandoffResult(msg) {
   };
   setHint(
     req.tool === 'claude'
-      ? 'Открываем окно Claude Code…'
+      ? uiText('Открываем окно Claude Code…')
       : req.tool === 'codex'
-        ? 'Открываем сессию Codex…'
+        ? uiText('Открываем сессию Codex…')
         : req.tool === 'dsh'
-          ? 'Открываем сессию DSH…'
-          : 'Открываем окно opencode…',
+          ? uiText('Открываем сессию DSH…')
+          : uiText('Открываем окно opencode…'),
   );
   checkPendingLaunch();
 }
@@ -1996,11 +1997,11 @@ function onSpawnResult(msg) {
   spawnRequest = null;
   if (!req) return;
   if (!msg.ok) {
-    setHint(`Не удалось создать копию: ${msg.error || 'неизвестная ошибка'}`, true);
+    setHint(uiFormat`Не удалось создать копию: ${msg.error || uiText('неизвестная ошибка')}`, true);
     return;
   }
   if (!msg.session) {
-    setHint('Копия создана, но её ключ не пришёл.', true);
+    setHint(uiText('Копия создана, но её ключ не пришёл.'), true);
     return;
   }
   pendingSpawn = {
@@ -2031,11 +2032,11 @@ function checkPendingSpawn() {
     area.setSelectionRange(area.value.length, area.value.length);
     autoGrow();
     updateSendButton();
-    setHint('Копия сессии создана. Допишите вопрос и отправьте.');
+    setHint(uiText('Копия сессии создана. Допишите вопрос и отправьте.'));
     return;
   }
   if (Date.now() > pendingSpawn.until) {
     pendingSpawn = null;
-    setHint('Копия создана, но не появилась в списке. Обновите страницу.', true);
+    setHint(uiText('Копия создана, но не появилась в списке. Обновите страницу.'), true);
   }
 }

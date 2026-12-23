@@ -58,7 +58,7 @@ function showNotice(agent, session, kind) {
   let n;
   try {
     n = new Notification(session.title || session.key, {
-      body: kind === 'waiting' ? `${agent.name} · сессия ждёт ответа` : `${agent.name} · ход завершён`,
+      body: kind === 'waiting' ? uiFormat`${agent.name} · сессия ждёт ответа` : uiFormat`${agent.name} · ход завершён`,
       // Одно уведомление на сессию: новое заменяет прежнее, а не копится стопкой.
       tag,
       icon: '/icon-192.png',

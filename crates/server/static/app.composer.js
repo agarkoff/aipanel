@@ -230,7 +230,7 @@ $('history-nav').addEventListener('click', stepHistory);
 
 $('composer').addEventListener('submit', (e) => {
   e.preventDefault();
-  submitComposer().catch((err) => setHint(err.message || 'Не удалось отправить.', true));
+  submitComposer().catch((err) => setHint(err.message || uiText('Не удалось отправить.'), true));
 });
 
 // Предел сообщения — как `MAX_TEXT` в протоколе, в байтах UTF-8: сервер
@@ -272,7 +272,7 @@ async function submitComposer() {
       updateSendButton();
     }
     if (!selected || selected.agent !== agent || selected.session !== session) {
-      setHint('Картинки сохранены в проект, но открыта другая сессия — сообщение не отправлено.', true);
+      setHint(uiText('Картинки сохранены в проект, но открыта другая сессия — сообщение не отправлено.'), true);
       return;
     }
   }
@@ -280,8 +280,8 @@ async function submitComposer() {
   // дополнить, и терять напечатанное нельзя.
   const outgoing = composeOutgoing($('text').value, paths);
   if (new TextEncoder().encode(outgoing).length > MESSAGE_MAX_BYTES) {
-    setHint(`Сообщение длиннее ${MESSAGE_MAX_BYTES >> 20} МБ.`, true, {
-      action: { label: 'Приложить файлом', onClick: attachMessageAsFile },
+    setHint(uiFormat`Сообщение длиннее ${MESSAGE_MAX_BYTES >> 20} МБ.`, true, {
+      action: { label: uiText('Приложить файлом'), onClick: attachMessageAsFile },
     });
     return;
   }
@@ -299,9 +299,9 @@ async function submitComposer() {
     flushDraft();
     autoGrow();
     updateSendButton();
-    setHint('Отправляется…');
+    setHint(uiText('Отправляется…'));
   } else {
-    setHint('Нет соединения с сервером.', true);
+    setHint(uiText('Нет соединения с сервером.'), true);
   }
 }
 
@@ -313,11 +313,11 @@ function onSendResult(msg) {
   sendIds.delete(msg.id);
   if (msg.ok) {
     if (key && selected && key === commandKey(selected.agent, selected.session)) {
-      setHint('Доставлено агенту.', false, { list: false });
+      setHint(uiText('Доставлено агенту.'), false, { list: false });
     }
     return;
   }
-  setHint(`Ошибка: ${msg.error || 'неизвестная'}`, true);
+  setHint(uiFormat`Ошибка: ${msg.error || uiText('неизвестная')}`, true);
 }
 
 // ------------------------------------------------------------ вставка текста
@@ -405,12 +405,12 @@ function acceptPastedImages(files) {
   let told = false;
   for (const file of files) {
     if (file.size > PASTE_MAX_BYTES) {
-      setHint(`Картинка «${file.name || 'из буфера'}» больше ${PASTE_MAX_BYTES >> 20} МБ.`, true);
+      setHint(uiFormat`Картинка «${file.name || uiText('из буфера')}» больше ${PASTE_MAX_BYTES >> 20} МБ.`, true);
       told = true;
       continue;
     }
     if (!file.size) {
-      setHint('Пустая картинка из буфера обмена.', true);
+      setHint(uiText('Пустая картинка из буфера обмена.'), true);
       told = true;
       continue;
     }
@@ -462,7 +462,7 @@ function attachMessageAsFile() {
   const text = $('text').value;
   if (!text.trim()) return;
   attachQueue.push({
-    file: new File([text], `сообщение-${fileStamp()}.txt`, { type: 'text/plain' }),
+    file: new File([text], uiFormat`сообщение-${fileStamp()}.txt`, { type: 'text/plain' }),
     agent: selected.agent,
     session: selected.session,
     replace: text,
@@ -506,16 +506,16 @@ function uploadPasted(entry, agent, session) {
   return new Promise((resolve, reject) => {
     blobToBase64(entry.blob).then((data) => {
       if (!data) {
-        failPasted(entry, 'не удалось прочитать файл');
-        reject(new Error('не удалось прочитать файл'));
+        failPasted(entry, uiText('не удалось прочитать файл'));
+        reject(new Error(uiText('не удалось прочитать файл')));
         return;
       }
       const id = String(++cmdSeq);
       pasteWaits.set(id, { entry, agent, session, resolve, reject });
       if (!send({ t: 'paste', id, agent, session, name: entry.name, data })) {
         pasteWaits.delete(id);
-        failPasted(entry, 'нет соединения с сервером');
-        reject(new Error('нет соединения с сервером'));
+        failPasted(entry, uiText('нет соединения с сервером'));
+        reject(new Error(uiText('нет соединения с сервером')));
       }
     });
   });
@@ -545,8 +545,8 @@ function onPasteUploaded(msg) {
   pasteWaits.delete(msg.id);
   const { entry } = wait;
   if (msg.error || !msg.staged) {
-    failPasted(entry, msg.error || 'сервер не принял картинку');
-    wait.reject(new Error(msg.error || 'сервер не принял картинку'));
+    failPasted(entry, msg.error || uiText('сервер не принял картинку'));
+    wait.reject(new Error(msg.error || uiText('сервер не принял картинку')));
     return;
   }
   entry.staged = msg.staged;
@@ -580,8 +580,8 @@ function renderAttachments() {
     // Крестик рисуем путями, а не символом «×»: символ стоит по метрикам шрифта
     // и в кружке съезжает вниз на полтора пикселя (см. icon в app.core.js).
     remove.append(icon(['M5 5l6 6', 'M11 5l-6 6']));
-    remove.setAttribute('aria-label', `Убрать «${entry.name}»`);
-    remove.title = 'Убрать';
+    remove.setAttribute('aria-label', uiFormat`Убрать «${entry.name}»`);
+    remove.title = uiText('Убрать');
     remove.addEventListener('click', (e) => {
       e.preventDefault();
       removePastedImage(entry);
@@ -631,15 +631,15 @@ async function saveImagesForSend(agent, session) {
     }
     let key = entry.staged;
     if (!key) {
-      setHint(`Загружаю «${entry.name}»…`);
+      setHint(uiFormat`Загружаю «${entry.name}»…`);
       try {
         key = await entry.ready;
       } catch (err) {
-        throw new Error(`«${entry.name}»: ${err.message || 'не загрузилась'}`);
+        throw new Error(`«${entry.name}»: ${err.message || uiText('не загрузилась')}`);
       }
     }
     if (entry.removed) continue;
-    if (!key) throw new Error(`«${entry.name}»: не загрузилась`);
+    if (!key) throw new Error(uiFormat`«${entry.name}»: не загрузилась`);
     staged.push({ entry, key });
   }
   const paths = [];
@@ -648,7 +648,7 @@ async function saveImagesForSend(agent, session) {
       paths.push(entry.path);
       continue;
     }
-    setHint(`Сохраняю «${entry.name}»…`);
+    setHint(uiFormat`Сохраняю «${entry.name}»…`);
     entry.path = await saveStagedImage(key, agent, session);
     paths.push(entry.path);
   }
@@ -672,7 +672,7 @@ function saveStagedImage(staged, agent, session) {
     stagedSaves.set(id, wait);
     armStagedSave(id);
     if (!send({ t: 'attach_staged', id, agent, session, staged })) {
-      wait.finish('нет соединения с сервером');
+      wait.finish(uiText('нет соединения с сервером'));
     }
   });
 }
@@ -684,7 +684,7 @@ function armStagedSave(id) {
   wait.timer = setTimeout(() => {
     if (!stagedSaves.has(id)) return;
     send({ t: 'attach_cancel', id });
-    wait.finish('агент не ответил');
+    wait.finish(uiText('агент не ответил'));
   }, STAGED_SAVE_MS);
 }
 
@@ -692,13 +692,13 @@ function finishStagedSave(id, msg) {
   const wait = stagedSaves.get(id);
   if (!wait) return;
   if (msg.error) wait.finish(msg.error);
-  else if (!msg.path) wait.finish('агент не вернул путь');
+  else if (!msg.path) wait.finish(uiText('агент не вернул путь'));
   else wait.finish('', msg.path);
 }
 
 function stagedSaveError(id, error) {
   const wait = stagedSaves.get(id);
-  if (wait) wait.finish(error || 'агент не ответил');
+  if (wait) wait.finish(error || uiText('агент не ответил'));
 }
 
 // Текст запроса вместе с путями картинок: агент читает их как обычные файлы
@@ -757,9 +757,9 @@ $('attach-file').addEventListener('change', () => {
   for (const file of files) {
     if (preview.has(file)) continue;
     if (!file.size) {
-      setHint(`Вложение: «${file.name}» пустой.`, true);
+      setHint(uiFormat`Вложение: «${file.name}» пустой.`, true);
     } else if (file.size > ATTACH_MAX_BYTES) {
-      setHint(`Вложение: «${file.name}» больше ${ATTACH_MAX_BYTES >> 20} МБ.`, true);
+      setHint(uiFormat`Вложение: «${file.name}» больше ${ATTACH_MAX_BYTES >> 20} МБ.`, true);
     } else {
       attachQueue.push({ file, agent: selected.agent, session: selected.session });
     }
@@ -787,9 +787,9 @@ function sendNextAttach() {
     timer: 0,
   };
   attachWait = wait;
-  const left = attachQueue.length ? `, ещё ${attachQueue.length}` : '';
-  setHint(`Сохраняю «${wait.name}»${left}…`);
-  armAttachTimer(ATTACH_READY_MS, 'Вложение: агент не ответил.');
+  const left = attachQueue.length ? uiFormat`, ещё ${attachQueue.length}` : '';
+  setHint(uiFormat`Сохраняю «${wait.name}»${left}…`);
+  armAttachTimer(ATTACH_READY_MS, uiText('Вложение: агент не ответил.'));
   if (
     !send({
       t: 'attach_begin',
@@ -801,7 +801,7 @@ function sendNextAttach() {
     })
   ) {
     attachQueue = [];
-    endAttachWait('Вложение: нет соединения с сервером.', true);
+    endAttachWait(uiText('Вложение: нет соединения с сервером.'), true);
   }
 }
 
@@ -834,7 +834,7 @@ function onAttachReady(msg) {
   if (!wait || msg.id !== wait.id) return;
   armAttachTimer(
     ATTACH_CHUNK_MS,
-    `Вложение «${wait.name}»: передача прервалась.`,
+    uiFormat`Вложение «${wait.name}»: передача прервалась.`,
   );
   pumpAttach();
 }
@@ -856,12 +856,12 @@ async function pumpAttach() {
       if (!data) {
         cancelAttach(wait.id);
         attachQueue = [];
-        endAttachWait(`Вложение: не удалось прочитать «${wait.name}».`, true);
+        endAttachWait(uiFormat`Вложение: не удалось прочитать «${wait.name}».`, true);
         return;
       }
       if (!send({ t: 'attach_chunk', id: wait.id, seq, data })) {
         attachQueue = [];
-        endAttachWait('Вложение: нет соединения с сервером.', true);
+        endAttachWait(uiText('Вложение: нет соединения с сервером.'), true);
         return;
       }
       wait.sent += 1;
@@ -875,7 +875,7 @@ async function pumpAttach() {
     wait.ended = true;
     if (!send({ t: 'attach_end', id: wait.id })) {
       attachQueue = [];
-      endAttachWait('Вложение: нет соединения с сервером.', true);
+      endAttachWait(uiText('Вложение: нет соединения с сервером.'), true);
     }
   }
 }
@@ -887,7 +887,7 @@ function onAttachProgress(msg) {
   const save = stagedSaves.get(msg.id);
   if (save) {
     armStagedSave(msg.id);
-    setHint(`Сохраняю картинку — ${fileSize(Number(msg.got) || 0)}…`);
+    setHint(uiFormat`Сохраняю картинку — ${fileSize(Number(msg.got) || 0)}…`);
     return;
   }
   const wait = attachWait;
@@ -895,11 +895,11 @@ function onAttachProgress(msg) {
   if (msg.seq < wait.acked) return;
   wait.acked = msg.seq + 1;
   const got = Math.min(Number(msg.got) || 0, wait.file.size);
-  const left = attachQueue.length ? `, ещё ${attachQueue.length}` : '';
-  setHint(`Сохраняю «${wait.name}» — ${fileSize(got)} из ${fileSize(wait.file.size)}${left}…`);
+  const left = attachQueue.length ? uiFormat`, ещё ${attachQueue.length}` : '';
+  setHint(uiFormat`Сохраняю «${wait.name}» — ${fileSize(got)} из ${fileSize(wait.file.size)}${left}…`);
   armAttachTimer(
     ATTACH_CHUNK_MS,
-    `Вложение «${wait.name}»: передача прервалась.`,
+    uiFormat`Вложение «${wait.name}»: передача прервалась.`,
   );
   pumpAttach();
 }
@@ -915,13 +915,13 @@ function onAttached(msg) {
   const { name, agent, session, replace } = attachWait;
   endAttachWait();
   if (msg.error) {
-    setHint(`Вложение «${name}»: ${msg.error}`, true);
+    setHint(uiFormat`Вложение «${name}»: ${msg.error}`, true);
   } else if (!msg.path) {
-    setHint(`Вложение «${name}»: агент не вернул путь.`, true);
+    setHint(uiFormat`Вложение «${name}»: агент не вернул путь.`, true);
   } else if (!selected || selected.agent !== agent || selected.session !== session) {
     // Пока файл сохранялся, открыли другую сессию: вставлять путь некуда, но и
     // терять его молча нельзя.
-    setHint(`Вложение сохранено: ${msg.path} — открыта другая сессия, путь не вставлен.`, true);
+    setHint(uiFormat`Вложение сохранено: ${msg.path} — открыта другая сессия, путь не вставлен.`, true);
   } else if (replace !== undefined && $('text').value === replace) {
     // Длинное сообщение ушло в файл целиком: в поле остаётся путь, а не прежнее
     // полотно. Дописанное за время передачи не трогаем — путь встанет рядом.
@@ -930,7 +930,7 @@ function onAttached(msg) {
     autoGrow();
     updateSendButton();
     saveDraft();
-    setHint('Текст сохранён файлом — он уйдёт вместе с сообщением.');
+    setHint(uiText('Текст сохранён файлом — он уйдёт вместе с сообщением.'));
     if (!touchInput) $('text').focus();
   } else {
     insertAtCaret(msg.path);
@@ -943,9 +943,9 @@ function onAttached(msg) {
 // большого.
 function fileSize(bytes) {
   if (bytes >= 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} МБ`;
+    return uiFormat`${(bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} МБ`;
   }
-  return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
+  return uiFormat`${Math.max(1, Math.round(bytes / 1024))} КБ`;
 }
 
 function endAttachWait(error, isError) {
@@ -1027,7 +1027,7 @@ $('text').addEventListener('blur', () => {
 // Сами клавиши живут в подсказке при наведении: поле стало одной полосой, и
 // длинный текст в нём переносился бы в две строки и обрезался.
 const touchInput = matchMedia('(pointer: coarse)').matches;
-if (!touchInput) $('text').title = 'Enter — отправить, Shift+Enter — новая строка, / — команды';
+if (!touchInput) $('text').title = uiText('Enter — отправить, Shift+Enter — новая строка, / — команды');
 
 // Курсор в поле ввода: сессию выбирают, чтобы сразу писать, и искать поле мышью
 // после этого незачем. На телефоне курсор не ставим — клавиатура открылась бы
@@ -1069,14 +1069,14 @@ $('interrupt').addEventListener('click', () => {
   if (!selected) return;
   interruptId = String(++cmdSeq);
   send({ t: 'interrupt', id: interruptId, agent: selected.agent, session: selected.session });
-  setHint('Прерываю…');
+  setHint(uiText('Прерываю…'));
 });
 
 function onInterruptResult(msg) {
   interruptId = null;
   if (!msg.ok) {
-    setHint(`Не удалось прервать: ${msg.error || 'неизвестная ошибка'}`, true);
+    setHint(uiFormat`Не удалось прервать: ${msg.error || uiText('неизвестная ошибка')}`, true);
     return;
   }
-  setHint('Ход остановлен. Если запрос был отложен, opencode продолжит его выполнять.');
+  setHint(uiText('Ход остановлен. Если запрос был отложен, opencode продолжит его выполнять.'));
 }

@@ -22,24 +22,25 @@ function fmtTotal(n) {
 
 // «21 токен», «943 токена», «5.2M токенов»: у сокращённого числа падеж не виден.
 function tokensText(n) {
-  if (n >= 1000) return `${fmtTotal(n)} токенов`;
+  if (uiLocale === 'en') return n === 1 ? "1 token" : fmtTotal(n) + " tokens";
+  if (n >= 1000) return uiFormat`${fmtTotal(n)} токенов`;
   const mod10 = n % 10;
   const mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return `${n} токен`;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} токена`;
-  return `${n} токенов`;
+  if (mod10 === 1 && mod100 !== 11) return uiFormat`${n} токен`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return uiFormat`${n} токена`;
+  return uiFormat`${n} токенов`;
 }
 
 // Длительность короче суток — часами, дальше днями: «500ч» не говорит ничего,
 // а «20д 21м» — это тот же срок, записанный так, как его читают.
 function fmtElapsed(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 60) return `${s}с`;
+  if (s < 60) return uiFormat`${s}с`;
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}м ${String(s % 60).padStart(2, '0')}с`;
+  if (m < 60) return uiFormat`${m}м ${String(s % 60).padStart(2, '0')}с`;
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}ч ${String(m % 60).padStart(2, '0')}м`;
-  return `${Math.floor(h / 24)}д ${String(h % 24).padStart(2, '0')}ч`;
+  if (h < 24) return uiFormat`${h}ч ${String(m % 60).padStart(2, '0')}м`;
+  return uiFormat`${Math.floor(h / 24)}д ${String(h % 24).padStart(2, '0')}ч`;
 }
 
 // Дата и время сообщения для отметки справа от ленты. Секунды в ней лишние:
@@ -74,10 +75,10 @@ function renderTurn() {
     const stalled = cur.session.status === 'stalled';
     if (stalled) box.classList.add('stalled');
     const age = cur.session.updated_at ? fmtElapsed(Date.now() - cur.session.updated_at) : '';
-    const label = age ? `${stalled ? 'висит' : 'тихо'} ${age}` : stalled ? 'висит' : 'работает';
+    const label = age ? `${stalled ? uiText('висит') : uiText('тихо')} ${age}` : stalled ? uiText('висит') : uiText('работает');
     main.title = stalled
-      ? 'Сессия приняла запрос, но ничего не выполняет: время с последней активности'
-      : 'Сессия работает: время с последней активности, токены хода не получены';
+      ? uiText('Сессия приняла запрос, но ничего не выполняет: время с последней активности')
+      : uiText('Сессия работает: время с последней активности, токены хода не получены');
     main.replaceChildren(el('span', 'turn-mark', '✻'), el('span', '', label));
     box.hidden = false;
     return;
@@ -90,13 +91,13 @@ function renderTurn() {
   if (cur.session.status === 'stalled') {
     const since = cur.session.updated_at || turn.started_at;
     box.classList.add('stalled');
-    if (since) parts.push(el('span', '', `висит ${fmtElapsed(Date.now() - since)}`));
+    if (since) parts.push(el('span', '', uiFormat`висит ${fmtElapsed(Date.now() - since)}`));
     main.title =
-      'Сессия приняла запрос, но ничего не выполняет: время с последней активности и токены хода, ' +
-      '↑ контекст последнего ответа, ↓ выход за ход';
+      uiText('Сессия приняла запрос, но ничего не выполняет: время с последней активности и токены хода, ') +
+      uiText('↑ контекст последнего ответа, ↓ выход за ход');
   } else {
     parts.push(el('span', '', fmtElapsed(Date.now() - turn.started_at)));
-    main.title = 'Время с запроса и токены, записанные в транскрипт: ↑ контекст последнего ответа, ↓ выход за ход';
+    main.title = uiText('Время с запроса и токены, записанные в транскрипт: ↑ контекст последнего ответа, ↓ выход за ход');
   }
   if (turn.input) parts.push(el('span', '', `↑ ${fmtTokens(turn.input)}`));
   if (turn.output) parts.push(el('span', '', `↓ ${fmtTokens(turn.output)}`));
@@ -137,7 +138,7 @@ function renderHeader() {
   const titleEl = $('title');
   const badge = $('status');
   if (!cur) {
-    titleEl.textContent = selected ? selected.session : 'Выберите сессию';
+    titleEl.textContent = selected ? selected.session : uiText('Выберите сессию');
     titleEl.classList.remove('editable');
     titleEl.removeAttribute('title');
     titleEl.tabIndex = -1;
@@ -166,7 +167,7 @@ function renderHeader() {
   if (!editing) {
     titleEl.textContent = session.title || session.key;
     titleEl.classList.add('editable');
-    titleEl.title = 'Переименовать сессию';
+    titleEl.title = uiText('Переименовать сессию');
     titleEl.tabIndex = 0;
   }
   $('subtitle').textContent = `${agent.name} · ${session.tool} · ${placeFull(session)}`;
@@ -187,7 +188,7 @@ function renderHeader() {
   const limit = agent.online && limitOut(agent, session);
   badge.className = `badge ${agent.online ? (limit ? 'limit' : statusLook(session.status)) : ''}`;
   badge.textContent = !agent.online
-    ? 'агент не в сети'
+    ? uiText('агент не в сети')
     : limit
       ? LIMIT_STATUS
       : STATUS[session.status] || session.status;
@@ -207,14 +208,14 @@ function renderHeader() {
   const slash = modelName.indexOf('/');
   const provider = slash > 0 ? modelName.slice(0, slash) : toolName(session.tool);
   $('model-btn').hidden = false;
-  $('model-btn-name').textContent = shortModel(modelName) || 'модель';
-  $('model-btn').title = `Модель: ${modelName || 'неизвестна'}. Нажмите, чтобы открыть панель сессии`;
-  $('sm-model').textContent = shortModel(modelName) || 'неизвестна';
+  $('model-btn-name').textContent = shortModel(modelName) || uiText('модель');
+  $('model-btn').title = uiFormat`Модель: ${modelName || uiText('неизвестна')}. Нажмите, чтобы открыть панель сессии`;
+  $('sm-model').textContent = shortModel(modelName) || uiText('неизвестна');
   $('sm-model-provider').textContent = provider;
   $('sm-model-btn').disabled = !canModel;
   $('sm-model-btn').title = canModel
-    ? 'Сменить модель сессии'
-    : 'Смена модели есть только у сессий opencode, Codex и DSH';
+    ? uiText('Сменить модель сессии')
+    : uiText('Смена модели есть только у сессий opencode, Codex и DSH');
   renderLimits(agent, session);
   $('sm-id-text').textContent = sessionId(session.key);
   const canSend = agent.online && session.delivery !== 'none';
@@ -255,7 +256,7 @@ function renderSource(agent, session) {
   $('sm-source-row').hidden = !source;
   if (!source) return;
   $('sm-source-text').textContent = `${toolName(source.tool)} · ${source.title || source.key}`;
-  $('sm-source').title = `Открыть исходную сессию: ${source.title || source.key}`;
+  $('sm-source').title = uiFormat`Открыть исходную сессию: ${source.title || source.key}`;
 }
 
 // ------------------------------------------------------------ черта копии
@@ -296,7 +297,7 @@ function forkEdge() {
 
 function forkLabel(source) {
   const title = source ? source.title || source.key : '';
-  return title ? `Ветка из «${title}»` : 'Ветка из исходной сессии';
+  return title ? uiFormat`Ветка из «${title}»` : uiText('Ветка из исходной сессии');
 }
 
 // Черта стоит между скопированными сообщениями и новыми, а фон тянется от
@@ -323,7 +324,7 @@ function syncForkLine() {
   const label = line.querySelector('.fork-line-label');
   if (label.textContent !== text) label.textContent = text;
   const hint =
-    'Выше — переписка, скопированная при обсуждении выделенного; ниже — новый разговор';
+    uiText('Выше — переписка, скопированная при обсуждении выделенного; ниже — новый разговор');
   if (line.title !== hint) line.title = hint;
   // Кнопка догрузки — всегда первая строка ленты: черта встаёт после неё, но
   // выше сообщений, пока граница ещё не загружена.
@@ -363,12 +364,12 @@ window.addEventListener('resize', syncForkLine);
 // отмечен и не нажимается; нажатие на другого открывает выбор модели, а выбор
 // сразу запускает переход — отдельной кнопки «Продолжить» нет.
 function handoffModelName(agent, session, tool) {
-  if (tool === session.tool) return shortModel(session.model) || 'модель неизвестна';
+  if (tool === session.tool) return shortModel(session.model) || uiText('модель неизвестна');
   const prefs = launchPrefs.get(agent.name);
   const saved = prefs && prefs[tool];
   if (saved) return shortModel(saved);
   const recents = launchModelRecents.get(modelCacheKey(agent.name, tool));
-  return recents && recents.length ? shortModel(recents[0]) : 'выбрать модель';
+  return recents && recents.length ? shortModel(recents[0]) : uiText('выбрать модель');
 }
 
 function renderHandoff(agent, session) {
@@ -385,13 +386,13 @@ function renderHandoff(agent, session) {
     if (current) btn.classList.add('current');
     btn.disabled = current || handoffId !== null;
     btn.title = current
-      ? `Сессия уже открыта в ${toolName(tool)}: модель — ${session.model || 'неизвестна'}`
-      : `Продолжить в ${toolName(tool)}: выберите модель — в этом каталоге откроется ` +
-        'новая сессия и получит выжимку из переписки этой сессии';
+      ? uiFormat`Сессия уже открыта в ${toolName(tool)}: модель — ${session.model || uiText('неизвестна')}`
+      : uiFormat`Продолжить в ${toolName(tool)}: выберите модель — в этом каталоге откроется ` +
+        uiText('новая сессия и получит выжимку из переписки этой сессии');
     const model = el(
       'span',
       current ? 'sm-provider-model sm-provider-here' : 'sm-provider-model',
-      current ? 'здесь сейчас' : handoffModelName(agent, session, tool),
+      current ? uiText('здесь сейчас') : handoffModelName(agent, session, tool),
     );
     btn.append(
       el('span', 'sm-provider-name', toolName(tool)),
@@ -419,13 +420,13 @@ function renderTotal(session) {
     return part;
   };
   line.replaceChildren(
-    token(`↑ ${fmtTotal(total.input)}`, 'вход'),
+    token(`↑ ${fmtTotal(total.input)}`, uiText('вход')),
     ' ',
-    token(`↓ ${fmtTotal(total.output)}`, 'выход'),
+    token(`↓ ${fmtTotal(total.output)}`, uiText('выход')),
     ' ',
-    token(tokensText(total.input + total.output), 'всего'),
+    token(tokensText(total.input + total.output), uiText('всего')),
   );
-  line.title = 'Токены сессии за всё время, без подагентов: ↑ на входе вместе с кешем, ↓ на выходе';
+  line.title = uiText('Токены сессии за всё время, без подагентов: ↑ на входе вместе с кешем, ↓ на выходе');
 }
 
 // Время сброса лимита: сегодня — только часы, иначе ещё и дата.
@@ -449,7 +450,7 @@ function renderLimits(agent, session) {
   const titleEl = $('sm-limits-title');
   const resetEl = $('sm-limits-reset');
   box.replaceChildren();
-  titleEl.textContent = 'Остаток лимита';
+  titleEl.textContent = uiText('Остаток лимита');
   resetEl.textContent = '';
   // Лимит OpenCode Go относится только к моделям этой подписки: сессия opencode
   // на zai, openai и т.п. его не тратит, поэтому строку скрываем целиком.
@@ -458,13 +459,13 @@ function renderLimits(agent, session) {
   if (!relevant) return;
   const limits = sessionLimits(agent, session);
   if (!limits.length) {
-    box.append(el('span', 'sm-limits-empty', agent && agent.online ? 'нет данных' : 'агент не в сети'));
+    box.append(el('span', 'sm-limits-empty', agent && agent.online ? uiText('нет данных') : uiText('агент не в сети')));
     return;
   }
   const first = limits[0];
   titleEl.textContent = limits.length === 1
-    ? `Лимит ${first.title || toolName(first.tool) || first.tool}`
-    : 'Остаток лимита';
+    ? uiFormat`Лимит ${first.title || toolName(first.tool) || first.tool}`
+    : uiText('Остаток лимита');
   // Ближайший сброс показываем один раз в заголовке секции: на телефоне
   // подсказка по наведению недоступна.
   let nearest = 0;
@@ -474,12 +475,12 @@ function renderLimits(agent, session) {
     }
   }
   const notes = [];
-  if (nearest) notes.push(`сброс ${resetText(nearest)}`);
+  if (nearest) notes.push(uiFormat`сброс ${resetText(nearest)}`);
   // Агент держит последний удачный ответ, если источник перестал отвечать
   // (Anthropic отвечает 429 на частые запросы): тогда пишем, когда лимиты
   // проверялись, чтобы старые проценты не выглядели свежими.
   const stale = limits.find((limit) => limit.updated_at && Date.now() - limit.updated_at > LIMITS_STALE_MS);
-  if (stale) notes.push(`данные на ${resetText(stale.updated_at)}`);
+  if (stale) notes.push(uiFormat`данные на ${resetText(stale.updated_at)}`);
   resetEl.textContent = notes.join(' · ');
   for (const limit of limits) {
     const row = el('div', 'sm-limit');
@@ -488,7 +489,7 @@ function renderLimits(agent, session) {
     const details = [];
     for (const m of meters) {
       const reset = resetText(m.resets_at);
-      details.push(`${m.label}: осталось ${m.left}%${reset ? `, сброс ${reset}` : ''}`);
+      details.push(uiFormat`${m.label}: осталось ${m.left}%${reset ? uiFormat`, сброс ${reset}` : ''}`);
       const line = el('div', 'sm-limit-row');
       const pct = Math.max(0, Math.min(100, Number(m.left) || 0));
       const bar = el('span', 'sm-limit-bar');
@@ -502,7 +503,7 @@ function renderLimits(agent, session) {
       );
       row.append(line);
     }
-    row.title = `${limit.title || limit.tool}: ${details.join(' · ')}${stale && stale === limit ? ` (проверено ${resetText(limit.updated_at)})` : ''}`;
+    row.title = `${limit.title || limit.tool}: ${details.join(' · ')}${stale && stale === limit ? uiFormat` (проверено ${resetText(limit.updated_at)})` : ''}`;
     box.append(row);
   }
 }
@@ -514,7 +515,7 @@ function limitHint(agent, session) {
     for (const m of limit.meters || []) {
       if (m.left !== 0) continue;
       const reset = resetText(m.resets_at);
-      parts.push(`${limit.title || limit.tool}: ${m.label} — 0%${reset ? `, сброс ${reset}` : ''}`);
+      parts.push(`${limit.title || limit.tool}: ${m.label} — 0%${reset ? uiFormat`, сброс ${reset}` : ''}`);
     }
   }
   return parts.join(' · ');
@@ -563,7 +564,7 @@ async function copySessionId(btn) {
   btn.classList.toggle('copied', ok);
   clearTimeout(copyIdTimer);
   if (ok) copyIdTimer = setTimeout(() => btn.classList.remove('copied'), 1500);
-  setHint(ok ? 'Идентификатор скопирован.' : 'Не удалось скопировать идентификатор.', !ok);
+  setHint(ok ? uiText('Идентификатор скопирован.') : uiText('Не удалось скопировать идентификатор.'), !ok);
 }
 $('copy-id').addEventListener('click', () => copySessionId($('copy-id')));
 $('sm-id').addEventListener('click', () => copySessionId($('sm-id')));
@@ -599,8 +600,8 @@ const copyTextTimers = new WeakMap();
 function copyTextButton(text) {
   const btn = el('button', 'copy-text');
   btn.type = 'button';
-  btn.title = 'Скопировать текст сообщения';
-  btn.setAttribute('aria-label', 'Скопировать текст сообщения');
+  btn.title = uiText('Скопировать текст сообщения');
+  btn.setAttribute('aria-label', uiText('Скопировать текст сообщения'));
   const copyIcon = icon([
     'M7 5.5h5A1.5 1.5 0 0 1 13.5 7v5a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 12V7A1.5 1.5 0 0 1 7 5.5Z',
     'M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5',
@@ -631,9 +632,9 @@ function resultLabel(text) {
   const t = String(text || '');
   if (/^[\[{][^\n]*\n\s+/.test(t.trim())) {
     const lines = t.trim().split('\n').length;
-    return `Результат: JSON · ${lines} стр.`;
+    return uiFormat`Результат: JSON · ${lines} стр.`;
   }
-  return `Результат: ${firstLine(t)}`;
+  return uiFormat`Результат: ${firstLine(t)}`;
 }
 
 // Строки диффа: заголовки файлов и хунков — отдельными классами, изменения —
@@ -657,7 +658,7 @@ function diffInfo(text) {
     else if (line.startsWith('+') && !line.startsWith('+++')) add++;
     else if (line.startsWith('-') && !line.startsWith('---')) del++;
   }
-  return { file: file || 'файл', add, del };
+  return { file: file || uiText('файл'), add, del };
 }
 
 // Правка файла: раскрыта сразу, чтобы изменения были видны без клика.
@@ -667,10 +668,10 @@ function diffDetails(text) {
   const info = diffInfo(text);
   const summary = el('summary');
   summary.append(
-    el('span', 'diff-name', `Изменения: ${info.file}`),
+    el('span', 'diff-name', uiFormat`Изменения: ${info.file}`),
     el('span', 'diff-stat', `+${info.add} −${info.del}`),
   );
-  if (info.file !== 'файл') summary.title = info.file;
+  if (info.file !== uiText('файл')) summary.title = info.file;
   const body = el('div', 'diff-body');
   const lines = text.split('\n');
   if (lines[lines.length - 1] === '') lines.pop();
@@ -719,7 +720,7 @@ function highlightOnOpen(details, body, build) {
     try {
       view = build();
     } catch (e) {
-      console.error('подсветка:', e);
+      console.error(uiText('подсветка:'), e);
     }
     if (view) {
       // Собранное подсветкой тоже отдаём разбору хешей: ссылка на коммит
@@ -843,7 +844,7 @@ function noticeLabel(text) {
   const summary = tag('summary');
   const status = tag('status');
   const failed = status && status !== 'completed';
-  const label = summary || `Уведомление: ${firstLine(text.replace(/<[^>]+>/g, ' ').trim())}`;
+  const label = summary || uiFormat`Уведомление: ${firstLine(text.replace(/<[^>]+>/g, ' ').trim())}`;
   return `${label}${failed ? ` (${status})` : ''}`;
 }
 
@@ -858,16 +859,16 @@ function askText(text) {
   }
   if (!Array.isArray(questions) || !questions.length) return null;
   const first = questions[0] || {};
-  const more = questions.length > 1 ? ` (и ещё ${questions.length - 1})` : '';
+  const more = questions.length > 1 ? uiFormat` (и ещё ${questions.length - 1})` : '';
   const blocks = questions.map((q) => {
     const lines = [q.header ? `${q.header}: ${q.question || ''}` : String(q.question || '')];
-    if (q.multiSelect) lines.push('(можно выбрать несколько)');
+    if (q.multiSelect) lines.push(uiText('(можно выбрать несколько)'));
     for (const o of Array.isArray(q.options) ? q.options : []) {
       lines.push(`  • ${o.label || ''}${o.description ? ` — ${o.description}` : ''}`);
     }
     return lines.join('\n');
   });
-  return { label: `Вопрос: ${firstLine(String(first.question || first.header || ''))}${more}`, text: blocks.join('\n\n') };
+  return { label: uiFormat`Вопрос: ${firstLine(String(first.question || first.header || ''))}${more}`, text: blocks.join('\n\n') };
 }
 
 function buildItem(item, call, opts = {}) {
@@ -887,13 +888,13 @@ function buildItem(item, call, opts = {}) {
     // текущий инструмент — и снимается из панели; очередь Claude Code (`cq:`)
     // модель прочтёт после текущего инструмента, убрать её можно только в консоли.
     const own = item.id.startsWith('queue:');
-    label.append(el('span', '', own ? 'В очереди — ждёт конца текущего шага' : 'В очереди — модель прочтёт после текущего шага'));
+    label.append(el('span', '', own ? uiText('В очереди — ждёт конца текущего шага') : uiText('В очереди — модель прочтёт после текущего шага')));
     if (own) {
       const cancel = el('button', 'queue-cancel');
       cancel.append(icon(['M5 5l6 6', 'M11 5l-6 6']));
       cancel.type = 'button';
-      cancel.title = 'Убрать из очереди';
-      cancel.setAttribute('aria-label', 'Убрать сообщение из очереди');
+      cancel.title = uiText('Убрать из очереди');
+      cancel.setAttribute('aria-label', uiText('Убрать сообщение из очереди'));
       cancel.addEventListener('click', () => cancelQueued(item));
       label.append(cancel);
     }
@@ -906,7 +907,7 @@ function buildItem(item, call, opts = {}) {
     const details = el('details');
     const body = el('div', 'body md');
     body.append(renderMarkdown(item.text, mdOptions()));
-    details.append(el('summary', '', 'Контекст сжат: сводка прежней части сессии'), body);
+    details.append(el('summary', '', uiText('Контекст сжат: сводка прежней части сессии')), body);
     node.append(details);
   } else if (item.kind === 'notice') {
     // Служебный запрос Claude Code (уведомление о фоновой задаче): не своё
@@ -921,7 +922,7 @@ function buildItem(item, call, opts = {}) {
     // Сессия сменила каталог (вошла в worktree или вышла из него): с этого
     // места команды выполняются уже там.
     const line = el('div', 'cwd-switch');
-    line.append(el('span', 'cwd-label', 'Каталог сменился →'), el('code', 'cwd-path', item.text));
+    line.append(el('span', 'cwd-label', uiText('Каталог сменился →')), el('code', 'cwd-path', item.text));
     line.title = item.text;
     node.append(line);
   } else if (item.kind === 'diff') {
@@ -938,9 +939,9 @@ function buildItem(item, call, opts = {}) {
     // Вопрос Claude с вариантами: в ленте — текстом, а не JSON аргументов.
     const ask = item.kind === 'tool_use' && item.tool === 'AskUserQuestion' ? askText(item.text) : null;
     const label =
-      item.kind === 'thinking' ? 'Размышление'
+      item.kind === 'thinking' ? uiText('Размышление')
       : ask ? ask.label
-      : item.kind === 'tool_use' ? `${item.tool || 'инструмент'}: ${firstLine(item.text)}`
+      : item.kind === 'tool_use' ? `${item.tool || uiText('инструмент')}: ${firstLine(item.text)}`
       : resultLabel(item.text);
     // Размышление — текст модели в Markdown: блоки кода в нём подсвечиваются
     // так же, как в ответе.
@@ -1256,6 +1257,7 @@ function turnAnswer(items) {
 
 // Склонение по числу: «1 вызов», «2 вызова», «5 вызовов».
 function turnPlural(n, one, few, many) {
+  if (uiLocale === 'en') return n === 1 ? one : many;
   const m10 = n % 10;
   const m100 = n % 100;
   if (m10 === 1 && m100 !== 11) return one;
@@ -1273,11 +1275,11 @@ function turnLabel(hidden) {
     else if (node.classList.contains('tool_use')) calls += 1;
   }
   const parts = [];
-  if (thoughts) parts.push(`${thoughts} ${turnPlural(thoughts, 'размышление', 'размышления', 'размышлений')}`);
-  if (calls) parts.push(`${calls} ${turnPlural(calls, 'вызов', 'вызова', 'вызовов')}`);
+  if (thoughts) parts.push(`${thoughts} ${turnPlural(thoughts, uiText('размышление'), uiText('размышления'), uiText('размышлений'))}`);
+  if (calls) parts.push(`${calls} ${turnPlural(calls, uiText('вызов'), uiText('вызова'), uiText('вызовов'))}`);
   if (!parts.length) {
     const steps = hidden.length;
-    parts.push(`${steps} ${turnPlural(steps, 'шаг', 'шага', 'шагов')}`);
+    parts.push(`${steps} ${turnPlural(steps, uiText('шаг'), uiText('шага'), uiText('шагов'))}`);
   }
   return parts.join(', ');
 }
@@ -1314,9 +1316,9 @@ function applyTurnFolds(container, key) {
     head.classList.toggle('folded', fold);
     const label = turnLabel(hidden);
     head.querySelector('.turn-head-label').textContent = label;
-    head.title = fold ? 'Развернуть ход' : 'Свернуть ход: останется только ответ';
+    head.title = fold ? uiText('Развернуть ход') : uiText('Свернуть ход: останется только ответ');
     head.setAttribute('aria-expanded', fold ? 'false' : 'true');
-    head.setAttribute('aria-label', fold ? `Развернуть ход: ${label}` : 'Свернуть ход: останется только ответ');
+    head.setAttribute('aria-label', fold ? uiFormat`Развернуть ход: ${label}` : uiText('Свернуть ход: останется только ответ'));
     const first = turn.items[0];
     if (fold) {
       if (head.parentNode !== container) container.insertBefore(head, first);
@@ -1552,7 +1554,7 @@ function applyHistory(msg) {
   const place = msg.reset && !stick && !feedRestore && (!quiet || drop.length) ? feedPlace() : null;
   if (msg.reset && !quiet) {
     feed.replaceChildren();
-    if (!msg.items.length) feed.append(el('div', 'empty', 'Лента пуста.'));
+    if (!msg.items.length) feed.append(el('div', 'empty', uiText('Лента пуста.')));
   } else if (msg.items.length && !nodes.size) {
     feed.replaceChildren();
   }

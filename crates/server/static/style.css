@@ -143,6 +143,7 @@ input, textarea, select {
 .sidebar-resize[hidden] { display: none; }
 .sidebar-resize:focus-visible { outline: none; }
 body.list-resizing { cursor: col-resize; user-select: none; }
+.sidebar > .language { align-self: flex-start; margin: 0 14px; padding: 8px 0; font-size: 13px; }
 .sidebar header { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; }
 .sidebar header .link { margin-left: auto; }
 /* Колокольчик push-уведомлений этого устройства: стоит справа, перед «Выйти». */

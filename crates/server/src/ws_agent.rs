@@ -547,6 +547,21 @@ pub(crate) fn on_agent_msg(
             inner.list_scroll.insert(owner.to_owned(), (ts, pos));
             inner.broadcast_agents();
         }
+        AgentMsg::Language { language, ts } => {
+            if ts <= 0 || ts == i64::MAX {
+                return None;
+            }
+            let stale = inner
+                .language
+                .get(owner)
+                .is_some_and(|(was, _)| *was >= ts);
+            if !stale {
+                inner.language.insert(owner.to_owned(), (ts, language));
+                inner.broadcast_agents();
+            }
+            let (ts, language) = inner.language[owner];
+            inner.to_all_agents(owner, &ServerMsg::Language { language, ts });
+        }
         AgentMsg::ListWidth { width, ts } => {
             // Ширина списка — тот же случай, что и место прокрутки: она одна на
             // пользователя и хранится у агентов. Значение от агента, который был

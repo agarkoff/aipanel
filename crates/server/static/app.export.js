@@ -10,7 +10,7 @@ const exportWaits = new Map(); // id команды -> { btn, filename, timer }
 function exportButton(item) {
   const btn = el('button', 'export-pdf');
   btn.type = 'button';
-  btn.title = 'Экспортировать сообщение в PDF';
+  btn.title = uiText('Экспортировать сообщение в PDF');
   btn.setAttribute('aria-label', btn.title);
   btn.append(icon([
     'M4 1.5h5l3 3v10H4Z',
@@ -23,14 +23,14 @@ function exportButton(item) {
 }
 
 function exportFilename(item, cur) {
-  const title = (cur.session && cur.session.title) || 'сообщение';
-  const who = item.role === 'user' ? 'вопрос' : 'ответ';
+  const title = (cur.session && cur.session.title) || uiText('сообщение');
+  const who = item.role === 'user' ? uiText('вопрос') : uiText('ответ');
   const clean = `${title} — ${who}`
     .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 100);
-  return `${clean || 'сообщение'}.pdf`;
+  return `${clean || uiText('сообщение')}.pdf`;
 }
 
 function exportMessage(item, btn) {
@@ -48,17 +48,17 @@ function exportMessage(item, btn) {
     role: item.role === 'user' ? 'user' : 'assistant',
     when,
   })) {
-    setHint('Нет соединения с сервером.', true);
+    setHint(uiText('Нет соединения с сервером.'), true);
     return;
   }
   btn.disabled = true;
   const timer = setTimeout(() => {
     if (!exportWaits.delete(id)) return;
     btn.disabled = false;
-    setHint('Экспорт PDF: агент не ответил.', true);
+    setHint(uiText('Экспорт PDF: агент не ответил.'), true);
   }, 60000);
   exportWaits.set(id, { btn, filename, timer });
-  setHint('Собираем PDF через LaTeX…');
+  setHint(uiText('Собираем PDF через LaTeX…'));
 }
 
 function onExportPdf(msg) {
@@ -68,7 +68,7 @@ function onExportPdf(msg) {
   clearTimeout(wait.timer);
   if (wait.btn) wait.btn.disabled = false;
   if (msg.error) {
-    setHint(`Экспорт PDF: ${msg.error}`, true);
+    setHint(uiFormat`Экспорт PDF: ${msg.error}`, true);
     return;
   }
   let bytes;
@@ -77,7 +77,7 @@ function onExportPdf(msg) {
     bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   } catch {
-    setHint('Экспорт PDF: пришёл повреждённый файл.', true);
+    setHint(uiText('Экспорт PDF: пришёл повреждённый файл.'), true);
     return;
   }
   const blob = new Blob([bytes], { type: 'application/pdf' });
@@ -90,5 +90,5 @@ function onExportPdf(msg) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  setHint('PDF сохранён.');
+  setHint(uiText('PDF сохранён.'));
 }

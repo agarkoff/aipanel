@@ -53,7 +53,7 @@ function buildPrompt(prompt, activeTab) {
   const card = el('div', `prompt ${prompt.kind}`);
   card.dataset.prompt = prompt.id;
   card.append(
-    el('div', 'prompt-title', prompt.title || (prompt.kind === 'permission' ? 'Требуется разрешение' : 'Вопрос инструмента')),
+    el('div', 'prompt-title', prompt.title || (prompt.kind === 'permission' ? uiText('Требуется разрешение') : uiText('Вопрос инструмента'))),
   );
   if (prompt.text) card.append(el('div', 'prompt-text', prompt.text));
   if (prompt.kind === 'permission') buildPermission(card, prompt);
@@ -73,15 +73,15 @@ function buildPermission(card, prompt) {
     b.addEventListener('click', () => sendPromptReply(prompt, { decision }));
     actions.append(b);
   };
-  button('Разрешить', 'primary', 'once');
+  button(uiText('Разрешить'), 'primary', 'once');
   if (prompt.save && prompt.save.length) {
-    button('Разрешить всегда', '', 'always', `Применит: ${prompt.save.join(', ')}`);
+    button(uiText('Разрешить всегда'), '', 'always', uiFormat`Применит: ${prompt.save.join(', ')}`);
   }
-  button('Отклонить', 'danger', 'reject');
+  button(uiText('Отклонить'), 'danger', 'reject');
   card.append(actions);
   // Видно, что именно будет разрешено навсегда, — как в окне opencode.
   if (prompt.save && prompt.save.length) {
-    card.append(el('div', 'prompt-save', `Всегда разрешит: ${prompt.save.join(', ')}`));
+    card.append(el('div', 'prompt-save', uiFormat`Всегда разрешит: ${prompt.save.join(', ')}`));
   }
 }
 
@@ -114,10 +114,10 @@ function buildForm(card, prompt, activeTab) {
     submitPrompt(prompt);
   });
   const actions = el('div', 'prompt-actions');
-  const ok = el('button', 'primary', 'Отправить');
+  const ok = el('button', 'primary', uiText('Отправить'));
   ok.type = 'button';
   ok.addEventListener('click', () => submitPrompt(prompt));
-  const cancel = el('button', 'link', 'Отменить');
+  const cancel = el('button', 'link', uiText('Отменить'));
   cancel.type = 'button';
   cancel.addEventListener('click', () => sendPromptReply(prompt, { cancel: true }));
   actions.append(ok, cancel);
@@ -235,7 +235,7 @@ function buildField(f, initial, changed) {
       if (url.protocol === 'http:' || url.protocol === 'https:') href = url.href;
     } catch {}
     if (href) {
-      const link = el('a', 'prompt-external', 'Открыть');
+      const link = el('a', 'prompt-external', uiText('Открыть'));
       link.href = href;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
@@ -269,11 +269,11 @@ function buildField(f, initial, changed) {
     };
     for (const o of f.options) addChoice(o.value, o.label, o.description);
     if (f.custom) {
-      customRadio = addChoice('__custom__', 'Другой вариант', '');
+      customRadio = addChoice('__custom__', uiText('Другой вариант'), '');
       const row = el('div', 'prompt-custom');
       customInput = document.createElement('input');
       customInput.type = 'text';
-      customInput.placeholder = 'Своё значение';
+      customInput.placeholder = uiText('Своё значение');
       customInput.addEventListener('input', changed);
       row.append(customInput);
       box.append(row);
@@ -331,14 +331,14 @@ function buildField(f, initial, changed) {
       customBox = document.createElement('input');
       customBox.type = 'checkbox';
       const text = el('span', 'choice-text');
-      text.append(el('span', 'choice-label', 'Другой вариант'));
+      text.append(el('span', 'choice-label', uiText('Другой вариант')));
       line.append(customBox, text);
       customBox.addEventListener('change', () => { syncCustom(); changed(); });
       box.append(line);
       const row = el('div', 'prompt-custom');
       customInput = document.createElement('input');
       customInput.type = 'text';
-      customInput.placeholder = 'Своё значение';
+      customInput.placeholder = uiText('Своё значение');
       customInput.addEventListener('input', changed);
       row.append(customInput);
       box.append(row);
@@ -368,7 +368,7 @@ function buildField(f, initial, changed) {
     syncCustom();
   } else if (f.kind === 'boolean') {
     const select = document.createElement('select');
-    for (const [value, label] of [['', 'Не выбрано'], ['true', 'Да'], ['false', 'Нет']]) {
+    for (const [value, label] of [['', uiText('Не выбрано')], ['true', uiText('Да')], ['false', uiText('Нет')]]) {
       const opt = el('option', '', label);
       opt.value = value;
       select.append(opt);
@@ -493,38 +493,38 @@ function collectAnswer(prompt) {
 function fieldError(f, value, allRequired) {
   const label = f.title || f.key;
   if ((f.required || allRequired) && !fieldHasValue(f, value)) {
-    return `${label}: ${f.kind === 'multiselect' ? 'выберите хотя бы один вариант' : 'укажите значение'}`;
+    return `${label}: ${f.kind === 'multiselect' ? uiText('выберите хотя бы один вариант') : uiText('укажите значение')}`;
   }
   if (!fieldHasValue(f, value)) return '';
   if (f.kind === 'multiselect') {
-    if (f.min_items !== undefined && value.length < f.min_items) return `${label}: выберите не меньше ${f.min_items}`;
-    if (f.max_items !== undefined && value.length > f.max_items) return `${label}: выберите не больше ${f.max_items}`;
+    if (f.min_items !== undefined && value.length < f.min_items) return uiFormat`${label}: выберите не меньше ${f.min_items}`;
+    if (f.max_items !== undefined && value.length > f.max_items) return uiFormat`${label}: выберите не больше ${f.max_items}`;
   } else if (f.kind === 'number' || f.kind === 'integer') {
-    if (!Number.isFinite(value)) return `${label}: нужно число`;
-    if (f.kind === 'integer' && !Number.isInteger(value)) return `${label}: нужно целое число`;
-    if (f.min !== undefined && value < f.min) return `${label}: не меньше ${f.min}`;
-    if (f.max !== undefined && value > f.max) return `${label}: не больше ${f.max}`;
+    if (!Number.isFinite(value)) return uiFormat`${label}: нужно число`;
+    if (f.kind === 'integer' && !Number.isInteger(value)) return uiFormat`${label}: нужно целое число`;
+    if (f.min !== undefined && value < f.min) return uiFormat`${label}: не меньше ${f.min}`;
+    if (f.max !== undefined && value > f.max) return uiFormat`${label}: не больше ${f.max}`;
   } else if (typeof value === 'string') {
-    if (f.min_length !== undefined && value.length < f.min_length) return `${label}: не короче ${f.min_length} символов`;
-    if (f.max_length !== undefined && value.length > f.max_length) return `${label}: не длиннее ${f.max_length} символов`;
+    if (f.min_length !== undefined && value.length < f.min_length) return uiFormat`${label}: не короче ${f.min_length} символов`;
+    if (f.max_length !== undefined && value.length > f.max_length) return uiFormat`${label}: не длиннее ${f.max_length} символов`;
     if (f.pattern) {
       try {
-        if (!new RegExp(f.pattern).test(value)) return `${label}: не соответствует формату`;
+        if (!new RegExp(f.pattern).test(value)) return uiFormat`${label}: не соответствует формату`;
       } catch {
         // Некорректное выражение проверит сам opencode.
       }
     }
-    if (f.format === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return `${label}: нужен адрес почты`;
+    if (f.format === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return uiFormat`${label}: нужен адрес почты`;
     if (f.format === 'uri') {
       try {
         new URL(value);
       } catch {
-        return `${label}: нужна ссылка`;
+        return uiFormat`${label}: нужна ссылка`;
       }
     }
-    if (f.format === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return `${label}: нужна дата в виде ГГГГ-ММ-ДД`;
+    if (f.format === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return uiFormat`${label}: нужна дата в виде ГГГГ-ММ-ДД`;
     if (f.format === 'date-time' && Number.isNaN(new Date(value).getTime())) {
-      return `${label}: нужны дата и время`;
+      return uiFormat`${label}: нужны дата и время`;
     }
   }
   return '';
@@ -585,13 +585,13 @@ function sendPromptReply(prompt, payload) {
     ...payload,
   };
   if (!send(msg)) {
-    setHint('Нет соединения с сервером.', true);
+    setHint(uiText('Нет соединения с сервером.'), true);
     return;
   }
   promptSending.add(prompt.id);
   promptReplyIds.set(id, { id: prompt.id, kind: prompt.kind });
   setPromptBusy(prompt.id, true);
-  setHint(payload.cancel ? 'Отменяем запрос…' : 'Отправляем ответ…');
+  setHint(payload.cancel ? uiText('Отменяем запрос…') : uiText('Отправляем ответ…'));
 }
 
 function setPromptBusy(id, busy) {
@@ -617,9 +617,9 @@ function onPromptResult(msg) {
     const cur = current();
     if (cur && cur.session.tool === 'claude') {
       // Разрешение получает сам Claude Code, вопрос — окно его консоли.
-      setHint(sent && sent.kind === 'permission' ? 'Разрешение отправлено в Claude Code.' : 'Ответ введён в окно Claude Code.');
+      setHint(sent && sent.kind === 'permission' ? uiText('Разрешение отправлено в Claude Code.') : uiText('Ответ введён в окно Claude Code.'));
     } else {
-      setHint('Ответ отправлен в opencode.');
+      setHint(uiText('Ответ отправлен в opencode.'));
     }
     return;
   }
@@ -627,8 +627,8 @@ function onPromptResult(msg) {
     promptSending.delete(promptId);
     setPromptBusy(promptId, false);
   }
-  const error = `Ошибка: ${msg.error || 'неизвестная'}`;
+  const error = uiFormat`Ошибка: ${msg.error || uiText('неизвестная')}`;
   setHint(error, true);
   const card = promptId && promptCards.get(promptId);
-  if (card) card.querySelector('.prompt-error').textContent = msg.error || 'Не удалось отправить ответ.';
+  if (card) card.querySelector('.prompt-error').textContent = msg.error || uiText('Не удалось отправить ответ.');
 }

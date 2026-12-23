@@ -75,16 +75,16 @@ function pickVoiceMime() {
 async function startVoice() {
   if (voiceRec) return;
   if (!connUp()) {
-    setHint('Голосовой ввод: нет связи с панелью.', true);
+    setHint(uiText('Голосовой ввод: нет связи с панелью.'), true);
     return;
   }
   if (!selected) {
-    setHint('Голосовой ввод: сначала откройте сессию.', true);
+    setHint(uiText('Голосовой ввод: сначала откройте сессию.'), true);
     return;
   }
   const agent = agents.find((a) => a.name === selected.agent);
   if (!agent || !agent.online) {
-    setHint('Голосовой ввод: агент не в сети.', true);
+    setHint(uiText('Голосовой ввод: агент не в сети.'), true);
     return;
   }
   let stream;
@@ -105,8 +105,8 @@ async function startVoice() {
     const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
     setHint(
       denied
-        ? 'Голосовой ввод: браузер не дал доступ к микрофону.'
-        : `Голосовой ввод: микрофон недоступен (${(e && e.name) || 'ошибка'}).`,
+        ? uiText('Голосовой ввод: браузер не дал доступ к микрофону.')
+        : uiFormat`Голосовой ввод: микрофон недоступен (${(e && e.name) || uiText('ошибка')}).`,
       true,
     );
     return;
@@ -138,7 +138,7 @@ async function startVoice() {
   for (const track of stream.getAudioTracks()) {
     track.addEventListener('mute', () => {
       if (voiceRec === st) {
-        setHint('Голосовой ввод: микрофон замолчал — его заняло другое приложение.', true);
+        setHint(uiText('Голосовой ввод: микрофон замолчал — его заняло другое приложение.'), true);
       }
     });
   }
@@ -147,7 +147,7 @@ async function startVoice() {
   st.limit = setTimeout(stopVoice, VOICE_MAX_MS);
   rec.start();
   renderVoice();
-  setHint('Говорю… 0:00. Микрофон — закончить.');
+  setHint(uiText('Говорю… 0:00. Микрофон — закончить.'));
 }
 
 // Подсказка по ходу записи: пик уровня за прошедшее время и секунды. Наверх
@@ -166,12 +166,12 @@ function voiceTick(st) {
   // решение принимается по самому файлу.
   if (secs >= 2 && st.meter && st.meter.ready() && st.peak < VOICE_MIN_PEAK) {
     setHint(
-      `Говорю… ${time}. Микрофон молчит: звука не слышно. Проверьте, не занят ли он другим приложением.`,
+      uiFormat`Говорю… ${time}. Микрофон молчит: звука не слышно. Проверьте, не занят ли он другим приложением.`,
       true,
     );
     return;
   }
-  setHint(`Говорю… ${time}. Микрофон — закончить.`);
+  setHint(uiFormat`Говорю… ${time}. Микрофон — закончить.`);
 }
 
 // Точная проверка записи: декодируем сам файл и смотрим, есть ли в нём звук.
@@ -265,11 +265,11 @@ async function voiceStopped(st, chunks) {
 
   const blob = new Blob(chunks, { type: voiceMime || 'audio/webm' });
   if (!blob.size) {
-    setHint('Голосовой ввод: пустая запись, микрофон ничего не услышал.', true);
+    setHint(uiText('Голосовой ввод: пустая запись, микрофон ничего не услышал.'), true);
     return;
   }
   if (blob.size > VOICE_MAX_BYTES) {
-    setHint('Голосовой ввод: запись слишком длинная — говорите короче.', true);
+    setHint(uiText('Голосовой ввод: запись слишком длинная — говорите короче.'), true);
     return;
   }
   // Микрофон мог молчать всю запись: агенту отправлять нечего. Модель на
@@ -282,50 +282,50 @@ async function voiceStopped(st, chunks) {
       (loudness.total >= 1 && loudness.secs < loudness.total * VOICE_MIN_SPEECH_RATIO));
   if (dead) {
     setHint(
-      'Голосовой ввод: в записи тишина — микрофон молчит. Проверьте, не занят ли он другим приложением или наушниками.',
+      uiText('Голосовой ввод: в записи тишина — микрофон молчит. Проверьте, не занят ли он другим приложением или наушниками.'),
       true,
     );
     return;
   }
   if (loudness && loudness.secs < VOICE_MIN_SPEECH_S) {
-    setHint('Голосовой ввод: в записи почти нет речи — говорите ближе к микрофону.', true);
+    setHint(uiText('Голосовой ввод: в записи почти нет речи — говорите ближе к микрофону.'), true);
     return;
   }
   const audio = await blobToBase64(blob);
   if (!audio) {
-    setHint('Голосовой ввод: не удалось прочитать запись.', true);
+    setHint(uiText('Голосовой ввод: не удалось прочитать запись.'), true);
     return;
   }
   startVoiceWait(st.agent, st.session);
   if (!send({ t: 'transcribe', id: voiceWait.id, agent: st.agent, audio })) {
-    endVoiceWait('Голосовой ввод: нет соединения с сервером.', true);
+    endVoiceWait(uiText('Голосовой ввод: нет соединения с сервером.'), true);
   }
 }
 
 function startVoiceWait(agent, session) {
   endVoiceWait();
   voiceWait = { id: String(++cmdSeq), agent, session, timers: [] };
-  setHint('Распознаю…');
+  setHint(uiText('Распознаю…'));
   voiceWait.timers.push(
     setTimeout(() => {
-      if (voiceWait) setHint('Всё ещё распознаю: агент считает запись на своём процессоре.');
+      if (voiceWait) setHint(uiText('Всё ещё распознаю: агент считает запись на своём процессоре.'));
     }, VOICE_SLOW_MS),
   );
   voiceWait.timers.push(
     setTimeout(() => {
-      if (voiceWait) setHint('Агент готовит первую запись: скачивает модель. Это один раз.');
+      if (voiceWait) setHint(uiText('Агент готовит первую запись: скачивает модель. Это один раз.'));
     }, VOICE_DOWNLOAD_MS),
   );
   voiceWait.timers.push(
     setTimeout(() => {
       if (voiceWait) {
-        setHint('Агент молчит: возможно, он отключился.');
+        setHint(uiText('Агент молчит: возможно, он отключился.'));
       }
     }, VOICE_STALE_MS),
   );
   voiceWait.timers.push(
     setTimeout(() => {
-      endVoiceWait('Голосовой ввод: агент не ответил за 15 минут.', true);
+      endVoiceWait(uiText('Голосовой ввод: агент не ответил за 15 минут.'), true);
     }, VOICE_WAIT_MS),
   );
 }
@@ -344,18 +344,18 @@ function onTranscript(msg) {
   const { agent, session } = voiceWait;
   endVoiceWait();
   if (msg.error) {
-    setHint(`Голосовой ввод: ${msg.error}`, true);
+    setHint(uiFormat`Голосовой ввод: ${msg.error}`, true);
     return;
   }
   const text = String(msg.text || '').trim();
   if (!text) {
-    setHint('Голосовой ввод: в записи не разобрать слов.', true);
+    setHint(uiText('Голосовой ввод: в записи не разобрать слов.'), true);
     return;
   }
   // Пока шло распознавание, человек мог уйти в другую сессию: текст тогда
   // вставлять некуда, и он не должен пропасть молча.
   if (!selected || selected.agent !== agent || selected.session !== session) {
-    setHint('Голосовой ввод: распознано, но открыта другая сессия — текст не вставлен.', true);
+    setHint(uiText('Голосовой ввод: распознано, но открыта другая сессия — текст не вставлен.'), true);
     return;
   }
   insertVoiceText(text);
@@ -385,12 +385,12 @@ function updateSendButton() {
   const offline = !connUp();
   btn.disabled = !recording && (sendBusy || sendLocked || offline);
   const [label, title] = recording
-    ? ['Закончить', 'Закончить запись и распознать']
+    ? [uiText('Закончить'), uiText('Закончить запись и распознать')]
     : offline
-      ? [empty ? 'Голосом' : 'Отправить', 'Нет связи с панелью — отправка недоступна']
+      ? [empty ? uiText('Голосом') : uiText('Отправить'), uiText('Нет связи с панелью — отправка недоступна')]
       : empty
-        ? ['Голосом', 'Голосовой ввод']
-        : ['Отправить', 'Отправить (Enter)'];
+        ? [uiText('Голосом'), uiText('Голосовой ввод')]
+        : [uiText('Отправить'), uiText('Отправить (Enter)')];
   btn.setAttribute('aria-label', title);
   btn.title = title;
   const span = btn.querySelector('.label');
@@ -435,7 +435,7 @@ function initVoice() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && voiceRec) {
       stopVoice();
-      setHint('Голосовой ввод: запись остановлена — панель свернули.');
+      setHint(uiText('Голосовой ввод: запись остановлена — панель свернули.'));
     }
   });
   window.addEventListener('pagehide', () => {

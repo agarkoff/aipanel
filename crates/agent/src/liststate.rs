@@ -33,6 +33,10 @@ struct File {
     /// агенты выбирают свежее значение, а не то, что пришло последним.
     #[serde(default)]
     width_ts: i64,
+    #[serde(default)]
+    language: aipanel_proto::UiLanguage,
+    #[serde(default)]
+    language_ts: i64,
 }
 
 pub struct Store {
@@ -88,6 +92,11 @@ impl Store {
         self.load().collapsed
     }
 
+    pub fn language(&self) -> (aipanel_proto::UiLanguage, i64) {
+        let file = self.load();
+        (file.language, file.language_ts)
+    }
+
     /// Ширина списка сессий и время её записи: `(0, 0)` — ширину ещё не
     /// задавали. Ширина одна на пользователя, поэтому сервер сверяет время.
     pub fn width(&self) -> (u32, i64) {
@@ -105,6 +114,17 @@ impl Store {
         }
         file.width = width.min(aipanel_proto::MAX_LIST_WIDTH);
         file.width_ts = ts;
+        self.save(&file)?;
+        Ok(true)
+    }
+
+    pub fn set_language(&mut self, language: aipanel_proto::UiLanguage, ts: i64) -> Result<bool, String> {
+        let mut file = self.load();
+        if ts <= file.language_ts {
+            return Ok(false);
+        }
+        file.language = language;
+        file.language_ts = ts;
         self.save(&file)?;
         Ok(true)
     }
@@ -210,6 +230,10 @@ fn merge(file: &mut File, theirs: File) {
         }
     }
     // Ширина одна на пользователя: у общего файла остаётся более свежая.
+    if theirs.language_ts > file.language_ts {
+        file.language = theirs.language;
+        file.language_ts = theirs.language_ts;
+    }
     if theirs.width_ts > file.width_ts {
         file.width = theirs.width.min(aipanel_proto::MAX_LIST_WIDTH);
         file.width_ts = theirs.width_ts;
@@ -358,6 +382,19 @@ mod tests {
         }
         assert_eq!(store.collapsed().len(), MAX_COLLAPSED_SESSIONS);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn language_survives_restart_and_stale_updates() {
+        use aipanel_proto::UiLanguage::{En, Ru};
+        let path = tmp("language");
+        let mut store = Store::at(path.clone());
+        assert_eq!(store.language(), (Ru, 0));
+        assert!(store.set_language(En, 10).unwrap());
+        assert!(!store.set_language(Ru, 5).unwrap());
+        store.set_width(420, 20).unwrap();
+        assert_eq!(Store::at(path.clone()).language(), (En, 10));
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

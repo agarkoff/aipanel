@@ -19,6 +19,7 @@
   <h1><img class="logo" src="/icon.svg" alt="" width="30" height="30">AiPanel</h1>
   <input id="password" type="password" placeholder="Пароль" autocomplete="current-password" required>
   <button type="submit">Войти</button>
+  <button type="button" class="link language" lang="en" title="Switch to English">English</button>
   <p id="login-error" class="error"></p>
 </form>
 
@@ -51,6 +52,7 @@
       <button id="filter-chats" class="filter-chats" type="button" aria-pressed="false" title="Искать по тексту переписки">в чатах</button>
     </div>
     <div id="sessions" class="sessions"></div>
+    <button id="language" type="button" class="link language" lang="en" title="Switch to English">English</button>
     <p id="hint-list" class="hint hint-list"></p>
     <!-- Разделитель: ширину списка тянут мышью за правый край, с клавиатуры
          меняют стрелками; двойной щелчок возвращает ширину по умолчанию. -->
@@ -838,6 +840,7 @@
   <p id="shot-hint" class="shot-hint"></p>
 </dialog>
 
+<script src="/app.i18n.js"></script>
 <script src="/hl.js"></script>
 <script src="/md.js"></script>
 <script src="/suggest.js"></script>

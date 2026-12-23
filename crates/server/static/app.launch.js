@@ -26,10 +26,10 @@ const launchModelSuggest = Suggest.attach($('launch-model'), {
   rank: (item) => (item.recent ? 0 : 1),
   emptyText: (q) =>
     q
-      ? 'Ничего не найдено.'
+      ? uiText('Ничего не найдено.')
       : modelsLoading($('launch-agent').value, $('launch-tool').value)
-        ? 'Загружаем модели…'
-        : 'Список моделей не пришёл: без него запуск не уходит.',
+        ? uiText('Загружаем модели…')
+        : uiText('Список моделей не пришёл: без него запуск не уходит.'),
   emptyOnQueryless: true,
 });
 
@@ -202,10 +202,10 @@ function syncLaunchModel() {
   $('launch-model').value = launchModelPrefill;
   $('launch-model').placeholder =
     tool === 'claude'
-      ? 'Выберите модель из списка (например, sonnet)'
+      ? uiText('Выберите модель из списка (например, sonnet)')
       : tool === 'codex'
-        ? 'Выберите модель из списка (например, gpt-6.1-sol)'
-        : 'Выберите модель из списка (провайдер/модель)';
+        ? uiText('Выберите модель из списка (например, gpt-6.1-sol)')
+        : uiText('Выберите модель из списка (провайдер/модель)');
   launchModelSuggest.close();
   requestLaunchModels();
 }
@@ -238,7 +238,7 @@ function pickLaunchTool(agentName, preferred) {
 function openLaunch(prefill) {
   const online = agents.filter((a) => a.online);
   if (!online.length) {
-    setHint('Нет подключённых агентов: новую сессию запускать негде.', true);
+    setHint(uiText('Нет подключённых агентов: новую сессию запускать негде.'), true);
     return;
   }
   fillLaunchAgents();
@@ -344,21 +344,21 @@ $('launch-form').addEventListener('submit', (e) => {
   const cwd = $('launch-cwd').value.trim();
   const model = $('launch-model').value.trim();
   if (!agent) {
-    launchHint('Нет подключённых агентов.', true);
+    launchHint(uiText('Нет подключённых агентов.'), true);
     return;
   }
   if (!tool) {
-    launchHint('На этом компьютере не установлен ни один инструмент.', true);
+    launchHint(uiText('На этом компьютере не установлен ни один инструмент.'), true);
     return;
   }
   if (!cwd) {
-    launchHint('Укажите каталог.', true);
+    launchHint(uiText('Укажите каталог.'), true);
     $('launch-cwd').focus();
     return;
   }
   // Модель всегда явная и только из списка агента: без выбора запуск не уходит.
   if (!model) {
-    launchHint('Выберите модель из списка.', true);
+    launchHint(uiText('Выберите модель из списка.'), true);
     launchModelSuggest.open();
     $('launch-model').focus();
     return;
@@ -367,8 +367,8 @@ $('launch-form').addEventListener('submit', (e) => {
   if (known !== true) {
     launchHint(
       known === null
-        ? 'Список моделей ещё не пришёл. Подождите немного.'
-        : 'Такой модели нет в списке. Выберите пункт из подсказок.',
+        ? uiText('Список моделей ещё не пришёл. Подождите немного.')
+        : uiText('Такой модели нет в списке. Выберите пункт из подсказок.'),
       true,
     );
     if (known === null) requestLaunchModels();
@@ -389,13 +389,13 @@ function startLaunch(req) {
   const id = String(++cmdSeq);
   const msg = { t: 'start', id, agent: req.agent, tool: req.tool, cwd: req.cwd, model: req.model, create: req.create };
   if (!send(msg)) {
-    launchHint('Нет соединения с сервером.', true);
+    launchHint(uiText('Нет соединения с сервером.'), true);
     return false;
   }
   launchId = id;
   launchRequest = req;
   $('launch-ok').disabled = true;
-  launchHint(req.create ? 'Создаём каталог и запускаем…' : 'Запускаем…');
+  launchHint(req.create ? uiText('Создаём каталог и запускаем…') : uiText('Запускаем…'));
   return true;
 }
 
@@ -411,7 +411,7 @@ function onLaunchResult(msg) {
       askMkdir(req);
       return;
     }
-    launchHint(`Ошибка: ${msg.error || 'неизвестная'}`, true);
+    launchHint(uiFormat`Ошибка: ${msg.error || uiText('неизвестная')}`, true);
     return;
   }
   // Агент запомнил запуск у себя (`launch.json`) — инструмент, модель и место
@@ -432,12 +432,12 @@ function onLaunchResult(msg) {
   };
   setHint(
     req.tool === 'claude'
-      ? 'Открываем окно Claude Code…'
+      ? uiText('Открываем окно Claude Code…')
       : req.tool === 'codex'
-        ? 'Открываем сессию Codex…'
+        ? uiText('Открываем сессию Codex…')
         : req.tool === 'dsh'
-          ? 'Открываем сессию DSH…'
-          : 'Открываем окно opencode…',
+          ? uiText('Открываем сессию DSH…')
+          : uiText('Открываем окно opencode…'),
   );
   checkPendingLaunch();
 }
@@ -470,7 +470,7 @@ function checkPendingLaunch() {
   if (Date.now() > pendingLaunch.until) {
     pendingLaunch = null;
     setHint(
-      'Сессия не появилась в списке. Проверьте окно на компьютере: возможно, оно ждёт ответа на первый вопрос.',
+      uiText('Сессия не появилась в списке. Проверьте окно на компьютере: возможно, оно ждёт ответа на первый вопрос.'),
       true,
     );
   }
@@ -484,12 +484,12 @@ function checkPendingLaunch() {
 function askMkdir(req) {
   if (mkdirRequest) return;
   mkdirRequest = req;
-  $('mkdir-text').textContent = `Каталога «${req.cwd}» на компьютере «${req.agent}» нет. Создать его?`;
+  $('mkdir-text').textContent = uiFormat`Каталога «${req.cwd}» на компьютере «${req.agent}» нет. Создать его?`;
   $('mkdir-hint').textContent = '';
   $('mkdir-hint').className = 'hint';
   $('mkdir-ok').disabled = false;
   $('mkdir-cancel').disabled = false;
-  launchHint(`Каталога «${req.cwd}» нет.`);
+  launchHint(uiFormat`Каталога «${req.cwd}» нет.`);
   if (!$('mkdir').open) $('mkdir').showModal();
 }
 
@@ -498,7 +498,7 @@ function closeMkdir() {
   if (!mkdirRequest) return;
   mkdirRequest = null;
   $('mkdir').close();
-  launchHint('Каталог не создан.');
+  launchHint(uiText('Каталог не создан.'));
   $('launch-cwd').focus();
 }
 
@@ -507,7 +507,7 @@ $('mkdir-cancel').addEventListener('click', closeMkdir);
 // Esc закрывает окно сам, поэтому здесь только сбрасываем ожидающий запуск.
 $('mkdir').addEventListener('cancel', () => {
   mkdirRequest = null;
-  launchHint('Каталог не создан.');
+  launchHint(uiText('Каталог не создан.'));
   $('launch-cwd').focus();
 });
 

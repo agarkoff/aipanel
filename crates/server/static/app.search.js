@@ -35,8 +35,8 @@ function toggleChatSearch() {
   btn.classList.toggle('on', chatSearchOn);
   btn.setAttribute('aria-pressed', String(chatSearchOn));
   $('filter').placeholder = chatSearchOn
-    ? 'Название, каталог, переписка'
-    : 'Название или каталог';
+    ? uiText('Название, каталог, переписка')
+    : uiText('Название или каталог');
   if (!chatSearchOn) {
     stopSearch();
     renderSessions();
@@ -107,7 +107,7 @@ function addSearchAgents() {
       if (rec.status === 'wait' || rec.status === 'search') {
         clearTimeout(rec.timer);
         rec.status = 'failed';
-        rec.error = 'агент не в сети';
+        rec.error = uiText('агент не в сети');
         changed = true;
       }
     }
@@ -132,13 +132,13 @@ function runSearch(seq) {
     rec.status = 'search';
     if (!send({ t: 'search', id, agent: name, q: st.q })) {
       rec.status = 'failed';
-      rec.error = 'нет соединения с сервером';
+      rec.error = uiText('нет соединения с сервером');
       continue;
     }
     rec.timer = setTimeout(() => {
       if (rec.status !== 'search') return;
       rec.status = 'failed';
-      rec.error = 'агент не ответил';
+      rec.error = uiText('агент не ответил');
       renderSessions();
     }, SEARCH_WAIT);
   }
@@ -200,14 +200,14 @@ function searchPlan(q) {
 function searchStatus(st, hits) {
   const recs = [...st.agents.values()];
   const searching = recs.some((r) => r.status === 'wait' || r.status === 'search');
-  if (!recs.length) return agents.some((a) => a.online) ? 'Ищу в переписке…' : '';
+  if (!recs.length) return agents.some((a) => a.online) ? uiText('Ищу в переписке…') : '';
   if (searching) {
-    return hits.length ? 'Ищу дальше в переписке…' : 'Ищу в переписке…';
+    return hits.length ? uiText('Ищу дальше в переписке…') : uiText('Ищу в переписке…');
   }
   if (hits.length) return '';
   const failed = recs.find((r) => r.status === 'failed' && r.error);
-  if (failed) return `Поиск в переписке не удался: ${failed.error}`;
-  return 'В переписке ничего не найдено.';
+  if (failed) return uiFormat`Поиск в переписке не удался: ${failed.error}`;
+  return uiText('В переписке ничего не найдено.');
 }
 
 function searchStatusEntry(text) {
@@ -218,20 +218,20 @@ function searchStatusEntry(text) {
     },
     update(entry) {
       entry.node.textContent = text;
-      entry.node.classList.toggle('error', text.startsWith('Поиск в переписке не удался'));
+      entry.node.classList.toggle('error', text.startsWith(uiText('Поиск в переписке не удался')));
     },
   };
 }
 
 function searchHeadEntry(count) {
-  const word = count === 1 ? 'совпадение' : count < 5 ? 'совпадения' : 'совпадений';
+  const word = count === 1 ? uiText('совпадение') : count < 5 ? uiText('совпадения') : uiText('совпадений');
   return {
     id: 'search:head',
     init(entry) {
       entry.node = el('div', 'search-head');
     },
     update(entry) {
-      entry.node.textContent = `В переписке · ${count} ${word}`;
+      entry.node.textContent = uiFormat`В переписке · ${count} ${word}`;
     },
   };
 }
@@ -268,7 +268,7 @@ function searchHitEntry(agentName, hit) {
         ? `${agentName} · ${session.tool} · ${placeLabel(session)}`
         : `${agentName} · ${sessionId(key)}`;
       entry.meta.title = session ? placeHint(session) : key;
-      entry.node.setAttribute('aria-label', `Открыть сессию «${title}» на найденном сообщении`);
+      entry.node.setAttribute('aria-label', uiFormat`Открыть сессию «${title}» на найденном сообщении`);
       // Куски сообщений перерисовываем только при смене запроса или текста:
       // пересборка списка случается каждые полсекунды, а подсветка в ней не
       // меняется.
@@ -302,7 +302,7 @@ function sessionOf(agentName, key) {
 // догружает ранние страницы, пока сообщение не найдётся.
 function openSearchHit(agentName, session, item) {
   if (!sessionOf(agentName, session)) {
-    setHint('Сессии больше нет в списке: возможно, её закрыли или удалили.', true);
+    setHint(uiText('Сессии больше нет в списке: возможно, её закрыли или удалили.'), true);
     return;
   }
   select(agentName, session, undefined, item);
@@ -332,6 +332,6 @@ function continueSearchJump() {
     return true;
   }
   pendingJump = null;
-  setHint('Найденное сообщение не попало в загруженную часть ленты.', true);
+  setHint(uiText('Найденное сообщение не попало в загруженную часть ленты.'), true);
   return false;
 }

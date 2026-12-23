@@ -214,7 +214,7 @@ function resetTerminalOutput() {
 function renderTerminalEmpty() {
   const log = $('term-log');
   if (log.childElementCount) return;
-  const empty = el('div', 'term-empty', 'Здесь появится вывод команды.');
+  const empty = el('div', 'term-empty', uiText('Здесь появится вывод команды.'));
   log.append(empty);
 }
 
@@ -272,9 +272,9 @@ function termAppendCommand(command, admin) {
   const head = el('div', 'term-cmd');
   head.append(el('span', 'term-sign', '$'));
   head.append(el('span', 'term-cmd-text', command));
-  if (admin) head.append(el('span', 'term-badge', 'админ'));
+  if (admin) head.append(el('span', 'term-badge', uiText('админ')));
   const out = el('pre', 'term-out');
-  const status = el('div', 'term-status', 'выполняется…');
+  const status = el('div', 'term-status', uiText('выполняется…'));
   group.append(head, out, status);
   log.append(group);
   trimTerminalLog();
@@ -328,9 +328,9 @@ function onTerminalOutput(msg) {
   const code = Number(msg.code || 0);
   if (!msg.error) {
     if (code === 0) {
-      run.status.textContent = 'готово';
+      run.status.textContent = uiText('готово');
     } else {
-      run.status.textContent = `код ${code}`;
+      run.status.textContent = uiFormat`код ${code}`;
       run.status.classList.add('err');
     }
   }
@@ -359,13 +359,13 @@ function runTerminal() {
   const input = $('term-input');
   const command = input.value.trim();
   if (!command) {
-    setHint('Введите команду.');
+    setHint(uiText('Введите команду.'));
     return;
   }
   const id = String(++cmdSeq);
   const admin = $('term-admin').checked;
   if (!send({ t: 'terminal_run', id, agent: selected.agent, session: selected.session, command, admin })) {
-    setHint('Нет связи с сервером: команда не отправлена.');
+    setHint(uiText('Нет связи с сервером: команда не отправлена.'));
     return;
   }
   termPanel.running = true;
@@ -383,7 +383,7 @@ function runTerminal() {
 function stopTerminal() {
   if (!termPanel.running || termPanel.stopAsked) return;
   if (!send({ t: 'terminal_stop', agent: termPanel.agent, id: termPanel.req })) {
-    setHint('Нет связи с сервером: остановить команду нельзя.');
+    setHint(uiText('Нет связи с сервером: остановить команду нельзя.'));
     return;
   }
   termPanel.stopAsked = true;
@@ -482,7 +482,7 @@ function reloadTerminalOnReconnect() {
   if (!termPanel.shown) return;
   syncTerminalCwd();
   if (termPanel.running && termPanel.run) {
-    termPanel.run.status.textContent = 'связь прервалась: вывод команды потерян';
+    termPanel.run.status.textContent = uiText('связь прервалась: вывод команды потерян');
     termPanel.run.status.classList.add('err');
     termPanel.running = false;
     termPanel.req = '';

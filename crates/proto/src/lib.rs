@@ -1268,6 +1268,7 @@ pub enum AgentMsg {
         width: u32,
         ts: i64,
     },
+    Language { language: UiLanguage, ts: i64 },
     /// Какие ходы ленты сессии `session` свёрнуты. Ключ хода — id сообщения
     /// человека, с которого он начался. Состояние помнится для каждого хода,
     /// свёрнут он или развёрнут. Хранится у агента (`folds.json`), поэтому
@@ -2921,6 +2922,7 @@ pub enum ServerMsg {
         width: u32,
         ts: i64,
     },
+    Language { language: UiLanguage, ts: i64 },
     /// Прислать отложенные сообщения сессии `session`. Ответ — `AgentMsg::Schedules`.
     Schedules {
         session: String,
@@ -2988,4 +2990,12 @@ pub enum ServerMsg {
     ShareRemove {
         session: String,
     },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiLanguage {
+    #[default]
+    Ru,
+    En,
 }

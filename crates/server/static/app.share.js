@@ -52,9 +52,9 @@ function onShareStatus(msg) {
   $('sm-share-revoke').hidden = !active;
   if (active && msg.expires_at) {
     $('sm-share-revoke').title =
-      `Отозвать ссылку этой сессии (действует до ${new Date(msg.expires_at * 1000).toLocaleString()})`;
+      uiFormat`Отозвать ссылку этой сессии (действует до ${new Date(msg.expires_at * 1000).toLocaleString()})`;
   } else {
-    $('sm-share-revoke').title = 'Отозвать ссылку этой сессии';
+    $('sm-share-revoke').title = uiText('Отозвать ссылку этой сессии');
   }
 }
 
@@ -70,7 +70,7 @@ $('sm-share').addEventListener('click', () => {
   if (!send({ t: 'share_create', id, agent: cur.agent.name, session: cur.session.key })) {
     shareReqId = null;
     setShareBusy(false);
-    setShareStatus('Нет связи с сервером.', true);
+    setShareStatus(uiText('Нет связи с сервером.'), true);
   }
 });
 
@@ -85,7 +85,7 @@ $('sm-share-revoke').addEventListener('click', () => {
   if (!send({ t: 'share_revoke', id, agent: cur.agent.name, session: cur.session.key })) {
     shareReqId = null;
     setShareBusy(false);
-    setShareStatus('Нет связи с сервером.', true);
+    setShareStatus(uiText('Нет связи с сервером.'), true);
   }
 });
 
@@ -94,7 +94,7 @@ async function onShareLink(msg) {
   shareReqId = null;
   setShareBusy(false);
   if (!msg.ok) {
-    setShareStatus(msg.error || 'Не удалось создать ссылку', true);
+    setShareStatus(msg.error || uiText('Не удалось создать ссылку'), true);
     return;
   }
   const url = `${location.origin}/s/${msg.token}`;
@@ -103,10 +103,10 @@ async function onShareLink(msg) {
   const until = msg.expires_at ? new Date(msg.expires_at * 1000).toLocaleString() : '';
   if (copied) {
     setShareStatus(
-      `Ссылка скопирована: ${url} — только просмотр ленты, без размышлений${until ? `; действует до ${until}` : ''}.`,
+      uiFormat`Ссылка скопирована: ${url} — только просмотр ленты, без размышлений${until ? uiFormat`; действует до ${until}` : ''}.`,
     );
   } else {
-    setShareStatus(`Ссылка: ${url}`);
+    setShareStatus(uiFormat`Ссылка: ${url}`);
   }
 }
 
@@ -115,10 +115,10 @@ function onShareRevoked(msg) {
   shareReqId = null;
   setShareBusy(false);
   if (!msg.ok) {
-    setShareStatus(msg.error || 'Не удалось отозвать ссылку', true);
+    setShareStatus(msg.error || uiText('Не удалось отозвать ссылку'), true);
     return;
   }
   shareFor = null;
   $('sm-share-revoke').hidden = true;
-  setShareStatus('Ссылки отозваны.');
+  setShareStatus(uiText('Ссылки отозваны.'));
 }

@@ -72,6 +72,7 @@ const stub = `
     send(text) {
       const msg = JSON.parse(text);
       window.__sent.push(msg);
+      if (msg.t === 'language') setTimeout(() => this.emit({ t: 'agents', agents: [], language: msg.language }), 0);
       if (msg.t === 'watch') {
         setTimeout(() => this.emit({ t: 'history', agent: msg.agent, session: msg.session, reset: true, items: [], more: false }), 0);
       } else if (msg.t === 'favorites') {
@@ -322,7 +323,20 @@ check(
   mobile.mainDisplay === 'flex' && mobile.appDisplay === 'grid' && mobile.sidebarDisplay === 'none' && mobile.notesHeight > 300 && mobile.bodyHeight > 300 && mobile.text > 100,
   mobile,
 );
+
+
+// Проверяем тот же переключатель на узком экране и на компьютере.
+await send('Page.navigate', { url: pageUrl + '?lang=en' });
+await sleep(350);
+check('английские подписи и атрибуты', await waitFor(`document.documentElement.lang === 'en' &&
+  document.getElementById('logout').textContent === 'Sign out' &&
+  document.getElementById('new-session').title === 'New session'`));
+check('данные не переводятся', await evaluate("uiFormat(['Сессия «', '»'], 'Войти') === 'Session «Войти»' && tokensText(21) === '21 tokens'"));
+check('переключатель виден на телефоне', await evaluate("document.getElementById('language').getBoundingClientRect().bottom <= innerHeight && document.getElementById('language').offsetWidth > 0"));
 await send('Emulation.clearDeviceMetricsOverride');
+await evaluate("document.getElementById('language').click()");
+await sleep(350);
+check('возврат на русский через агента', await waitFor("document.documentElement.lang === 'ru' && document.getElementById('logout').textContent === 'Выйти'"));
 
 check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
 

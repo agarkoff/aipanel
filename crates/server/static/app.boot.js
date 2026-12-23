@@ -47,10 +47,10 @@ function renderWho() {
   if (who.version) text += ` · ${who.version}`;
   if (versions.length) text += ` / ${versions.join(', ')}`;
   const tip = [];
-  if (who.version) tip.push(`Версия панели ${who.version}`);
+  if (who.version) tip.push(uiFormat`Версия панели ${who.version}`);
   for (const a of online) {
-    const out = agentOutdated(a.version) ? ' — устарел, обновите' : '';
-    tip.push(`Агент ${a.name}: ${shortVersion(a.version)}${out}`);
+    const out = agentOutdated(a.version) ? uiText(' — устарел, обновите') : '';
+    tip.push(uiFormat`Агент ${a.name}: ${shortVersion(a.version)}${out}`);
   }
   $('user').textContent = text;
   $('user').title = tip.join('\n');
@@ -70,7 +70,7 @@ function noticeOutdatedAgent() {
   if (!old) return;
   outdatedNoticed.add(old.name);
   setHint(
-    `Агент ${old.name} версии ${old.version} устарел — обновите до ${AGENT_MIN.join('.')} или новее.`,
+    uiFormat`Агент ${old.name} версии ${old.version} устарел — обновите до ${AGENT_MIN.join('.')} или новее.`,
     true,
   );
 }
@@ -88,7 +88,7 @@ $('login').addEventListener('submit', async (e) => {
     $('login').hidden = true;
     boot();
   } else {
-    $('login-error').textContent = (await res.text()) || 'Ошибка входа';
+    $('login-error').textContent = (await res.text()) || uiText('Ошибка входа');
   }
 });
 
@@ -133,10 +133,10 @@ function markConnOffline() {
   clearInterval(connTimer);
   const tick = () => {
     const secs = Math.max(1, Math.round((Date.now() - connLostAt) / 1000));
-    $('conn').title = `Нет связи с панелью: ${secs} с, переподключаюсь…`;
+    $('conn').title = uiFormat`Нет связи с панелью: ${secs} с, переподключаюсь…`;
     // Обычный перезапуск браузер переживает за пару секунд: тревожить человека
     // стоит, только если связи нет дольше.
-    if (secs === 4) setHint('Нет связи с панелью, переподключаюсь…', true);
+    if (secs === 4) setHint(uiText('Нет связи с панелью, переподключаюсь…'), true);
   };
   tick();
   connTimer = setInterval(tick, 1000);
@@ -147,10 +147,10 @@ function markConnOnline() {
   clearInterval(connTimer);
   connTimer = null;
   connLostAt = 0;
-  $('conn').title = 'Соединение с сервером';
-  if ($('hint').textContent.startsWith('Нет связи с панелью')) setHint('');
+  $('conn').title = uiText('Соединение с сервером');
+  if ($('hint').textContent.startsWith(uiText('Нет связи с панелью'))) setHint('');
   if (panelUpdatedTo) {
-    setHint(`Панель обновилась до ${panelUpdatedTo}`);
+    setHint(uiFormat`Панель обновилась до ${panelUpdatedTo}`);
     // Версию в шапке обновляем вместе с подсказкой: сервер уже новый, и
     // повторять сообщение на следующем обрыве незачем.
     if (who) who.version = panelUpdatedTo;
@@ -269,7 +269,7 @@ function connect() {
     ws = null;
     $('conn').classList.remove('on');
     // Вставленные картинки ждут ответа сервера: без соединения его не будет.
-    abortPasteWaits('нет соединения с сервером');
+    abortPasteWaits(uiText('нет соединения с сервером'));
     // В фоне не тревожим и не переподключаемся: вернёмся — подключимся сразу.
     if (awaySince) return;
     markConnOffline();
@@ -310,6 +310,7 @@ function onMessage(msg) {
   if (msg.t === 'pong') {
     probeDone();
   } else if (msg.t === 'agents') {
+    if (applyAgentLanguage(msg.language)) return;
     agents = msg.agents;
     noteListPlace(msg.scroll);
     // Ширина списка — одна на пользователя и живёт у агентов: сервер отдаёт
@@ -442,7 +443,7 @@ function onMessage(msg) {
     onUsages(msg);
   } else if (msg.t === 'result') {
     if (onPushResult(msg)) return;
-    if (exportWaits.has(msg.id)) onExportPdf({ id: msg.id, error: msg.error || 'агент не ответил' });
+    if (exportWaits.has(msg.id)) onExportPdf({ id: msg.id, error: msg.error || uiText('агент не ответил') });
     else if (launchId && msg.id === launchId) onLaunchResult(msg);
     else if (handoffId && msg.id === handoffId) onHandoffResult(msg);
     else if (spawnId && msg.id === spawnId) onSpawnResult(msg);
@@ -454,21 +455,21 @@ function onMessage(msg) {
     else if (interruptId && msg.id === interruptId) onInterruptResult(msg);
     else if (modelSet && msg.id === modelSet.id) onModelResult(msg);
     else if (promptReplyIds.has(msg.id)) onPromptResult(msg);
-    else if (shot && msg.id === shot.id) shotError(msg.error || 'агент не ответил');
+    else if (shot && msg.id === shot.id) shotError(msg.error || uiText('агент не ответил'));
     else if (voiceWait && msg.id === voiceWait.id) {
-      endVoiceWait(`Голосовой ввод: ${msg.error || 'агент не ответил'}`, true);
+      endVoiceWait(uiFormat`Голосовой ввод: ${msg.error || uiText('агент не ответил')}`, true);
     }
     else if (attachWait && msg.id === attachWait.id) {
       attachQueue = [];
-      endAttachWait(`Вложение: ${msg.error || 'агент не ответил'}`, true);
+      endAttachWait(uiFormat`Вложение: ${msg.error || uiText('агент не ответил')}`, true);
     }
     else if (stagedSaves.has(msg.id)) stagedSaveError(msg.id, msg.error);
     else if (pasteWaits.has(msg.id)) {
-      onPasteUploaded({ id: msg.id, error: msg.error || 'сервер не принял картинку' });
+      onPasteUploaded({ id: msg.id, error: msg.error || uiText('сервер не принял картинку') });
     }
     else if (sendIds.has(msg.id)) onSendResult(msg);
     else if (scheduleReqs.has(msg.id)) onScheduleResult(msg);
-    else if (onTerminalError(msg.id, msg.error || 'агент не ответил')) return;
+    else if (onTerminalError(msg.id, msg.error || uiText('агент не ответил'))) return;
     // Остальные ответы никто не ждёт: так приходит тихая подписка на push,
     // которую панель повторяет при каждом запуске. Подсказку на них не
     // показываем — раньше здесь стояло «Доставлено агенту.», и на телефоне

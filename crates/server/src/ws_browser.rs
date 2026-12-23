@@ -313,6 +313,7 @@ pub(crate) enum BrowserMsg {
     ListWidth {
         width: u32,
     },
+    Language { language: aipanel_proto::UiLanguage },
     /// Закрепить сессию (`on`) или открепить её. Список хранится у агента.
     PinSession {
         agent: String,
@@ -2130,6 +2131,19 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
             };
             inner.list_scroll.insert(owner.clone(), (ts, pos.clone()));
             inner.to_all_agents(&owner, &ServerMsg::ListScroll { pos, ts });
+        }
+        BrowserMsg::Language { language } => {
+            let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {
+                return;
+            };
+            let now = crate::unix_ms();
+            let ts = match inner.language.get(&owner) {
+                Some((was, _)) => now.max(was.saturating_add(1)),
+                None => now,
+            };
+            inner.language.insert(owner.clone(), (ts, language));
+            inner.broadcast_agents();
+            inner.to_all_agents(&owner, &ServerMsg::Language { language, ts });
         }
         BrowserMsg::ListWidth { width } => {
             let Some(owner) = inner.browsers.get(&browser).map(|b| b.owner.clone()) else {

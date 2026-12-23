@@ -614,6 +614,12 @@ impl Agent {
                     util::log(&format!("scroll: {e}"));
                 }
             }
+            ServerMsg::Language { language, ts } => {
+                let saved = self.liststate.lock().unwrap().set_language(language, ts);
+                if let Err(e) = saved {
+                    util::log(&format!("list language: {e}"));
+                }
+            }
             ServerMsg::ListWidth { width, ts } => {
                 // Ширина списка одна на пользователя: пишем её в общий файл
                 // состояния и никому не пересылаем — остальные агенты получат
@@ -2689,6 +2695,17 @@ async fn session(agent: &Arc<Agent>, ws: Ws, rx: &mut mpsc::UnboundedReceiver<Ag
     if let Some((pos, ts)) = list_scroll {
         if sink
             .send(text_msg(&AgentMsg::ListScroll { pos, ts }))
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+    let language = agent.liststate.lock().unwrap().language();
+    if language.1 > 0 {
+        let (language, ts) = language;
+        if sink
+            .send(text_msg(&AgentMsg::Language { language, ts }))
             .await
             .is_err()
         {

@@ -20,7 +20,7 @@ function mountOlder() {
 function updateOlder() {
   olderBtn.hidden = !olderMore || !nodes.size;
   olderBtn.disabled = olderPending;
-  olderBtn.textContent = olderPending ? 'Загрузка…' : 'Загрузить ранние сообщения';
+  olderBtn.textContent = olderPending ? uiText('Загрузка…') : uiText('Загрузить ранние сообщения');
   // Ждём ранние — в открытом списке наверху крутится строка ожидания.
   setNavLoading(olderPending);
 }
@@ -53,7 +53,7 @@ function askOlder() {
     // Ждать догрузку больше некому: нажатие на закреп идёт обычным путём.
     pinOlderFrom = null;
     updateOlder();
-    setHint('Ранние сообщения не загрузились: агент не ответил.', true);
+    setHint(uiText('Ранние сообщения не загрузились: агент не ответил.'), true);
   }, 10_000);
   return true;
 }
@@ -77,7 +77,7 @@ function applyOlder(msg) {
   if (msg.error) {
     pinOlderFrom = null;
     updateOlder();
-    setHint(`Ранние сообщения не загрузились: ${msg.error}`, true);
+    setHint(uiFormat`Ранние сообщения не загрузились: ${msg.error}`, true);
     return;
   }
   olderMore = msg.more !== false;
@@ -178,7 +178,7 @@ function messageText(node) {
 }
 
 function renderPin(list) {
-  $('pin-preview').textContent = messageText(list[pinIdx]) || 'Сообщение';
+  $('pin-preview').textContent = messageText(list[pinIdx]) || uiText('Сообщение');
   const count = $('pin-count');
   // Счётчик нужен, только когда закрепов несколько: по нему видно, где мы.
   count.hidden = list.length < 2;
@@ -306,7 +306,7 @@ $('pin').addEventListener('click', () => {
 // ответов агента, нажатие на строку везёт ленту к выбранному сообщению.
 // Список собирается из ленты, а не из данных агента: в нём ровно то, что уже
 // показано, и ни одного сообщения, к которому некуда перейти.
-const MSG_NAV_ROLE = { user: 'Вы', assistant: 'Агент' };
+const MSG_NAV_ROLE = { user: uiText('Вы'), assistant: uiText('Агент') };
 const MSG_NAV_HOVER = window.matchMedia('(hover: hover)');
 
 let msgNavOpen = false;
@@ -394,8 +394,8 @@ function navRow(node) {
 // выше — скопированная история. В ленте на этом же месте стоит её сестра.
 function navSeparator() {
   const sep = el('div', 'msg-nav-sep');
-  sep.append(el('span', 'msg-nav-sep-label', 'Ветка'));
-  sep.title = 'Ниже — сообщения, появившиеся уже в этой копии; выше — скопированная переписка';
+  sep.append(el('span', 'msg-nav-sep-label', uiText('Ветка')));
+  sep.title = uiText('Ниже — сообщения, появившиеся уже в этой копии; выше — скопированная переписка');
   return sep;
 }
 
@@ -407,7 +407,7 @@ function setNavLoading(on) {
   const here = list.querySelector('.msg-nav-loading');
   if (on && !here) {
     const row = el('div', 'msg-nav-loading');
-    row.append(el('span', 'msg-nav-spinner'), el('span', '', 'Загрузка…'));
+    row.append(el('span', 'msg-nav-spinner'), el('span', '', uiText('Загрузка…')));
     list.prepend(row);
   } else if (!on && here) {
     here.remove();
@@ -420,7 +420,7 @@ function buildMsgNav() {
   const list = $('msg-nav-list');
   const items = navMessages();
   if (!items.length) {
-    list.replaceChildren(el('div', 'msg-nav-empty', 'Сообщений пока нет.'));
+    list.replaceChildren(el('div', 'msg-nav-empty', uiText('Сообщений пока нет.')));
     msgNavKey = '';
     return;
   }
@@ -591,16 +591,16 @@ $('msg-nav-pin').addEventListener('click', () => {
   msgNavPinned = !msgNavPinned;
   const pin = $('msg-nav-pin');
   pin.setAttribute('aria-pressed', msgNavPinned ? 'true' : 'false');
-  pin.setAttribute('aria-label', msgNavPinned ? 'Открепить список' : 'Закрепить список');
-  pin.title = msgNavPinned ? 'Открепить список' : 'Закрепить список';
+  pin.setAttribute('aria-label', msgNavPinned ? uiText('Открепить список') : uiText('Закрепить список'));
+  pin.title = msgNavPinned ? uiText('Открепить список') : uiText('Закрепить список');
   syncMsgNavOpen();
 });
 msgNav.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   msgNavPinned = false;
   $('msg-nav-pin').setAttribute('aria-pressed', 'false');
-  $('msg-nav-pin').setAttribute('aria-label', 'Закрепить список');
-  $('msg-nav-pin').title = 'Закрепить список';
+  $('msg-nav-pin').setAttribute('aria-label', uiText('Закрепить список'));
+  $('msg-nav-pin').title = uiText('Закрепить список');
   clearTimeout(msgNavCloseTimer);
   msgNavHover = false;
   setMsgNavOpen(false);

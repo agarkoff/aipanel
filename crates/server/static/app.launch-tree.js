@@ -60,7 +60,7 @@ const cwdSuggest = Suggest.attach($('launch-cwd'), {
   openOnFocus: false,
   // Поле уже заполнено каталогом открытой сессии: по клику показываем весь список.
   openAllWhenExact: true,
-  emptyText: 'Такого каталога ещё не было. Можно ввести путь вручную.',
+  emptyText: uiText('Такого каталога ещё не было. Можно ввести путь вручную.'),
 });
 
 // Дерево выбора папки — как в проводнике: диски, раскрытие узлов, выбор папки.
@@ -144,7 +144,7 @@ function loadLaunchDir(path) {
   const agent = launchTree.agent;
   const id = String(++cmdSeq);
   if (!send({ t: 'dirs', id, agent, path })) {
-    node.error = 'Нет соединения с панелью.';
+    node.error = uiText('Нет соединения с панелью.');
     renderLaunchTree();
     return Promise.resolve(node);
   }
@@ -157,7 +157,7 @@ function loadLaunchDir(path) {
     launchTreeRequests.delete(id);
     node.loading = false;
     node.promise = null;
-    node.error = 'Агент не ответил.';
+    node.error = uiText('Агент не ответил.');
     node.resolve?.(node);
     node.resolve = null;
     renderLaunchTree();
@@ -199,7 +199,7 @@ function onDirsError(id, error) {
   const node = launchTree.nodes.get(req.path);
   if (node) {
     node.entries = null;
-    node.error = error || 'Не удалось прочитать каталог.';
+    node.error = error || uiText('Не удалось прочитать каталог.');
     finishTreeRequest(node);
     renderLaunchTree();
   }
@@ -310,7 +310,7 @@ function renderTreeNode(entry, depth) {
   if (open) {
     const children = el('div', 'tree-children');
     if (!node || (node.loading && !node.entries && !node.error)) {
-      children.append(treeNote('Загрузка…', depth + 1));
+      children.append(treeNote(uiText('Загрузка…'), depth + 1));
     } else if (node.error) {
       children.append(treeNote(node.error, depth + 1, true));
     } else if (node.entries) {
@@ -331,11 +331,11 @@ function renderLaunchTree() {
 
   const roots = launchTree.nodes.get('');
   if (!roots || (roots.loading && !roots.entries && !roots.error)) {
-    box.append(treeNote('Загрузка…', 0));
+    box.append(treeNote(uiText('Загрузка…'), 0));
   } else if (roots.error) {
     box.append(treeNote(roots.error, 0, true));
   } else if (!roots.entries || !roots.entries.length) {
-    box.append(treeNote('Нет доступных дисков.', 0));
+    box.append(treeNote(uiText('Нет доступных дисков.'), 0));
   } else {
     for (const entry of roots.entries) box.append(renderTreeNode(entry, 0));
   }

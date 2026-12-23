@@ -229,7 +229,7 @@ function sendUsagesRequest(last) {
     if (usagesPanel.reqId !== id) return;
     usagesPanel.loading = false;
     usagesPanel.usages = [];
-    usagesPanel.error = 'Агент не ответил.';
+    usagesPanel.error = uiText('Агент не ответил.');
     renderUsagesPanel();
     syncBottomPanels();
   }, USAGES_TIMEOUT);
@@ -268,7 +268,7 @@ function sendUsagesRequest(last) {
     clearTimeout(timer);
     usagesReqs.delete(id);
     usagesPanel.loading = false;
-    usagesPanel.error = 'Нет соединения с панелью.';
+    usagesPanel.error = uiText('Нет соединения с панелью.');
     renderUsagesPanel();
     syncBottomPanels();
   }
@@ -302,7 +302,7 @@ function onUsagesError(id, error) {
   if (usagesPanel.reqId === id) {
     usagesPanel.loading = false;
     usagesPanel.usages = [];
-    usagesPanel.error = error || 'Не удалось найти использования.';
+    usagesPanel.error = error || uiText('Не удалось найти использования.');
     renderUsagesPanel();
     syncBottomPanels();
   }
@@ -341,6 +341,7 @@ function usageLineText(text, name) {
 }
 
 function pluralRu(n, one, few, many) {
+  if (uiLocale === 'en') return n === 1 ? one : many;
   const mod10 = n % 10;
   const mod100 = n % 100;
   if (mod10 === 1 && mod100 !== 11) return one;
@@ -359,7 +360,7 @@ function renderUsagesPanel() {
   refresh.hidden = !usagesPanel.last;
   if (usagesPanel.loading) {
     metaEl.textContent = '';
-    body.append(el('div', 'empty', 'Ищем использования…'));
+    body.append(el('div', 'empty', uiText('Ищем использования…')));
     bottomTabCount();
     return;
   }
@@ -378,15 +379,15 @@ function renderUsagesPanel() {
         'div',
         'empty',
         usagesPanel.name
-          ? `Использования «${usagesPanel.name}» не найдены.`
-          : 'Здесь появятся использования символа.',
+          ? uiFormat`Использования «${usagesPanel.name}» не найдены.`
+          : uiText('Здесь появятся использования символа.'),
       ),
     );
     bottomTabCount();
     return;
   }
   const files = new Set(list.map((u) => u.path)).size;
-  metaEl.textContent = `${list.length} ${pluralRu(list.length, 'использование', 'использования', 'использований')} · ${files} ${pluralRu(files, 'файл', 'файла', 'файлов')}`;
+  metaEl.textContent = `${list.length} ${pluralRu(list.length, uiText('использование'), uiText('использования'), uiText('использований'))} · ${files} ${pluralRu(files, uiText('файл'), uiText('файла'), uiText('файлов'))}`;
   let currentPath = '';
   let groupList = null;
   for (const usage of list) {
@@ -411,7 +412,7 @@ function renderUsagesPanel() {
     const textEl = el('span', 'usage-text');
     textEl.append(usageLineText(usage.text, usage.name || usagesPanel.name));
     row.append(lineNo, textEl);
-    if (usage.definition) row.append(el('span', 'usage-badge', 'объявление'));
+    if (usage.definition) row.append(el('span', 'usage-badge', uiText('объявление')));
     row.addEventListener('click', () => openUsage(usage));
     groupList.append(row);
   }
@@ -419,7 +420,7 @@ function renderUsagesPanel() {
     const count = group.querySelectorAll('.usage-row').length;
     group
       .querySelector('.usage-file-head')
-      ?.append(el('span', 'usage-file-count', `${count} ${pluralRu(count, 'место', 'места', 'мест')}`));
+      ?.append(el('span', 'usage-file-count', `${count} ${pluralRu(count, uiText('место'), uiText('места'), uiText('мест'))}`));
   }
   bottomTabCount();
 }
@@ -485,7 +486,7 @@ function showWordMenu(tab, at, x, y) {
   const defItem = el('button', 'def-item word-item');
   defItem.type = 'button';
   defItem.setAttribute('role', 'menuitem');
-  defItem.append(el('span', 'def-name', 'Перейти к определению'));
+  defItem.append(el('span', 'def-name', uiText('Перейти к определению')));
   defItem.addEventListener('click', () => {
     closeWordMenu();
     requestDefinition(tab, at.word, at.line, at.column, at.member, x, y);
@@ -493,7 +494,7 @@ function showWordMenu(tab, at, x, y) {
   const useItem = el('button', 'def-item word-item');
   useItem.type = 'button';
   useItem.setAttribute('role', 'menuitem');
-  useItem.append(el('span', 'def-name', 'Где используется'));
+  useItem.append(el('span', 'def-name', uiText('Где используется')));
   useItem.addEventListener('click', () => {
     closeWordMenu();
     requestUsages(tab, at.word, at.line, at.column, at.member);

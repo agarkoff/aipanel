@@ -68,7 +68,7 @@ function subagentCard(item) {
   const kind = el('span', 'sub-card-kind', item.tool || '');
   if (!item.tool) kind.hidden = true;
   card.append(el('span', 'sub-card-dot'), kind);
-  card.append(el('span', 'sub-card-title', shortTitle(item.text) || 'Подагент'), el('span', 'sub-card-meta'));
+  card.append(el('span', 'sub-card-title', shortTitle(item.text) || uiText('Подагент')), el('span', 'sub-card-meta'));
   const open = el('span', 'sub-card-open');
   open.append(icon(['M6 3.5 10.5 8 6 12.5']));
   card.append(open);
@@ -83,7 +83,7 @@ function subagentResult(item) {
   const details = el('details', 'sub-result');
   const body = el('div', 'body md');
   body.append(renderMarkdown(item.text, mdOptions()));
-  details.append(el('summary', '', 'Итог подагента'), body);
+  details.append(el('summary', '', uiText('Итог подагента')), body);
   return details;
 }
 
@@ -105,11 +105,11 @@ function refreshSubCard(card, item) {
     const turn = sub.turn || {};
     if (turn.input) parts.push(`↑ ${fmtTokens(turn.input)}`);
     if (turn.output) parts.push(`↓ ${fmtTokens(turn.output)}`);
-    meta.textContent = `${sub.running ? 'идёт' : 'готово'}${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
+    meta.textContent = `${sub.running ? uiText('идёт') : uiText('готово')}${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
   } else {
     meta.textContent = '';
   }
-  const title = subagentTitle(sub) || shortTitle(item.text) || 'Подагент';
+  const title = subagentTitle(sub) || shortTitle(item.text) || uiText('Подагент');
   const titleNode = card.querySelector('.sub-card-title');
   // В вызове подписи не было (старая версия инструмента) — берём её из списка.
   if (titleNode && !shortTitle(item.text)) titleNode.textContent = title;
@@ -120,10 +120,10 @@ function refreshSubCard(card, item) {
       kind.hidden = false;
     }
   }
-  card.title = [title, sub && sub.agent ? `агент: ${sub.agent}` : '', sub ? (sub.running ? 'работает' : 'завершён') : '']
+  card.title = [title, sub && sub.agent ? uiFormat`агент: ${sub.agent}` : '', sub ? (sub.running ? uiText('работает') : uiText('завершён')) : '']
     .filter(Boolean)
     .join('\n');
-  card.setAttribute('aria-label', id ? `Открыть ленту подагента: ${title}` : `Подагент: ${title}`);
+  card.setAttribute('aria-label', id ? uiFormat`Открыть ленту подагента: ${title}` : uiFormat`Подагент: ${title}`);
 }
 
 // Обновление карточек и шапки открытой панели: карточки остаются в ленте, а
@@ -146,7 +146,7 @@ function renderSubView() {
   box.hidden = false;
   const sub = subagentById(subDrawer);
   const item = sub ? null : findSubCardItem(subDrawer);
-  const title = subagentTitle(sub) || shortTitle(item && item.text) || 'Подагент';
+  const title = subagentTitle(sub) || shortTitle(item && item.text) || uiText('Подагент');
   $('sub-view-title').textContent = title;
   $('sub-view-title').title = title;
   const parts = [];
@@ -154,11 +154,11 @@ function renderSubView() {
     if (sub.agent) parts.push(sub.agent);
     if (sub.running) {
       parts.push(
-        sub.started_at && Date.now() > sub.started_at ? `работает ${fmtElapsed(Date.now() - sub.started_at)}` : 'работает',
+        sub.started_at && Date.now() > sub.started_at ? uiFormat`работает ${fmtElapsed(Date.now() - sub.started_at)}` : uiText('работает'),
       );
     } else {
-      parts.push('завершён');
-      if (sub.started_at && sub.ended_at > sub.started_at) parts.push(`всего ${fmtElapsed(sub.ended_at - sub.started_at)}`);
+      parts.push(uiText('завершён'));
+      if (sub.started_at && sub.ended_at > sub.started_at) parts.push(uiFormat`всего ${fmtElapsed(sub.ended_at - sub.started_at)}`);
     }
     const turn = sub.turn || {};
     if (turn.input) parts.push(`↑ ${fmtTokens(turn.input)}`);
@@ -279,11 +279,11 @@ function renderSubFeed(key) {
   root.replaceChildren();
   const items = feedItems.get(key);
   if (!items) {
-    root.append(el('div', 'empty', 'Загрузка ленты подагента…'));
+    root.append(el('div', 'empty', uiText('Загрузка ленты подагента…')));
     return;
   }
   if (!items.size) {
-    root.append(el('div', 'empty', 'Лента подагента пуста.'));
+    root.append(el('div', 'empty', uiText('Лента подагента пуста.')));
     return;
   }
   for (const id of feedOrder.get(key) || []) {
@@ -351,7 +351,7 @@ function applySubHistory(msg) {
   const items = (msg.items || []).map(plainItem);
   for (const item of items) cachePut(key, item);
   if (msg.error && (msg.reset || items.length)) {
-    setHint(`Лента подагента: ${msg.error}`, true);
+    setHint(uiFormat`Лента подагента: ${msg.error}`, true);
   }
   if (subDrawer !== msg.sub) return;
   const root = $('sub-feed');
@@ -381,7 +381,7 @@ function openCardSub(itemId) {
   if (!item) return;
   const id = cardSubId(item);
   if (!id) {
-    setHint('Лента подагента не найдена: агент не сообщил её идентификатор.', true);
+    setHint(uiText('Лента подагента не найдена: агент не сообщил её идентификатор.'), true);
     return;
   }
   subOpenedFrom = [...document.querySelectorAll('.sub-card')].find((c) => c.dataset.card === itemId) || null;

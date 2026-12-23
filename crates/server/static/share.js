@@ -59,7 +59,7 @@
       try {
         view = build();
       } catch (e) {
-        console.error('подсветка:', e);
+        console.error(uiText('подсветка:'), e);
       }
       if (view) {
         body.replaceChildren(view);
@@ -84,7 +84,7 @@
     const summary = tag('summary');
     const status = tag('status');
     const failed = status && status !== 'completed';
-    const label = summary || `Уведомление: ${firstLine(text.replace(/<[^>]+>/g, ' ').trim())}`;
+    const label = summary || uiFormat`Уведомление: ${firstLine(text.replace(/<[^>]+>/g, ' ').trim())}`;
     return `${label}${failed ? ` (${status})` : ''}`;
   }
 
@@ -92,9 +92,9 @@
     const value = String(text || '');
     if (/^[\[{][^\n]*\n\s+/.test(value.trim())) {
       const lines = value.trim().split('\n').length;
-      return `Результат: JSON в ${lines} стр.`;
+      return uiFormat`Результат: JSON в ${lines} стр.`;
     }
-    return `Результат: ${firstLine(value)}`;
+    return uiFormat`Результат: ${firstLine(value)}`;
   }
 
   function diffLineClass(line) {
@@ -118,10 +118,10 @@
       else if (line.startsWith('+') && !line.startsWith('+++')) add++;
       else if (line.startsWith('-') && !line.startsWith('---')) del++;
     }
-    const info = { file: file || 'файл', add, del };
+    const info = { file: file || uiText('файл'), add, del };
     const summary = el('summary');
     summary.append(
-      el('span', 'diff-name', `Изменения: ${info.file}`),
+      el('span', 'diff-name', uiFormat`Изменения: ${info.file}`),
       el('span', 'diff-stat', `+${info.add} −${info.del}`),
     );
     const body = el('div', 'diff-body');
@@ -181,7 +181,7 @@
       } else if (kind === 'error') {
         node.append(el('div', 'body', text));
       } else if (kind === 'queued') {
-        const label = el('div', 'queue-label', 'В очереди');
+        const label = el('div', 'queue-label', uiText('В очереди'));
         const body = el('div', 'body md');
         body.append(renderMarkdown(text, mdOptions()));
         node.append(label, body);
@@ -189,7 +189,7 @@
         const details = el('details');
         const body = el('div', 'body md');
         body.append(renderMarkdown(text, mdOptions()));
-        details.append(el('summary', '', 'Контекст сжат: сводка прежней части сессии'), body);
+        details.append(el('summary', '', uiText('Контекст сжат: сводка прежней части сессии')), body);
         node.append(details);
       } else if (kind === 'notice') {
         const details = el('details');
@@ -199,7 +199,7 @@
         node.append(details);
       } else if (kind === 'cwd') {
         const line = el('div', 'cwd-switch');
-        line.append(el('span', 'cwd-label', 'Каталог сменился →'), el('code', 'cwd-path', text));
+        line.append(el('span', 'cwd-label', uiText('Каталог сменился →')), el('code', 'cwd-path', text));
         line.title = text;
         node.append(line);
       } else if (kind === 'diff') {
@@ -211,8 +211,8 @@
         if (sub) card.dataset.sub = sub;
         card.append(
           el('span', 'sub-card-dot'),
-          el('span', 'sub-card-kind', item.tool || 'подагент'),
-          el('span', 'sub-card-title', firstLine(text) || 'Подагент'),
+          el('span', 'sub-card-kind', item.tool || uiText('подагент')),
+          el('span', 'sub-card-title', firstLine(text) || uiText('Подагент')),
           (() => {
             const open = el('span', 'sub-card-open', '→');
             return open;
@@ -225,12 +225,12 @@
         const details = el('details', 'sub-result');
         const body = el('div', 'body md');
         body.append(renderMarkdown(text, mdOptions()));
-        details.append(el('summary', '', 'Итог подагента'), body);
+        details.append(el('summary', '', uiText('Итог подагента')), body);
         node.append(details);
       } else {
         const details = el('details');
         const label =
-          kind === 'tool_use' ? `${item.tool || 'инструмент'}: ${firstLine(text)}` : resultLabel(text);
+          kind === 'tool_use' ? `${item.tool || uiText('инструмент')}: ${firstLine(text)}` : resultLabel(text);
         const body = el('div', 'body', text);
         details.append(el('summary', '', label), body);
         if (kind === 'tool_use') {
@@ -319,9 +319,9 @@
     if (!safeSubId(id)) return;
     if (subOpen) send({ t: 'unwatch_sub', agent: 'shared', session: 'shared', sub: subOpen });
     subOpen = id;
-    subTitle.textContent = 'Лента подагента';
+    subTitle.textContent = uiText('Лента подагента');
     sub.reset();
-    sub.container.append(el('div', 'empty', 'Загрузка ленты подагента…'));
+    sub.container.append(el('div', 'empty', uiText('Загрузка ленты подагента…')));
     subView.hidden = false;
     send({ t: 'watch_sub', agent: 'shared', session: 'shared', sub: id });
   }
@@ -373,7 +373,7 @@
       const reset = msg.reset === true;
       main.apply(msg.items, { reset, drop: msg.drop });
       hasHistory = true;
-      setState(main.nodes.size ? '' : 'Лента пуста.');
+      setState(main.nodes.size ? '' : uiText('Лента пуста.'));
       moreOlder = msg.more === true;
       olderBusy = false;
       updateOlder();
@@ -395,7 +395,7 @@
       const stick = !sub.nodes.size || sub.container.scrollHeight - sub.container.scrollTop - sub.container.clientHeight < 120;
       const reset = msg.reset === true;
       sub.apply(msg.items, { reset });
-      if (msg.more === true) subTitle.textContent = 'Лента подагента';
+      if (msg.more === true) subTitle.textContent = uiText('Лента подагента');
       if (stick) sub.container.scrollTop = sub.container.scrollHeight;
     }
   }
@@ -414,7 +414,7 @@
     clearTimeout(retryTimer);
     retryTimer = null;
     if (!token) {
-      setState('Ссылка некорректна.', true);
+      setState(uiText('Ссылка некорректна.'), true);
       return;
     }
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -423,7 +423,7 @@
     sock.onopen = () => {
       if (ws !== sock) return;
       retries = 0;
-      if (!hasHistory) setState('Загрузка ленты…');
+      if (!hasHistory) setState(uiText('Загрузка ленты…'));
     };
     sock.onmessage = (event) => {
       if (ws !== sock) return;
@@ -441,11 +441,11 @@
       ws = null;
       retries += 1;
       if (retries > 10) {
-        setState('Ссылка недействительна, просрочена или сервер недоступен.', true);
+        setState(uiText('Ссылка недействительна, просрочена или сервер недоступен.'), true);
         return;
       }
-      if (!hasHistory) setState('Загрузка ленты… нет связи, переподключаюсь…');
-      else setState('Связь потеряна, переподключаюсь…');
+      if (!hasHistory) setState(uiText('Загрузка ленты… нет связи, переподключаюсь…'));
+      else setState(uiText('Связь потеряна, переподключаюсь…'));
       retryTimer = setTimeout(connect, 2000);
     };
   }
@@ -490,6 +490,6 @@
     probe();
   });
 
-  if (!token) setState('Ссылка некорректна.', true);
+  if (!token) setState(uiText('Ссылка некорректна.'), true);
   else connect();
 })();

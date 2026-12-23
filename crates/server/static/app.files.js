@@ -253,7 +253,7 @@ function saveFilesState() {
 function renderFilesPin() {
   const pin = $('files-pin');
   pin.setAttribute('aria-pressed', String(filesPanel.pinned));
-  pin.title = filesPanel.pinned ? 'Открепить панель' : 'Закрепить панель';
+  pin.title = filesPanel.pinned ? uiText('Открепить панель') : uiText('Закрепить панель');
   pin.setAttribute('aria-label', pin.title);
 }
 
@@ -275,8 +275,8 @@ function renderFilesHead() {
   chip.hidden = false;
   chip.textContent = shown;
   chip.title = filesPanel.rev
-    ? `Показана ветка ${shown}; нажмите, чтобы выбрать другую`
-    : `Текущая ветка ${shown}; нажмите, чтобы посмотреть другую`;
+    ? uiFormat`Показана ветка ${shown}; нажмите, чтобы выбрать другую`
+    : uiFormat`Текущая ветка ${shown}; нажмите, чтобы посмотреть другую`;
   remote.textContent = shortRemote(filesPanel.remote);
   remote.title = filesPanel.remote || '';
 }
@@ -329,7 +329,7 @@ function showBranchMenu() {
   menu.id = 'files-branch-menu';
   menu.setAttribute('role', 'menu');
   const items = [
-    { name: '', label: 'Рабочая копия', current: !filesPanel.rev, remote: false },
+    { name: '', label: uiText('Рабочая копия'), current: !filesPanel.rev, remote: false },
   ].concat(
     filesPanel.branches.map((branch) => ({
       name: branch.name,
@@ -343,7 +343,7 @@ function showBranchMenu() {
     row.type = 'button';
     row.setAttribute('role', 'menuitem');
     row.append(el('span', 'def-name', item.label));
-    if (item.remote) row.append(el('span', 'def-where', 'удалённая'));
+    if (item.remote) row.append(el('span', 'def-where', uiText('удалённая')));
     row.addEventListener('click', () => switchFilesRev(item.name));
     menu.append(row);
   }
@@ -428,7 +428,7 @@ function syncFilesSession() {
   const cwd = cur ? cur.session.cwd : '';
   filesPanel.root = cwd;
   filesPanel.place = cur ? placeFull(cur.session) : '';
-  $('files-title').textContent = cwd ? baseName(cwd) : 'Проект';
+  $('files-title').textContent = cwd ? baseName(cwd) : uiText('Проект');
   $('files-title').title = cwd;
   renderFilesHead();
   return true;
@@ -497,7 +497,7 @@ function loadFilesDir(path) {
     const state = filesPanel.nodes.get(path);
     if (!state) return;
     state.loading = false;
-    state.error = 'Агент не ответил.';
+    state.error = uiText('Агент не ответил.');
     renderFilesTree();
   }, FILES_TIMEOUT);
   filesPanel.reqs.set(id, { path, timer });
@@ -505,7 +505,7 @@ function loadFilesDir(path) {
     filesPanel.reqs.delete(id);
     clearTimeout(timer);
     node.loading = false;
-    node.error = 'Нет соединения с панелью.';
+    node.error = uiText('Нет соединения с панелью.');
     renderFilesTree();
     return;
   }
@@ -539,7 +539,7 @@ function onFilesError(id, error) {
   if (node) {
     node.loading = false;
     node.entries = null;
-    node.error = error || 'Не удалось прочитать папку.';
+    node.error = error || uiText('Не удалось прочитать папку.');
     renderFilesTree();
   }
   return true;
@@ -582,9 +582,9 @@ function isFileOpened(path) {
 
 function fmtFileSize(bytes) {
   if (!bytes) return '';
-  if (bytes < 1024) return `${bytes} Б`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+  if (bytes < 1024) return uiFormat`${bytes} Б`;
+  if (bytes < 1024 * 1024) return uiFormat`${Math.round(bytes / 1024)} КБ`;
+  return uiFormat`${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
 }
 
 function filesNote(text, depth, isError) {
@@ -791,12 +791,12 @@ function renderFilesEntry(entry, depth) {
   if (open) {
     const children = el('div', 'tree-children');
     if (!state || (state.loading && !state.entries && !state.error)) {
-      children.append(filesNote('Загрузка…', depth + 1));
+      children.append(filesNote(uiText('Загрузка…'), depth + 1));
     } else if (state.error) {
       children.append(filesNote(state.error, depth + 1, true));
     } else if (state.entries) {
       for (const child of state.entries) children.append(renderFilesEntry(child, depth + 1));
-      if (state.truncated) children.append(filesNote(`Показаны первые ${state.entries.length} элементов. Список неполный.`, depth + 1));
+      if (state.truncated) children.append(filesNote(uiFormat`Показаны первые ${state.entries.length} элементов. Список неполный.`, depth + 1));
       wantIcons(state.entries);
     }
     nodeEl.append(children);
@@ -813,16 +813,16 @@ function renderFilesTree() {
 
   const root = filesPanel.nodes.get('');
   if (!root || (root.loading && !root.entries && !root.error)) {
-    box.append(filesNote('Загрузка…', 0));
+    box.append(filesNote(uiText('Загрузка…'), 0));
   } else if (root.error) {
     box.append(filesNote(root.error, 0, true));
   } else if (!root.entries) {
-    box.append(filesNote('Загрузка…', 0));
+    box.append(filesNote(uiText('Загрузка…'), 0));
   } else if (!root.entries.length) {
-    box.append(filesNote('В проекте нет файлов.', 0));
+    box.append(filesNote(uiText('В проекте нет файлов.'), 0));
   } else {
     for (const entry of root.entries) box.append(renderFilesEntry(entry, 0));
-    if (root.truncated) box.append(filesNote(`Показаны первые ${root.entries.length} элементов. Список неполный.`, 0));
+    if (root.truncated) box.append(filesNote(uiFormat`Показаны первые ${root.entries.length} элементов. Список неполный.`, 0));
     wantIcons(root.entries);
   }
 
@@ -1058,7 +1058,7 @@ function loadFileTab(tab) {
 function fetchImage(url) {
   return fetch(url, { credentials: 'same-origin' }).then(async (response) => {
     if (!response.ok) {
-      throw new Error((await response.text()).trim() || `ошибка ${response.status}`);
+      throw new Error((await response.text()).trim() || uiFormat`ошибка ${response.status}`);
     }
     return URL.createObjectURL(await response.blob());
   });
@@ -1081,7 +1081,7 @@ function loadFileImage(tab) {
   };
   // Снимок с телефона агент декодирует и сжимает на месте: это дольше, чем
   // прочитать скриншот, поэтому времени на ответ больше.
-  const timer = setTimeout(() => finish('Агент не ответил.'), IMAGE_TIMEOUT);
+  const timer = setTimeout(() => finish(uiText('Агент не ответил.')), IMAGE_TIMEOUT);
   fetchImage(fileImageUrl(tab))
     .then((url) => {
       clearTimeout(timer);
@@ -1095,7 +1095,7 @@ function loadFileImage(tab) {
     })
     .catch((e) => {
       clearTimeout(timer);
-      finish(`Не удалось показать рисунок: ${e.message}`);
+      finish(uiFormat`Не удалось показать рисунок: ${e.message}`);
     });
   if (tab.id === fileTab) renderFileBody();
 }
@@ -1190,7 +1190,7 @@ function loadFileText(tab) {
     if (!fileReqs.has(id)) return;
     fileReqs.delete(id);
     tab.loading = false;
-    tab.error = 'Агент не ответил.';
+    tab.error = uiText('Агент не ответил.');
     if (tab.id === fileTab) renderFileBody();
   }, FILES_TIMEOUT);
   fileReqs.set(id, { path: tab.path, agent: tab.agent, session: tab.session, tab, timer });
@@ -1198,7 +1198,7 @@ function loadFileText(tab) {
     fileReqs.delete(id);
     clearTimeout(timer);
     tab.loading = false;
-    tab.error = 'Нет соединения с панелью.';
+    tab.error = uiText('Нет соединения с панелью.');
     if (tab.id === fileTab) renderFileBody();
     return;
   }
@@ -1230,7 +1230,7 @@ function onFileTextError(id, error) {
   const tab = req.tab;
   if (findFileTab(tab.path) !== tab) return true;
   tab.loading = false;
-  tab.error = error || 'Не удалось прочитать файл.';
+  tab.error = error || uiText('Не удалось прочитать файл.');
   if (tab.id === fileTab) renderFileBody();
   return true;
 }
@@ -1315,7 +1315,7 @@ function loadDiff(tab) {
     if (!diffReqs.has(id)) return;
     diffReqs.delete(id);
     tab.loading = false;
-    tab.error = 'Агент не ответил.';
+    tab.error = uiText('Агент не ответил.');
     if (tab.id === fileTab) renderFileBody();
   }, FILES_TIMEOUT);
   diffReqs.set(id, { tab, timer });
@@ -1334,7 +1334,7 @@ function loadDiff(tab) {
     diffReqs.delete(id);
     clearTimeout(timer);
     tab.loading = false;
-    tab.error = 'Нет соединения с панелью.';
+    tab.error = uiText('Нет соединения с панелью.');
     if (tab.id === fileTab) renderFileBody();
     return;
   }
@@ -1365,7 +1365,7 @@ function onCommitDiffError(id, error) {
   const tab = req.tab;
   if (findFileTab(tab.id) !== tab) return true;
   tab.loading = false;
-  tab.error = error || 'Не удалось прочитать патч.';
+  tab.error = error || uiText('Не удалось прочитать патч.');
   if (tab.id === fileTab) renderFileBody();
   return true;
 }
@@ -1439,7 +1439,7 @@ function loadCommitFile(tab) {
     if (!commitFileReqs.has(id)) return;
     commitFileReqs.delete(id);
     tab.loading = false;
-    tab.error = 'Агент не ответил.';
+    tab.error = uiText('Агент не ответил.');
     if (tab.id === fileTab) renderFileBody();
   }, FILES_TIMEOUT);
   commitFileReqs.set(id, { tab, timer });
@@ -1447,7 +1447,7 @@ function loadCommitFile(tab) {
     commitFileReqs.delete(id);
     clearTimeout(timer);
     tab.loading = false;
-    tab.error = 'Нет соединения с панелью.';
+    tab.error = uiText('Нет соединения с панелью.');
     if (tab.id === fileTab) renderFileBody();
   }
 }
@@ -1463,7 +1463,7 @@ function loadDocText(tab) {
     if (!commitFileReqs.has(id)) return;
     commitFileReqs.delete(id);
     tab.readLoading = false;
-    tab.readError = 'Агент не ответил.';
+    tab.readError = uiText('Агент не ответил.');
     if (tab.id === fileTab) renderFileBody();
   }, FILES_TIMEOUT);
   commitFileReqs.set(id, { tab, timer, read: true });
@@ -1471,7 +1471,7 @@ function loadDocText(tab) {
     commitFileReqs.delete(id);
     clearTimeout(timer);
     tab.readLoading = false;
-    tab.readError = 'Нет соединения с панелью.';
+    tab.readError = uiText('Нет соединения с панелью.');
     if (tab.id === fileTab) renderFileBody();
   }
 }
@@ -1515,19 +1515,19 @@ function onCommitFileError(id, error) {
   if (findFileTab(tab.id) !== tab) return true;
   if (req.read) {
     tab.readLoading = false;
-    tab.readError = error || 'Не удалось прочитать файл из коммита.';
+    tab.readError = error || uiText('Не удалось прочитать файл из коммита.');
     if (tab.id === fileTab) renderFileBody();
     return true;
   }
   if (req.fill) {
     tab.fillLoading = false;
-    tab.fillError = error || 'Не удалось прочитать строки файла.';
+    tab.fillError = error || uiText('Не удалось прочитать строки файла.');
     tab.fillQueue = [];
     if (tab.id === fileTab) renderFileBody();
     return true;
   }
   tab.loading = false;
-  tab.error = error || 'Не удалось прочитать файл из коммита.';
+  tab.error = error || uiText('Не удалось прочитать файл из коммита.');
   if (tab.id === fileTab) renderFileBody();
   return true;
 }
@@ -1644,8 +1644,8 @@ function renderFileTabs() {
   session.setAttribute('aria-selected', String(sessionOn));
   session.tabIndex = sessionOn ? 0 : -1;
   session.dataset.id = '';
-  session.title = 'Сессия';
-  session.append(el('span', 'file-tab-name', 'Сессия'));
+  session.title = uiText('Сессия');
+  session.append(el('span', 'file-tab-name', uiText('Сессия')));
   session.addEventListener('click', activateSessionTab);
   session.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -1668,8 +1668,8 @@ function renderFileTabs() {
     row.append(el('span', 'file-tab-name', title));
     const close = el('button', 'file-tab-x');
     close.type = 'button';
-    close.setAttribute('aria-label', `Закрыть ${tab.name}`);
-    close.title = 'Закрыть вкладку';
+    close.setAttribute('aria-label', uiFormat`Закрыть ${tab.name}`);
+    close.title = uiText('Закрыть вкладку');
     close.append(icon(['M4.5 4.5l5 5', 'M9.5 4.5l-5 5']));
     close.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1693,17 +1693,17 @@ function renderFileTabs() {
   // строки патча и ещё раскладка строк (unified / side-by-side).
   if (active && isMarkdownPath(active.path)) {
     for (const [view, label] of [
-      ['read', 'Чтение'],
-      ['code', active.kind === 'diff' ? 'Патч' : 'Код'],
+      ['read', uiText('Чтение')],
+      ['code', active.kind === 'diff' ? uiText('Патч') : uiText('Код')],
     ]) {
       const button = el('button', `file-mode-btn${active.view === view ? ' on' : ''}`, label);
       button.type = 'button';
       button.setAttribute('aria-pressed', String(active.view === view));
       button.title = view === 'read'
-        ? 'Читать документом'
+        ? uiText('Читать документом')
         : active.kind === 'diff'
-          ? 'Показать строки патча'
-          : 'Показать исходник';
+          ? uiText('Показать строки патча')
+          : uiText('Показать исходник');
       button.addEventListener('click', () => setFileView(active, view));
       modes.append(button);
     }
@@ -1738,8 +1738,8 @@ function renderFileTabs() {
   // SVG — и рисунок, и текст: переключатель стоит там же, где вид патча.
   if (active && active.kind !== 'diff' && hasSourceView(active.path)) {
     for (const [shown, label] of [
-      [true, 'Рисунок'],
-      [false, 'Исходник'],
+      [true, uiText('Рисунок')],
+      [false, uiText('Исходник')],
     ]) {
       const button = el(
         'button',
@@ -1805,9 +1805,9 @@ function renderFileBody() {
     meta.hidden = false;
     const parts = [tab.path];
     if (tab.image) {
-      parts.push('рисунок');
+      parts.push(uiText('рисунок'));
     } else if (tab.kind === 'file' && tab.size) {
-      parts.push(tab.truncated ? `${fmtFileSize(tab.size)}, показано начало` : fmtFileSize(tab.size));
+      parts.push(tab.truncated ? uiFormat`${fmtFileSize(tab.size)}, показано начало` : fmtFileSize(tab.size));
     }
     meta.textContent = parts.join(' · ');
     meta.title = tab.path;
@@ -1821,7 +1821,7 @@ function renderFileBody() {
       if (!tab.readLoaded && !tab.readLoading && !tab.readError) loadDocText(tab);
       // Красное и зелёное в документе строятся по строкам патча, поэтому
       // документ ждёт и файл версии, и сам патч.
-      const wait = !tab.readLoaded ? tab.readError || 'Загрузка документа…' : 'Загрузка патча…';
+      const wait = !tab.readLoaded ? tab.readError || uiText('Загрузка документа…') : uiText('Загрузка патча…');
       body.replaceChildren(el('div', 'empty', wait));
       if (!tab.readLoaded && tab.readError) body.lastChild.classList.add('error');
       fileFindState(tab).matches = [];
@@ -1848,12 +1848,12 @@ function renderFileBody() {
   const ready = tab.image ? Boolean(tab.imgDone) : tab.loaded;
   if (tab.loading || !ready) {
     const text = tab.image
-      ? 'Загрузка рисунка…'
+      ? uiText('Загрузка рисунка…')
       : tab.kind === 'diff'
-        ? 'Загрузка патча…'
+        ? uiText('Загрузка патча…')
         : tab.kind === 'snapshot'
-          ? 'Загрузка файла из коммита…'
-          : 'Загрузка файла…';
+          ? uiText('Загрузка файла из коммита…')
+          : uiText('Загрузка файла…');
     body.replaceChildren(el('div', 'empty', tab.error || text));
     if (tab.error) body.lastChild.classList.add('error');
     fileFindState(tab).matches = [];
@@ -1898,9 +1898,9 @@ function readBox(tab) {
   }));
   if (tab.kind === 'diff') paintDocDiff(page, blocks, tab);
   if (cut) {
-    page.append(el('div', 'file-cut', `Показаны первые ${MAX_FILE_LINES} строк из ${lines.length}.`));
+    page.append(el('div', 'file-cut', uiFormat`Показаны первые ${MAX_FILE_LINES} строк из ${lines.length}.`));
   } else if (tab.kind === 'diff' ? tab.readTruncated : tab.truncated) {
-    page.append(el('div', 'file-cut', 'Документ показан не целиком: файл длиннее 512 КБ.'));
+    page.append(el('div', 'file-cut', uiText('Документ показан не целиком: файл длиннее 512 КБ.')));
   }
   box.append(page);
   box.addEventListener('scroll', () => {
@@ -2030,7 +2030,7 @@ function fileBox(tab) {
     box.append(line);
   }
   if (lines.length > MAX_FILE_LINES) {
-    box.append(el('div', 'file-cut', `Показаны первые ${MAX_FILE_LINES} строк из ${lines.length}.`));
+    box.append(el('div', 'file-cut', uiFormat`Показаны первые ${MAX_FILE_LINES} строк из ${lines.length}.`));
   }
   box.addEventListener('scroll', () => {
     tab.scroll = box.scrollTop;
@@ -2055,10 +2055,10 @@ function imageDiffBox(tab) {
   const box = el('div', 'file-image-diff');
   const panes = [];
   if (tab.status !== 'A') {
-    panes.push(imagePane(tab.oldUrl, 'Было', tab.oldError, `${tab.name} до правки`));
+    panes.push(imagePane(tab.oldUrl, uiText('Было'), tab.oldError, uiFormat`${tab.name} до правки`));
   }
   if (tab.status !== 'D') {
-    panes.push(imagePane(tab.imgUrl, 'Стало', tab.imgError, `${tab.name} после правки`));
+    panes.push(imagePane(tab.imgUrl, uiText('Стало'), tab.imgError, uiFormat`${tab.name} после правки`));
   }
   // У нового или удалённого файла пара не нужна: один кадр во всю ширину.
   if (panes.length < 2) box.classList.add('one');
@@ -2075,7 +2075,7 @@ function imagePane(url, label, error, alt) {
   const pane = el('div', 'file-image-pane');
   if (label) pane.append(el('div', 'file-image-label', label));
   if (!url) {
-    pane.append(el('div', 'file-image-note', error || 'Загрузка рисунка…'));
+    pane.append(el('div', 'file-image-note', error || uiText('Загрузка рисунка…')));
     return pane;
   }
   const img = el('img', 'file-image-img');
@@ -2083,7 +2083,7 @@ function imagePane(url, label, error, alt) {
   img.alt = alt || label;
   img.decoding = 'async';
   img.referrerPolicy = 'no-referrer';
-  img.title = 'Открыть на весь экран';
+  img.title = uiText('Открыть на весь экран');
   img.tabIndex = 0;
   const open = () => {
     if (typeof viewImage === 'function') viewImage(url, alt || label);
@@ -2271,6 +2271,7 @@ const DIFF_GAP_STEP = 20;
 
 // Русское число с существительным: «1 строка», «2 строки», «5 строк».
 function ruPlural(n, one, few, many) {
+  if (uiLocale === 'en') return n === 1 ? one : many;
   const tens = Math.abs(n) % 100;
   const ones = tens % 10;
   if (tens > 10 && tens < 20) return many;
@@ -2404,9 +2405,9 @@ function diffGapRow(row, tab) {
   const text = el(
     'span',
     'diff-gap-text',
-    tab.fillError ? '⋯ строки не прочитать' : diffGapLabel(hidden),
+    tab.fillError ? uiText('⋯ строки не прочитать') : diffGapLabel(hidden),
   );
-  text.title = tab.fillError || `Строки, которые git не показал: ${hidden}`;
+  text.title = tab.fillError || uiFormat`Строки, которые git не показал: ${hidden}`;
   line.append(text);
   gap.node = line;
   gap.label = text;
@@ -2414,13 +2415,13 @@ function diffGapRow(row, tab) {
 }
 
 function diffGapLabel(hidden) {
-  return `⋯ ${hidden} ${ruPlural(hidden, 'строка', 'строки', 'строк')}`;
+  return `⋯ ${hidden} ${ruPlural(hidden, uiText('строка'), uiText('строки'), uiText('строк'))}`;
 }
 
 function diffGapButton(gap, tab, dir) {
   const button = el('button', `code-num diff-expand ${dir}`);
   button.type = 'button';
-  button.title = dir === 'up' ? 'Показать строки выше' : 'Показать строки ниже';
+  button.title = dir === 'up' ? uiText('Показать строки выше') : uiText('Показать строки ниже');
   button.setAttribute('aria-label', button.title);
   button.append(icon(dir === 'up' ? ['M3 10l5-5 5 5'] : ['M3 6l5 5 5-5']));
   button.addEventListener('click', (e) => {
@@ -2498,7 +2499,7 @@ function loadDiffFill(tab) {
     if (!commitFileReqs.has(id)) return;
     commitFileReqs.delete(id);
     tab.fillLoading = false;
-    tab.fillError = 'Агент не ответил.';
+    tab.fillError = uiText('Агент не ответил.');
     tab.fillQueue = [];
     if (tab.id === fileTab) renderFileBody();
   }, FILES_TIMEOUT);
@@ -2507,7 +2508,7 @@ function loadDiffFill(tab) {
     commitFileReqs.delete(id);
     clearTimeout(timer);
     tab.fillLoading = false;
-    tab.fillError = 'Нет соединения с панелью.';
+    tab.fillError = uiText('Нет соединения с панелью.');
     tab.fillQueue = [];
   }
 }
@@ -2567,7 +2568,7 @@ function diffBox(tab) {
   // Строки нужны переходам: по ним видно, попадает ли определение в патч.
   tab.rows = rows;
   if (!rows.length) {
-    box.append(el('div', 'file-cut', 'В этом коммите файл не изменён.'));
+    box.append(el('div', 'file-cut', uiText('В этом коммите файл не изменён.')));
     return box;
   }
   const cut = rows.length > MAX_DIFF_LINES;
@@ -2640,10 +2641,10 @@ function diffBox(tab) {
   }
   tab.diffAnchors = anchors;
   if (cut) {
-    box.append(el('div', 'file-cut', `Показаны первые ${MAX_DIFF_LINES} строк патча.`));
+    box.append(el('div', 'file-cut', uiFormat`Показаны первые ${MAX_DIFF_LINES} строк патча.`));
   }
   if (tab.truncated) {
-    box.append(el('div', 'file-cut', 'Патч показан не целиком: он длиннее 512 КБ.'));
+    box.append(el('div', 'file-cut', uiText('Патч показан не целиком: он длиннее 512 КБ.')));
   }
   box.addEventListener('scroll', () => {
     tab.scroll = box.scrollTop;
@@ -3004,10 +3005,10 @@ function syncFileFindBar(tab) {
     count.title = '';
   } else if (!total) {
     count.textContent = '0';
-    count.title = 'Совпадений нет';
+    count.title = uiText('Совпадений нет');
   } else {
-    count.textContent = `${state.index + 1} из ${total}`;
-    count.title = `Совпадение ${state.index + 1} из ${total}`;
+    count.textContent = uiFormat`${state.index + 1} из ${total}`;
+    count.title = uiFormat`Совпадение ${state.index + 1} из ${total}`;
   }
   const prev = $('file-find-prev');
   const next = $('file-find-next');
@@ -3124,25 +3125,25 @@ function showFileFindRecent() {
 const DEF_TIMEOUT = 30000;
 // Род объявления для человека: агент присылает стабильные английские ключи.
 const DEF_KINDS = {
-  function: 'функция',
-  method: 'метод',
-  class: 'класс',
-  interface: 'интерфейс',
-  enum: 'перечисление',
-  record: 'запись',
-  struct: 'структура',
-  trait: 'трейт',
-  union: 'объединение',
-  type: 'тип',
-  constant: 'константа',
-  variable: 'переменная',
-  field: 'поле',
-  parameter: 'параметр',
-  module: 'модуль',
-  macro: 'макрос',
-  variant: 'вариант',
-  object: 'объект',
-  property: 'свойство',
+  function: uiText('функция'),
+  method: uiText('метод'),
+  class: uiText('класс'),
+  interface: uiText('интерфейс'),
+  enum: uiText('перечисление'),
+  record: uiText('запись'),
+  struct: uiText('структура'),
+  trait: uiText('трейт'),
+  union: uiText('объединение'),
+  type: uiText('тип'),
+  constant: uiText('константа'),
+  variable: uiText('переменная'),
+  field: uiText('поле'),
+  parameter: uiText('параметр'),
+  module: uiText('модуль'),
+  macro: uiText('макрос'),
+  variant: uiText('вариант'),
+  object: uiText('объект'),
+  property: uiText('свойство'),
 };
 
 function isWordChar(ch) {
@@ -3210,13 +3211,13 @@ function requestDefinition(tab, word, line, column, member, x, y) {
   const label = tab.kind === 'file' ? '' : tab.label || '';
   const req = { tab, word, line, column, member, commit, label, agent: tab.agent, session: tab.session, x, y, slow: 0, timer: 0 };
   req.slow = setTimeout(() => {
-    if (defReqs.has(id)) showDefNote(x, y, 'Ищем определение…', 60000);
+    if (defReqs.has(id)) showDefNote(x, y, uiText('Ищем определение…'), 60000);
   }, 250);
   req.timer = setTimeout(() => {
     if (!defReqs.has(id)) return;
     defReqs.delete(id);
     closeDefNote();
-    showDefNote(x, y, 'Агент не ответил.');
+    showDefNote(x, y, uiText('Агент не ответил.'));
   }, DEF_TIMEOUT);
   defReqs.set(id, req);
   if (
@@ -3236,7 +3237,7 @@ function requestDefinition(tab, word, line, column, member, x, y) {
     defReqs.delete(id);
     clearTimeout(req.slow);
     clearTimeout(req.timer);
-    showDefNote(x, y, 'Нет соединения с панелью.');
+    showDefNote(x, y, uiText('Нет соединения с панелью.'));
   }
 }
 
@@ -3257,7 +3258,7 @@ function onDefinition(msg) {
   }
   const defs = Array.isArray(msg.definitions) ? msg.definitions : [];
   if (!defs.length) {
-    showDefNote(req.x, req.y, 'Определение не найдено.');
+    showDefNote(req.x, req.y, uiText('Определение не найдено.'));
   } else if (defs.length === 1) {
     gotoDefinition(defs[0], req);
   } else {
@@ -3271,7 +3272,7 @@ function onDefinitionError(id, error) {
   if (!req) return false;
   defReqs.delete(id);
   finishDefRequest(req);
-  showDefNote(req.x, req.y, error || 'Не удалось найти определение.');
+  showDefNote(req.x, req.y, error || uiText('Не удалось найти определение.'));
   return true;
 }
 
@@ -3397,7 +3398,7 @@ function showDefMenu(defs, req) {
   const menu = el('div', 'def-menu');
   menu.id = 'def-menu';
   menu.setAttribute('role', 'menu');
-  menu.append(el('div', 'def-head', `Определение · ${req.word}`));
+  menu.append(el('div', 'def-head', uiFormat`Определение · ${req.word}`));
   for (const def of defs) {
     const item = el('button', 'def-item');
     item.type = 'button';
@@ -3740,7 +3741,7 @@ function resetFilesView() {
   resetFilesTree();
   closeFileView(false);
   hideFilesPanel(false);
-  $('files-title').textContent = 'Проект';
+  $('files-title').textContent = uiText('Проект');
   $('files-title').removeAttribute('title');
   renderFilesHead();
   $('files-tree').replaceChildren();

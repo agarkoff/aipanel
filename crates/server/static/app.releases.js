@@ -45,7 +45,7 @@ async function loadNotes() {
       // связи, чем пропавший файл. Следующее открытие попробует снова.
       console.error('Release Notes:', e);
       notesLoading = null;
-      body.replaceChildren(el('p', 'empty', 'Не удалось загрузить Release Notes. Попробуйте открыть заново.'));
+      body.replaceChildren(el('p', 'empty', uiText('Не удалось загрузить Release Notes. Попробуйте открыть заново.')));
       return;
     }
   }

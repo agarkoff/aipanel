@@ -7,14 +7,15 @@
 // [{ id, kind, title, started_at, ends_at }] — как пришло от агента.
 let bgTasks = [];
 
-const TASK_KINDS = { bash: 'команда', agent: 'агент', monitor: 'монитор' };
+const TASK_KINDS = { bash: uiText('команда'), agent: uiText('агент'), monitor: uiText('монитор') };
 
 function tasksWord(n) {
+  if (uiLocale === 'en') return n === 1 ? 'background task' : 'background tasks';
   const d = n % 10;
   const h = n % 100;
-  if (d === 1 && h !== 11) return 'фоновая задача';
-  if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return 'фоновые задачи';
-  return 'фоновых задач';
+  if (d === 1 && h !== 11) return uiText('фоновая задача');
+  if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return uiText('фоновые задачи');
+  return uiText('фоновых задач');
 }
 
 function renderTasks() {
@@ -32,7 +33,7 @@ function renderTasks() {
       const row = el('li', 'bg-task');
       row.dataset.task = t.id || '';
       row.append(
-        el('span', 'bg-task-kind', TASK_KINDS[t.kind] || t.kind || 'задача'),
+        el('span', 'bg-task-kind', TASK_KINDS[t.kind] || t.kind || uiText('задача')),
         el('span', 'bg-task-title', t.title || t.id || ''),
         el('span', 'bg-task-age', t.started_at ? ago(t.started_at) : ''),
       );
