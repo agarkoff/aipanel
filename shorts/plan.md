@@ -57,7 +57,7 @@ captions.
 | 10 | 5 | A | The home machine's screen in one tap from the phone | published |
 | 10a | 5 | B | "Right-click on the phone: a long press on a word" — word menu in a file on the phone | published |
 | 10b | 5 | B | "Session by link: view without signing in" — read-only link opens the conversation, no login | published |
-| 11 | 6 | B | "Load earlier messages" — the feed never truncates silently | |
+| 11 | 6 | B | "Load earlier messages" — the feed never truncates silently | [published 23 Dec 2026 · 016](https://www.youtube.com/shorts/fCVBc2FMJJQ) |
 | 12 | 6 | C | "Built in an evening" — Rust + WebSocket, no inbound ports | |
 
 **Why 5a (desktop).** Shorts 001–006 are recorded at a 432×768 phone viewport (`record.mjs`,

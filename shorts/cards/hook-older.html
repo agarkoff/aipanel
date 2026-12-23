@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Хук — начало сессии</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 1080px; height: 1920px; overflow: hidden; }
+  body {
+    background: #0f1013;
+    color: #f2f3f5;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 132px 96px 148px;
+    box-sizing: border-box;
+    position: relative;
+  }
+  body::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(900px 700px at 78% 12%, rgba(110, 160, 255, 0.20), transparent 62%),
+      radial-gradient(700px 900px at 6% 92%, rgba(46, 157, 91, 0.12), transparent 60%);
+  }
+  body::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    background-size: 72px 72px;
+    mask-image: linear-gradient(180deg, transparent, #000 30%, #000 70%, transparent);
+  }
+  .top, .mid, .bot { position: relative; z-index: 1; }
+  .top { display: flex; align-items: center; gap: 20px; }
+  .mark {
+    width: 64px; height: 64px; border-radius: 18px;
+    background: #6ea0ff;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 34px; color: #0f1013;
+  }
+  .name { font-size: 34px; letter-spacing: 0.14em; text-transform: uppercase; color: #9a9da5; font-weight: 600; }
+  .mid { display: flex; flex-direction: column; gap: 28px; margin-top: -90px; }
+  h1 { margin: 0; font-size: 110px; line-height: 1.01; letter-spacing: -0.03em; font-weight: 700; }
+  h1 .accent { color: #6ea0ff; display: block; }
+  .sub { font-size: 40px; line-height: 1.32; color: #9a9da5; max-width: 860px; }
+  .phone {
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 34px;
+    background: #15171e;
+    overflow: hidden;
+    box-shadow: 0 34px 90px rgba(0, 0, 0, 0.5);
+    margin-top: 8px;
+  }
+  .browser {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 20px 24px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+    background: #1a1d27;
+  }
+  .url {
+    flex: 1;
+    min-width: 0;
+    padding: 11px 18px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 12px;
+    background: #101218;
+    color: #b6bdcc;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 23px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .url b { color: #6ea0ff; font-weight: 400; }
+  .ro {
+    flex: none;
+    padding: 8px 18px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+    color: #9fd8b2;
+    font-size: 23px;
+    font-weight: 600;
+  }
+  .feed {
+    min-height: 520px;
+    padding: 26px 26px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    background: #0d0f14;
+  }
+  .msg {
+    border-radius: 18px;
+    padding: 18px 22px;
+    font-size: 26px;
+    line-height: 1.38;
+  }
+  .msg.user {
+    align-self: flex-end;
+    max-width: 92%;
+    background: #21304f;
+    border: 1px solid rgba(110, 160, 255, 0.34);
+    color: #e6edfb;
+  }
+  .msg.assistant {
+    align-self: flex-start;
+    max-width: 96%;
+    background: #171a22;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #d8dbe3;
+  }
+  .msg code {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 24px;
+    color: #9fc0ff;
+    background: rgba(110, 160, 255, 0.12);
+    border-radius: 6px;
+    padding: 1px 7px;
+  }
+  .msg.assistant .ok { color: #8ed9a5; }
+  .msg .hl { color: #ffdf8a; background: rgba(255, 208, 94, 0.18); border-radius: 5px; padding: 1px 6px; }
+  .feed-foot {
+    margin-top: 2px;
+    text-align: center;
+    font-size: 21px;
+    color: #6f727b;
+  }
+  .bot { display: flex; align-items: center; gap: 22px; font-size: 32px; color: #6f727b; }
+  .rule { flex: 1; height: 1px; background: rgba(255, 255, 255, 0.14); }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="mark">A</div>
+    <div class="name">AiPanel</div>
+  </div>
+
+  <div class="mid">
+    <h1>Первый запрос<span class="accent">в Claude Code</span></h1>
+    <div class="sub">Как найти условие задачи в длинной переписке?</div>
+    <div class="phone">
+      <div class="browser">
+        <div class="url">Claude Code</div>
+        <div class="ro">Начало сессии</div>
+      </div>
+      <div class="feed">
+        <div class="msg user">При возврате заказа <b>доставку не возвращаем.</b> Добавь это правило в расчёт.</div>
+        <div class="msg assistant">Заказ на 3 500 ₽, доставка 300 ₽. Покупателю вернётся <span class="ok">3 200 ₽</span>.</div>
+        <div class="msg user">Что будет, если доставка бесплатная?</div>
+        <div class="msg assistant">Тогда вернём все 3 500 ₽. Добавлю оба случая в тесты.</div>
+        <div class="feed-foot">↑ Ранние сообщения</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bot">
+    <div>История сессии · с телефона</div>
+    <div class="rule"></div>
+  </div>
+</body>
+</html>
