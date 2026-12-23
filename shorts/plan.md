@@ -1,6 +1,6 @@
 # AiPanel on YouTube Shorts — growth plan
 
-Version 1.6 · 22 December 2026. The Russian original is in git history (`git show HEAD:shorts/plan.md`).
+Version 1.7 · 23 December 2026. The Russian original is in git history (`git show HEAD:shorts/plan.md`).
 
 ## 1. What we are promoting
 
@@ -57,6 +57,7 @@ captions.
 | 10 | 5 | A | The home machine's screen in one tap from the phone | published |
 | 10a | 5 | B | "Right-click on the phone: a long press on a word" — word menu in a file on the phone | published |
 | 10b | 5 | B | "Session by link: view without signing in" — read-only link opens the conversation, no login | published |
+| 10c | 5 | B | "Agent's answer as PDF: LaTeX typesetting" — export a message with formulas, tables and code | published |
 | 11 | 6 | B | "Load earlier messages" — the feed never truncates silently | [published 23 Dec 2026 · 016](https://www.youtube.com/shorts/fCVBc2FMJJQ) |
 | 12 | 6 | C | "Built in an evening" — Rust + WebSocket, no inbound ports | |
 
@@ -130,7 +131,17 @@ https://www.youtube.com/shorts/tRhihnspKh8. After four days: 240 views, 31.6% co
 too late and stays under half a loop. Not a re-shoot candidate — shorten the body to 20–22 s and
 show the result sooner.
 
-**Re-shoots booked from the numbers (updated 22 December).** A Short is re-shot when its hook
+**Why 10c (PDF export).** «Ответ агента — в PDF. Собран LaTeX'ом.» shows the export button on a
+message, the agent building the Markdown into LaTeX on the session machine, and the finished PDF
+with formulas, tables and code. Script: `scripts/015-pdf.md`. Published 22 December 2026:
+https://www.youtube.com/shorts/IYAF53uvwEA. First day (~24 h): 485 views, 41.1% continued — the
+strongest opening since 001 (42.7%) — AVP 43% (preliminary, channel "latest video" card; the
+engagement retention chart is still processing), average view 0:10 of 0:25, 0 likes, 0
+subscribers, 96% traffic from the Shorts feed, all 485 views in the last 48 hours. The hook and
+topic work; the 25-second body stays under half a loop. Not a re-shoot candidate — shorten the
+body and show the finished PDF sooner.
+
+**Re-shoots booked from the numbers (updated 23 December).** A Short is re-shot when its hook
 sits under the 30% plateau and its body still loops: the topic works, the opening does not. Same
 footage and same voice, only the first two seconds change; the original stays on the channel as
 private so its statistics survive, and the re-upload goes out four to six weeks later, when the
@@ -148,8 +159,9 @@ the people who stay, so a new opening is the only thing between it and the chann
 stay as they are — only the frame before them is new, and it has to promise the outcome, not show
 the failure. 012 is not a re-shoot candidate: its opening already works (37.8% continued after
 Studio's revision). 014 is not one either: its hook is 31.6% (plateau, not under 30%) while its
-body is 42%, so the fix is the edit, not the opening. 006 (29.9% continued, AVP 61%, 977 views)
-is the next candidate if a fourth re-shoot is added.
+body is 42%, so the fix is the edit, not the opening. 015 is not one either: its hook is 41.1%
+while its body is 43% (0:10 of 0:25). 006 (29.9% continued, AVP 61%, 977 views) is the next
+candidate if a fourth re-shoot is added.
 
 ## 5. Packaging every Short
 
@@ -481,6 +493,109 @@ unsubscribes). The repository link with `?utm_source=shorts` remains the bridge 
 External promotion from section 5 (cross-post to Reels, TikTok, VK Clips, Telegram) and the Reddit
 playbook (`posts/playbook.md`) is not tracked anywhere in the repo, so its contribution cannot be
 read from these numbers.
+
+Public counters on the channel's Shorts tab, 23 December 2026 (~13:57 MSK):
+
+| Short | Views |
+|---|---|
+| 005 — Diffs in the feed | 1.1K |
+| 003 — The number | 1K |
+| 006 — Permission waits in the panel | 977 |
+| 001 — Permission from the phone | 884 |
+| 012 — Home screen | 824 |
+| 010 — Three agents | 756 |
+| 007 — Not phone-only | 750 |
+| 004 — Voice input | 703 |
+| 008 — Subagents (re-shoot) | 600 |
+| 015 — PDF export | 482 |
+| 011 — Git | 446 |
+| 008 — old cut | 419 |
+| 009 — Admin terminal | 327 |
+| 014 — Session by link | 240 |
+| 002 — English cut | 18 |
+| 013 — Word menu | 3 |
+| 016 — First request in Claude Code | 0 |
+
+Public counters and YouTube Studio analytics, 23 December 2026, ~13:55 MSK (28 days,
+25 November – 22 December; per-video "since published"):
+
+| Metric | Value |
+|---|---|
+| Views | 9.5K |
+| Watch time | 15.2 hours |
+| Subscribers | +5 net, 5 total |
+| Monthly audience | 2,500 (unique viewers) |
+| New / casual / regular viewers | 95.7% / 4.3% / 0.0% |
+| Views in the last 48 hours | 488 |
+| Watch time by device | phone 72.4%, computer 22.9%, TV 2.7%, tablet 1.9% |
+| Top countries | Russia 49.6%, Ukraine 7.8%, Netherlands 4.0%, Germany 3.6%, Belarus 1.5% |
+| Age | 25–34 48.8%, 35–44 34.2%, 45–54 9.5%, 18–24 6.6%, 55–64 0.9% |
+| Gender / subtitles | men 100% / no subtitles 94.4%, Russian 0.5% |
+| Traffic source | 28-day breakdown not shown ("not enough data"); 015: Shorts feed 96%, other YouTube pages 2%, other 1% |
+
+Hook and body for every Short — Studio → Video analytics → Engagement, "since published",
+23 December 2026. Rows are sorted by "Continued" (small-sample rows at the bottom):
+
+| Short | Length | Views | Continued | Swiped | Avg view | AVP | Likes | Subs |
+|---|---|---|---|---|---|---|---|---|
+| 001 — Permission from the phone | 0:22 | 884 | **42.7%** | 57.3% | 0:14 | 64% | 5 | 0 |
+| 015 — PDF export | 0:25 | 485 | **41.1%** | 58.9% | 0:10 | 43%† | 0 | 0 |
+| 012 — Home screen | 0:28 | 825 | 37.8% | 62.2% | 0:11 | 40% | 2 | 0 |
+| 011 — Git | 0:25 | 446 | 35.7% | 64.3% | 0:12 | 49% | 0 | 0 |
+| 005 — Diffs in the feed | 0:22 | 1.1K | 34.2% | 65.8% | 0:10 | 48% | 3 | 0 |
+| 003 — The number | 0:20 | 1.0K | 33.4% | 66.6% | 0:12 | 62% | 5 | +4 |
+| 007 — Not phone-only | 0:22 | 750 | 33.1% | 66.9% | 0:12 | 55% | 1 | 0 |
+| 009 — Admin terminal | 0:27 | 327 | 32.3% | 67.7% | 0:51 | **191%** | 0 | 0 |
+| 014 — Session by link | 0:28 | 240 | 31.6% | 68.4% | 0:12 | 42% | 1 | 0 |
+| 010 — Three agents | 0:20 | 756 | 30.6% | 69.4% | 0:12 | 63% | 6 | 0 |
+| 008 — Subagents | 0:23 | 600 | 30.2% | 69.8% | 0:12 | 52% | 1 | +1 |
+| 006 — Permission waits in the panel | 0:21 | 977 | 29.9% | 70.1% | 0:12 | 61% | 3 | +1 |
+| 004 — Voice input | 0:21 | 703 | 28.0% | 72.0% | 0:10 | 48% | 2 | +1 |
+| 008 — old cut, taken down | 0:21 | 419 | 19.8% | 80.2% | 0:12 | 59% | 0 | 0 |
+| 002 — English cut | 0:22 | 18 | 58.3%\* | 41.7% | 0:09 | — | 0 | 0 |
+| 013 — Word menu | 0:25 | 3 | 100%\* | 0%\* | 0:24 | — | 0 | 0 |
+| 016 — First request in Claude Code | 0:23 | 0 | — | — | — | — | 0 | 0 |
+
+\* Small samples: 002 has 18 views; 013 has 3 views — not a sample. 016 was published at 13:52
+on 23 December, ten minutes before this snapshot: 0 views, no data yet.
+
+† Preliminary AVP: the engagement page's retention chart is still processing; the channel's
+"latest video" card reads 43%.
+
+**015 restarted distribution on its first day.** Channel views moved from 9.1K to 9.5K, watch
+time from 14.4 to 15.2 hours and views in the last 48 hours from 3 to **488**; subscribers (+5)
+and monthly audience (2,500) did not move. 015 alone took 485 views in ~24 hours (485 in the
+last 48 hours), 96% from the Shorts feed, with the rest of the channel adding almost nothing
+(012 +1, 011 +1). The previous Short, 014, stayed at 240 views with 0 in the last 48 hours.
+
+**015 has the strongest opening since 001 — and the same weak body as 012 and 014.** 41.1%
+continued sits just under 001 (42.7%) and above the revised 012 (37.8%). The hook and topic work;
+the body does not: AVP 43% (preliminary), average view 0:10 of 0:25 (0.4 loop), 0 likes, 0
+shares, 0 subscribers, 0.8 hours of watch time. Early first-day numbers can be revised and the
+retention chart is still processing, but the pattern matches 012 and 014: 25–28 seconds with a
+late payoff. Not a re-shoot candidate; shorten the body to 20–22 s and show the finished PDF
+sooner.
+
+**The audience did not change with the new views.** New viewers 95.7%, casual 4.3%, regular 0.0%;
+Russia 49.6% (down from 52.2% on 22 December), Ukraine 7.8%, Netherlands 4.0%, Germany 3.6%,
+Belarus 1.5%; phone 72.4% of watch time (down from 73.0%), computer 22.9%; men 100%; no subtitles
+94.4%, Russian 0.5%. The new views are coming from the same cold Shorts-feed audience.
+
+**Studio's 22 December revisions held.** 012 is 825 views / 37.8% / AVP 40% (no further
+revision); 014 is 240 / 31.6% / 42%; 013 is still 3 views after ~7 days, all from the Shorts
+feed — the 72-hour rule has long passed, so re-upload it later as a new Short rather than
+deleting it. 016 got 0 views in its first ten minutes: too early to judge; do not upload
+another Short into the same 24 hours.
+
+**The body champion is still 009: 191% AVP** (0:51 on 0:27, 327 views, 32.3% hook). 001 and 009
+lead watch time at 1.7 hours each; 005 and 003 have 1.5 hours, 006 1.4 hours, 015 0.8 hours from
+one day. The weak hooks are unchanged: 004 (28.0%, AVP 48%, 703 views) and 006 (29.9%, AVP 61%,
+977 views). 004 stays a weaker re-shoot bet than 009 because its body does not loop.
+
+**Subscribing is still flat; 015 added 0 subscribers on 485 views.** +5 net subscribers on 9.5K
+views is 0.05%; per-video attribution is unchanged (003 +4, 004, 006 and 008 +1 each). The
+repository link with `?utm_source=shorts` remains the bridge to measure; external cross-posting
+and the Reddit playbook are still not tracked in the repo.
 
 ## 8. Pipeline (everything in git)
 
