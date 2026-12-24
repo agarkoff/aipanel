@@ -297,6 +297,9 @@ const uiEnglish = {
   "Теги": "Tags",
   "Коммит ": "Commit ",
   ": открыть в панели Git": ": open in Git panel",
+  " не найден в репозитории сессии": " not found in the session repository",
+  "Такого коммита нет в репозитории, открытом для этой сессии.":
+    "The repository open for this session has no such commit.",
   "Очистить недавние": "Clear recent searches",
   "Недавних запросов нет": "No recent searches",
   "Все ветки": "All branches",

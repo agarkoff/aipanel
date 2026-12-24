@@ -135,6 +135,8 @@ function rememberGitHash(agent, session, hash, commit) {
   }
 }
 
+// Помнить, что коммита в репозитории сессии нет: второй раз агента не
+// спрашиваем, а при наведении показываем, почему подсказки с подробностями нет.
 function forgetGitHash(key) {
   gitHashMissing.add(key);
   while (gitHashMissing.size > GIT_HASH_CACHE * 4) {
@@ -209,6 +211,15 @@ function fillGitHashPop(link, commit) {
   box.replaceChildren(...parts);
 }
 
+function fillGitHashMissingPop(link) {
+  const box = gitPopBox();
+  const hash = String(link.dataset.hash || link.textContent || '');
+  box.replaceChildren(
+    el('div', 'git-pop-subject', uiFormat`Коммит ${hash} не найден в репозитории сессии`),
+    el('div', 'git-pop-body', uiText('Такого коммита нет в репозитории, открытом для этой сессии.')),
+  );
+}
+
 const GIT_POP_GAP = 6;
 const GIT_POP_MARGIN = 8;
 
@@ -278,20 +289,34 @@ function closeGitHashPopSoon() {
   }, 220);
 }
 
-// Открыть плашку с уже пришедшими подробностями. Размер считается один раз, по
-// готовому содержимому, поэтому она не появляется маленькой внизу и потом не
-// переезжает выше хеша.
-function openGitHashPop(link) {
-  if (!link.gitCommit) return;
-  fillGitHashPop(link, link.gitCommit);
-  const box = gitPopBox();
-  box.hidden = false;
-  placeGitHashPop(link);
+function watchGitHashPop() {
   // Сообщение могло перерисоваться под мышью — тогда плашку убираем.
   clearInterval(gitPop.watch);
   gitPop.watch = setInterval(() => {
     if (!gitPop.link || !gitPop.link.isConnected) hideGitHashPop();
   }, 250);
+}
+
+// Открыть плашку с уже пришедшими подробностями. Размер считается один раз, по
+// готовому содержимому, поэтому она не появляется маленькой внизу и потом не
+// переезжает выше хеша.
+function openGitHashPop(link) {
+  if (!link.gitCommit) return;
+  gitPop.link = link;
+  fillGitHashPop(link, link.gitCommit);
+  const box = gitPopBox();
+  box.hidden = false;
+  placeGitHashPop(link);
+  watchGitHashPop();
+}
+
+function openGitHashMissingPop(link) {
+  gitPop.link = link;
+  fillGitHashMissingPop(link);
+  const box = gitPopBox();
+  box.hidden = false;
+  placeGitHashPop(link);
+  watchGitHashPop();
 }
 
 function showGitHashPop(link) {
@@ -308,18 +333,20 @@ function showGitHashPop(link) {
   gitPop.link = link;
   // Без подробностей плашку не показываем: сначала придёт ответ агента, и
   // только потом она появится в окончательном размере и на своём месте.
-  if (!link.gitCommit) return;
+  if (!link.gitCommit && !link.gitMissing) return;
   // Небольшая задержка: проезжающая мимо мышь не должна оставлять плашки.
   gitPop.showTimer = setTimeout(() => {
     gitPop.showTimer = 0;
     if (gitPop.link !== link || !link.isConnected) return;
-    openGitHashPop(link);
+    if (link.gitMissing) openGitHashMissingPop(link);
+    else openGitHashPop(link);
   }, 120);
 }
 
 function applyGitHashInfo(link, commit) {
   if (!link) return;
   link.gitCommit = commit;
+  link.gitMissing = false;
   if (commit.hash) link.dataset.full = commit.hash;
   // Ссылка всё ещё под мышью — показываем плашку уже с подробностями.
   if (gitPop.link === link) {
@@ -329,12 +356,19 @@ function applyGitHashInfo(link, commit) {
   }
 }
 
-// Хеша в репозитории нет: возвращаем на его место обычный текст и больше не
-// спрашиваем о нём агента, пока сообщение не перерисуют.
-function dropGitHashLink(link) {
-  if (!link || !link.isConnected) return;
-  if (gitPop.link === link) hideGitHashPop();
-  link.replaceWith(document.createTextNode(link.textContent || ''));
+// Коммита в репозитории сессии нет: ссылку не убираем — иначе она пропадала
+// прямо под курсором, да и перерисовка меняла бы текст. Помечаем и при
+// наведении показываем короткую плашку с причиной.
+function markGitHashMissing(link) {
+  if (!link) return;
+  const first = !link.gitMissing;
+  link.gitMissing = true;
+  if (!first) return;
+  if (gitPop.link === link && (link.matches(':hover') || document.activeElement === link || !gitPop.closeTimer)) {
+    clearTimeout(gitPop.showTimer);
+    gitPop.showTimer = 0;
+    openGitHashMissingPop(link);
+  }
 }
 
 // Подробности могли уже загрузиться для панели — тогда агента не спрашиваем.
@@ -359,7 +393,7 @@ function loadGitHashInfo(link, agent, session, hash) {
     return;
   }
   if (gitHashMissing.has(key)) {
-    dropGitHashLink(link);
+    markGitHashMissing(link);
     return;
   }
   const cached = cachedGitCommit(agent, session, want);
@@ -388,8 +422,6 @@ function loadGitHashInfo(link, agent, session, hash) {
     clearTimeout(gitHashTimers.get(id));
     gitHashTimers.delete(id);
     gitHashAsks.delete(id);
-    forgetGitHash(key);
-    dropGitHashLink(link);
   }
 }
 
@@ -412,7 +444,7 @@ function settleGitHashAsk(id, commit, error) {
     for (const link of ask.links) applyGitHashInfo(link, commit);
   } else if (gitHashMissingError(error)) {
     forgetGitHash(ask.key);
-    for (const link of ask.links) dropGitHashLink(link);
+    for (const link of ask.links) markGitHashMissing(link);
   }
   return true;
 }
@@ -424,8 +456,8 @@ function gitHashLink(hash) {
   const want = String(hash || '').toLowerCase();
   if (!want) return null;
   const key = gitHashKey(agent, session, want);
-  if (gitHashMissing.has(key)) return null;
   const link = el('a', 'git-hash', hash);
+  if (gitHashMissing.has(key)) link.gitMissing = true;
   link.href = '#';
   link.dataset.hash = want;
   link.dataset.agent = agent;
@@ -451,6 +483,11 @@ function gitHashLink(hash) {
   link.addEventListener('click', (e) => {
     e.preventDefault();
     hideGitHashPop();
+    if (link.gitMissing || gitHashMissing.has(key)) {
+      link.gitMissing = true;
+      openGitHashMissingPop(link);
+      return;
+    }
     openGitCommit(agent, session, want);
   });
   return link;

@@ -349,6 +349,15 @@ const stub = `
           ...(window.__syncReply || {}),
         });
       } else if (msg.t === 'commit') {
+        if (window.__missingCommit && msg.hash === window.__missingCommit) {
+          this.emit({
+            t: 'commit',
+            id: msg.id,
+            commit: null,
+            error: 'коммит не найден в репозитории',
+          });
+          return;
+        }
         const commit = details[msg.hash] || {
           hash: msg.hash,
           short: String(msg.hash).slice(0, 7),
@@ -2917,6 +2926,158 @@ try {
     summaryClick,
   );
   await evaluate(`document.getElementById('hash-test').remove()`);
+
+  // Хеш из соседнего репозитория в мультирепозиторной сессии: агент отвечает
+  // «коммит не найден в репозитории», и раньше ссылка исчезала прямо под
+  // курсором, превращаясь в обычный текст. Теперь она остаётся на месте, а при
+  // наведении плашка объясняет, что в репозитории сессии такого коммита нет.
+  await evaluate(`(() => {
+    const close = document.getElementById('git-close');
+    if (close && !document.getElementById('git-view').hidden) close.click();
+    window.__missingCommit = 'deadbee';
+    const box = document.createElement('div');
+    box.id = 'missing-hash-test';
+    box.className = 'md';
+    box.style.cssText = 'position: fixed; left: 100px; top: 200px; z-index: 38;';
+    box.append(renderMarkdown('Коммит deadbee из соседнего репозитория.', mdOptions()));
+    document.body.append(box);
+    return true;
+  })()`);
+  // Закрытие панели выше могло вызвать прокрутку страницы: событие scroll
+  // прячет уже открытые подсказки, поэтому даём ей пройти до наведения.
+  await sleep(150);
+  const missingStart = await evaluate(`(() => {
+    const link = document.querySelector('#missing-hash-test a.git-hash');
+    if (!link) return { count: 0 };
+    const rect = link.getBoundingClientRect();
+    return {
+      count: document.querySelectorAll('#missing-hash-test a.git-hash').length,
+      text: link.textContent,
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    };
+  })()`);
+  check(
+    'хеш из соседнего репозитория сначала ссылка',
+    missingStart.count === 1 && missingStart.text === 'deadbee',
+    missingStart,
+  );
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: missingStart.x, y: missingStart.y });
+  await waitFor(`(() => {
+    const box = document.querySelector('.git-pop');
+    return !!box && !box.hidden && (box.querySelector('.git-pop-subject')?.textContent || '').includes('deadbee');
+  })()`);
+  const missingPop = await evaluate(`(() => {
+    const link = document.querySelector('#missing-hash-test a.git-hash');
+    const box = document.querySelector('.git-pop');
+    const lr = link.getBoundingClientRect();
+    const br = box.getBoundingClientRect();
+    const x = lr.left + lr.width / 2;
+    const y = lr.top + lr.height / 2;
+    const overlap =
+      br.left < lr.right && br.right > lr.left && br.top < lr.bottom && br.bottom > lr.top;
+    return {
+      links: document.querySelectorAll('#missing-hash-test a.git-hash').length,
+      text: link.textContent,
+      hidden: box.hidden,
+      subject: box.querySelector('.git-pop-subject')?.textContent || '',
+      body: box.querySelector('.git-pop-body')?.textContent || '',
+      hit: document.elementFromPoint(x, y) === link,
+      overlap,
+      sent: window.__sent.filter((m) => m.t === 'commit' && m.hash === 'deadbee').length,
+    };
+  })()`);
+  check(
+    'ненайденный хеш не исчезает при наведении, а объясняет причину',
+    missingPop.links === 1 &&
+      missingPop.text === 'deadbee' &&
+      !missingPop.hidden &&
+      missingPop.subject.includes('deadbee') &&
+      missingPop.body.includes('нет в репозитории') &&
+      missingPop.hit &&
+      !missingPop.overlap &&
+      missingPop.sent === 1,
+    missingPop,
+  );
+  // Клик по такому хешу не открывает панель Git на пустом месте, а оставляет
+  // ту же плашку с объяснением.
+  await send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: missingStart.x,
+    y: missingStart.y,
+    button: 'left',
+    clickCount: 1,
+    buttons: 1,
+  });
+  await send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: missingStart.x,
+    y: missingStart.y,
+    button: 'left',
+    clickCount: 1,
+    buttons: 0,
+  });
+  const missingClick = await evaluate(`(() => ({
+    gitHidden: document.getElementById('git-view').hidden,
+    links: document.querySelectorAll('#missing-hash-test a.git-hash').length,
+    popHidden: document.querySelector('.git-pop')?.hidden,
+  }))()`);
+  check(
+    'клик по ненайденному хешу не открывает панель Git',
+    missingClick.gitHidden && missingClick.links === 1 && missingClick.popHidden === false,
+    missingClick,
+  );
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+  await sleep(350);
+  // Перерисовка сообщения после ответа «не найден» тоже не теряет ссылку:
+  // второе появление хеша снова ссылка, а агента повторно не спрашиваем.
+  const missingAgain = await evaluate(`(() => {
+    const box = document.createElement('div');
+    box.id = 'missing-hash-again';
+    box.className = 'md';
+    box.style.cssText = 'position: fixed; left: 100px; top: 300px; z-index: 38;';
+    box.append(renderMarkdown('Ещё раз deadbee.', mdOptions()));
+    document.body.append(box);
+    const link = box.querySelector('a.git-hash');
+    if (!link) return { count: 0 };
+    const rect = link.getBoundingClientRect();
+    return {
+      count: box.querySelectorAll('a.git-hash').length,
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+      sent: window.__sent.filter((m) => m.t === 'commit' && m.hash === 'deadbee').length,
+    };
+  })()`);
+  check(
+    'второе появление ненайденного хеша — снова ссылка без нового запроса',
+    missingAgain.count === 1 && missingAgain.sent === 1,
+    missingAgain,
+  );
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: missingAgain.x, y: missingAgain.y });
+  await waitFor(`(() => {
+    const box = document.querySelector('.git-pop');
+    return !!box && !box.hidden && (box.querySelector('.git-pop-subject')?.textContent || '').includes('deadbee');
+  })()`);
+  const missingAgainPop = await evaluate(`(() => ({
+    links: document.querySelectorAll('#missing-hash-test a.git-hash, #missing-hash-again a.git-hash').length,
+    sent: window.__sent.filter((m) => m.t === 'commit' && m.hash === 'deadbee').length,
+    subject: document.querySelector('.git-pop-subject')?.textContent || '',
+  }))()`);
+  check(
+    'подсказка о ненайденном хеше открывается и из второго места',
+    missingAgainPop.links === 2 &&
+      missingAgainPop.sent === 1 &&
+      missingAgainPop.subject.includes('deadbee'),
+    missingAgainPop,
+  );
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+  await sleep(350);
+  await evaluate(`(() => {
+    window.__missingCommit = '';
+    document.getElementById('missing-hash-test')?.remove();
+    document.getElementById('missing-hash-again')?.remove();
+    return true;
+  })()`);
 
   // Высокая плашка в невысоком окне: сверху и снизу не хватает места на всё
   // содержимое. Раньше плашку прижимало к краю экрана, и она ложилась поверх
