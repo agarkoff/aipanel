@@ -18,7 +18,7 @@ use std::{
 };
 
 use aipanel_proto::{
-    AgentMsg, BgTask, Command, Item, Limits, ModelInfo, SearchHit, SessionInfo, Subagent,
+    AgentMsg, BgTask, Command, Item, Limits, ModelInfo, Prompt, SearchHit, SessionInfo, Subagent,
     TurnUsage, MAX_SEARCH_HITS, MAX_TITLE,
 };
 use serde_json::{json, Value};
@@ -302,6 +302,88 @@ fn set_sub_input(sub: &mut Subagent, input: Option<u64>) {
             });
         }
     }
+}
+
+/// Сессии, чьи запросы показывает наблюдение за `root`: сама сессия и все её
+/// потомки-подагенты. Значение — подпись подагента для карточки запроса; у
+/// основной сессии подписи нет.
+fn prompt_owners(sessions: &Value, root: &str) -> HashMap<String, Option<String>> {
+    let mut children: HashMap<&str, Vec<&Value>> = HashMap::new();
+    for s in sessions["data"].as_array().into_iter().flatten() {
+        let (Some(id), Some(parent)) = (s["id"].as_str(), s["parentID"].as_str()) else {
+            continue;
+        };
+        if !id.is_empty() && !parent.is_empty() {
+            children.entry(parent).or_default().push(s);
+        }
+    }
+    let mut out = HashMap::new();
+    out.insert(root.to_owned(), None);
+    let mut queue = vec![root.to_owned()];
+    while let Some(parent) = queue.pop() {
+        for s in children.get(parent.as_str()).into_iter().flatten() {
+            let Some(id) = s["id"].as_str().filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            if out.contains_key(id) {
+                continue;
+            }
+            let title = s["title"].as_str().unwrap_or_default();
+            let agent = s["agent"].as_str().unwrap_or_default();
+            out.insert(id.to_owned(), Some(subagent_label(title, agent, id)));
+            queue.push(id.to_owned());
+        }
+    }
+    out
+}
+
+/// Подпись подагента в карточке запроса: тип, название задачи и id как запасной.
+fn subagent_label(title: &str, agent: &str, id: &str) -> String {
+    let title = title.trim();
+    let agent = agent.trim();
+    let name = if title.is_empty() {
+        id.to_owned()
+    } else {
+        truncate(title, 80)
+    };
+    if agent.is_empty() {
+        name
+    } else {
+        format!("{agent}: {name}")
+    }
+}
+
+/// Запросы opencode для панели. При общем списке сессий (`owners`) чужие
+/// сессии того же каталога отбрасываются, а запросы подагентов подписываются;
+/// без него (запрос по одной сессии) берутся все записи как есть.
+fn prompt_list(
+    perms: &Value,
+    forms: &Value,
+    owners: Option<&HashMap<String, Option<String>>>,
+) -> Vec<Prompt> {
+    let mut out = Vec::new();
+    let mut add = |mut prompt: Prompt, owner: Option<&str>| {
+        if let Some(owners) = owners {
+            let Some(label) = owner.and_then(|o| owners.get(o)) else {
+                return;
+            };
+            if let Some(label) = label {
+                prompt.title = format!("{} (подагент: {label})", prompt.title);
+            }
+        }
+        out.push(prompt);
+    };
+    for p in perms["data"].as_array().into_iter().flatten() {
+        if let Some(prompt) = permission_prompt(p) {
+            add(prompt, p["sessionID"].as_str());
+        }
+    }
+    for f in forms["data"].as_array().into_iter().flatten() {
+        if let Some(prompt) = form_prompt(f) {
+            add(prompt, f["sessionID"].as_str());
+        }
+    }
+    out
 }
 
 /// Пересылает части рассуждений и текста этой сессии из потока событий opencode.
@@ -688,6 +770,73 @@ impl OpenCode {
             .to_owned()
     }
 
+    /// Разрешения и формы, которые сейчас ждут ответа у сессии `id` и её
+    /// подагентов. Когда каталог известен, спрашиваем общий список opencode по
+    /// каталогу и отбираем только свои сессии (`owners`): так запросы подагента
+    /// видны без отдельного опроса каждой дочерней сессии. Без каталога —
+    /// прежний запрос по одной сессии.
+    async fn session_prompts(
+        &self,
+        id: &str,
+        dir: &str,
+        owners: &HashMap<String, Option<String>>,
+    ) -> Option<Vec<Prompt>> {
+        let (perms, forms) = if dir.is_empty() {
+            let perms_path = format!("/api/session/{id}/permission");
+            let forms_path = format!("/api/session/{id}/form");
+            tokio::join!(self.get(&perms_path), self.get(&forms_path))
+        } else {
+            let query = [("location[directory]", dir)];
+            tokio::join!(
+                self.call_with(
+                    reqwest::Method::GET,
+                    "/api/permission/request",
+                    &query,
+                    None
+                ),
+                self.call_with(reqwest::Method::GET, "/api/form", &query, None)
+            )
+        };
+        if perms.is_err() && forms.is_err() {
+            return None;
+        }
+        let empty = Value::Null;
+        let perms = perms.as_ref().unwrap_or(&empty);
+        let forms = forms.as_ref().unwrap_or(&empty);
+        let owners = (!dir.is_empty()).then_some(owners);
+        Some(prompt_list(perms, forms, owners))
+    }
+
+    /// Сессия, которой принадлежит запрос `prompt`: у подагента это дочерняя
+    /// сессия, а панель отвечает из основной. Ищем запрос среди ожидающих в
+    /// каталоге сессии; не нашли — отвечаем по переданной сессии, как раньше.
+    async fn prompt_owner(&self, id: &str, prompt: &str, kind: &str) -> String {
+        let dir = self.session_dir(id).await;
+        if dir.is_empty() {
+            return id.to_owned();
+        }
+        let path = if kind == "permission" {
+            "/api/permission/request"
+        } else {
+            "/api/form"
+        };
+        let query = [("location[directory]", dir.as_str())];
+        let Ok(v) = self
+            .call_with(reqwest::Method::GET, path, &query, None)
+            .await
+        else {
+            return id.to_owned();
+        };
+        v["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| r["id"].as_str() == Some(prompt))
+            .and_then(|r| r["sessionID"].as_str())
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| id.to_owned(), str::to_owned)
+    }
+
     /// Токены текущего хода по последним сообщениям сессии. Заодно копится
     /// стоимость страницы: её размер, время ответа и число сообщений.
     async fn turn(&self, id: &str) -> Option<TurnUsage> {
@@ -829,6 +978,7 @@ impl OpenCode {
             .and_then(|v| v["data"].as_object().map(|o| o.keys().cloned().collect()));
         let active_ids = active.clone().unwrap_or_default();
         let waiting = self.waiting_sessions(&list, &active_ids).await;
+        let waiting = waiting_with_parents(&list, &waiting);
         // Без окон отчёты плагина не нужны: открытость сессии ни на что не влияет.
         let windowed = if self.cfg.windows {
             Self::windowed_sessions()
@@ -1054,6 +1204,10 @@ impl OpenCode {
         // Подагенты: дочерние сессии. Их вызовы в ленту не попадают, панель
         // показывает список.
         let mut shown_subs: Option<Vec<Subagent>> = None;
+        // Каталог сессии и её сессии для запросов: обновляются по списку сессий.
+        let mut dir = String::new();
+        let mut owners: HashMap<String, Option<String>> = HashMap::new();
+        owners.insert(id.clone(), None);
         let (tx, mut events) = mpsc::channel(256);
         let _events = AbortOnDrop(tokio::spawn(watch_events(
             self.cfg.clone(),
@@ -1156,28 +1310,34 @@ impl OpenCode {
                         drop.clear();
                     }
 
-                    // Разрешения и формы сессии. Если сервис не ответил, показанные
-                    // запросы не трогаем: временный сбой не должен их скрывать.
-                    let perms_path = format!("/api/session/{id}/permission");
-                    let forms_path = format!("/api/session/{id}/form");
-                    let (perms, forms) = tokio::join!(self.get(&perms_path), self.get(&forms_path));
-                    let answered = perms.is_ok() || forms.is_ok();
-                    let mut prompts = Vec::new();
-                    if let Ok(v) = perms {
-                        for p in v["data"].as_array().into_iter().flatten() {
-                            if let Some(prompt) = permission_prompt(p) {
-                                prompts.push(prompt);
-                            }
+                    // Список сессий нужен и подагентам, и запросам: по нему видно,
+                    // какие дочерние сессии принадлежат этой, и где она лежит.
+                    let list_path = format!("/api/session?limit={SUBAGENT_SESSIONS}");
+                    let (session_list, active) =
+                        tokio::join!(self.get(&list_path), self.get("/api/session/active"));
+                    let active = active.unwrap_or(Value::Null);
+                    let session_list = session_list.ok();
+                    if let Some(list) = &session_list {
+                        if let Some(found) = list["data"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .find(|s| s["id"].as_str() == Some(id.as_str()))
+                            .and_then(|s| s["location"]["directory"].as_str())
+                            .filter(|d| !d.is_empty())
+                        {
+                            dir = found.to_owned();
                         }
+                        owners = prompt_owners(list, &id);
                     }
-                    if let Ok(v) = forms {
-                        for f in v["data"].as_array().into_iter().flatten() {
-                            if let Some(prompt) = form_prompt(f) {
-                                prompts.push(prompt);
-                            }
-                        }
+                    if dir.is_empty() {
+                        dir = self.session_dir(&id).await;
                     }
-                    if answered {
+
+                    // Разрешения и формы сессии и её подагентов. Если сервис не
+                    // ответил, показанные запросы не трогаем: временный сбой не
+                    // должен их скрывать.
+                    if let Some(prompts) = self.session_prompts(&id, &dir, &owners).await {
                         let sig = prompts_hash(&prompts);
                         if prompts_sig != Some(sig) {
                             let _ = out.send(AgentMsg::Prompts { session: key.clone(), prompts });
@@ -1203,11 +1363,7 @@ impl OpenCode {
                     // агента есть в списке сессий, работа — в списке активных.
                     // Сам вызов инструмента для этого не годится: у синхронного
                     // `subagent` в нём нет ни id сессии, ни статуса.
-                    let list_path = format!("/api/session?limit={SUBAGENT_SESSIONS}");
-                    let (session_list, active) =
-                        tokio::join!(self.get(&list_path), self.get("/api/session/active"));
-                    if let Ok(session_list) = session_list {
-                        let active = active.unwrap_or(Value::Null);
+                    if let Some(session_list) = session_list {
                         let mut now = subagents::list(&session_list, &active, &id);
                         let stamps = subagents::updated(&session_list, &id);
                         self.with_sub_inputs(&mut now, &stamps).await;
@@ -1239,8 +1395,9 @@ impl OpenCode {
     }
 
     /// Следит за лентой подагента `sub` — дочерней сессии opencode: её сообщения
-    /// лежат по тому же адресу, что и у обычной сессии. Очередь, задачи и
-    /// запросы подагента панели не нужны, поэтому здесь только сама лента.
+    /// лежат по тому же адресу, что и у обычной сессии. Очередь и задачи
+    /// подагента панели не нужны, а его разрешения и формы показывает наблюдение
+    /// основной сессии, поэтому здесь только сама лента.
     pub async fn watch_sub(
         &self,
         key: String,
@@ -1928,6 +2085,12 @@ impl OpenCode {
         message: &str,
         cancel: bool,
     ) -> Result<(), String> {
+        if !matches!(kind, "permission" | "form") {
+            return Err("неизвестный тип запроса opencode".into());
+        }
+        // Запрос подагента открыт в его дочерней сессии, а панель отвечает из
+        // основной: отправляем ответ в ту сессию, которой он принадлежит.
+        let owner = self.prompt_owner(id, prompt, kind).await;
         match kind {
             "permission" => {
                 if !matches!(decision, "once" | "always" | "reject") {
@@ -1939,7 +2102,7 @@ impl OpenCode {
                 }
                 self.call(
                     reqwest::Method::POST,
-                    &format!("/api/session/{id}/permission/{prompt}/reply"),
+                    &format!("/api/session/{owner}/permission/{prompt}/reply"),
                     Some(body),
                 )
                 .await
@@ -1950,7 +2113,7 @@ impl OpenCode {
                     return self
                         .call(
                             reqwest::Method::DELETE,
-                            &format!("/api/session/{id}/form/{prompt}"),
+                            &format!("/api/session/{owner}/form/{prompt}"),
                             None,
                         )
                         .await
@@ -1961,7 +2124,7 @@ impl OpenCode {
                     .ok_or("ответ формы должен быть объектом с полями")?;
                 self.call(
                     reqwest::Method::POST,
-                    &format!("/api/session/{id}/form/{prompt}/reply"),
+                    &format!("/api/session/{owner}/form/{prompt}/reply"),
                     Some(json!({ "answer": answer })),
                 )
                 .await
@@ -1987,6 +2150,32 @@ impl OpenCode {
             .await
             .map(|_| ())
     }
+}
+
+/// Сессии с ожидающим запросом и все их родители: пока подагент ждёт
+/// разрешения, основная сессия тоже стоит и должна показываться «ждёт ответа».
+fn waiting_with_parents(sessions: &Value, waiting: &HashSet<String>) -> HashSet<String> {
+    let parents: HashMap<&str, &str> = sessions["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            let id = s["id"].as_str().filter(|id| !id.is_empty())?;
+            let parent = s["parentID"].as_str().filter(|p| !p.is_empty())?;
+            Some((id, parent))
+        })
+        .collect();
+    let mut out = waiting.clone();
+    for id in waiting {
+        let mut cur = id.as_str();
+        while let Some(&parent) = parents.get(cur) {
+            if !out.insert(parent.to_owned()) {
+                break;
+            }
+            cur = parent;
+        }
+    }
+    out
 }
 
 /// Статус сессии opencode для панели.
@@ -2758,6 +2947,87 @@ mod tests {
         // Пустой список и ответ без данных — не ошибка, просто никто не ждёт.
         assert_eq!(prompt_session_ids(&json!({"data": []})).count(), 0);
         assert_eq!(prompt_session_ids(&json!({})).count(), 0);
+    }
+
+    #[test]
+    fn prompt_owners_include_subagent_sessions() {
+        let sessions = json!({"data": [
+            {"id": "root", "title": "Основная"},
+            {"id": "c1", "parentID": "root", "title": "Найти причину", "agent": "explore"},
+            {"id": "c2", "parentID": "c1", "title": "", "agent": "general"},
+            {"id": "other", "parentID": "root2", "title": "Чужой", "agent": "build"},
+        ]});
+        let owners = prompt_owners(&sessions, "root");
+        assert_eq!(owners.get("root"), Some(&None));
+        assert_eq!(
+            owners.get("c1"),
+            Some(&Some("explore: Найти причину".to_owned()))
+        );
+        assert_eq!(owners.get("c2"), Some(&Some("general: c2".to_owned())));
+        assert!(!owners.contains_key("other"));
+    }
+
+    #[test]
+    fn prompt_list_shows_subagent_requests() {
+        let sessions = json!({"data": [
+            {"id": "root", "title": "Основная"},
+            {"id": "child", "parentID": "root", "title": "Найти причину", "agent": "explore"},
+            {"id": "foreign", "parentID": "other", "title": "Чужая"},
+        ]});
+        let owners = prompt_owners(&sessions, "root");
+        let perms = json!({"data": [
+            {"id": "per_root", "sessionID": "root", "action": "read", "resources": ["a"]},
+            {"id": "per_child", "sessionID": "child", "action": "read", "resources": ["b"]},
+            {"id": "per_foreign", "sessionID": "foreign", "action": "read", "resources": ["c"]},
+            {"id": "per_unknown", "action": "read", "resources": ["d"]},
+        ]});
+        let forms = json!({"data": [
+            {"id": "frm_child", "sessionID": "child", "title": "Вопрос",
+             "fields": [{"key": "q0", "type": "string", "title": "Как?"}]},
+        ]});
+        let prompts = prompt_list(&perms, &forms, Some(&owners));
+        let got: Vec<_> = prompts
+            .iter()
+            .map(|p| (p.id.as_str(), p.title.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("per_root", "opencode просит разрешение"),
+                (
+                    "per_child",
+                    "opencode просит разрешение (подагент: explore: Найти причину)"
+                ),
+                (
+                    "frm_child",
+                    "Вопрос (подагент: explore: Найти причину)"
+                ),
+            ]
+        );
+        // Запрос по одной сессии (каталог неизвестен) берём без фильтра.
+        let local = prompt_list(
+            &json!({"data": [{"id": "per_local", "action": "read", "resources": ["x"]}]}),
+            &json!({"data": []}),
+            None,
+        );
+        assert_eq!(local.len(), 1);
+        assert_eq!(local[0].id, "per_local");
+    }
+
+    #[test]
+    fn waiting_spreads_to_parent_sessions() {
+        let sessions = json!({"data": [
+            {"id": "root"},
+            {"id": "child", "parentID": "root"},
+            {"id": "grand", "parentID": "child"},
+            {"id": "other", "parentID": "other_root"},
+        ]});
+        let waiting: HashSet<String> = ["grand".to_owned()].into_iter().collect();
+        let got = waiting_with_parents(&sessions, &waiting);
+        assert!(got.contains("grand"));
+        assert!(got.contains("child"));
+        assert!(got.contains("root"));
+        assert!(!got.contains("other"));
     }
 
     #[test]
