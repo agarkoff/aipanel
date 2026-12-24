@@ -47,6 +47,8 @@ struct Pending {
 pub struct Rpc {
     /// Загруженные потоки принадлежат конкретному процессу app-server.
     pub(super) loaded: Mutex<HashSet<String>>,
+    // Ход появляется в уведомлении раньше, чем в истории на диске.
+    active_turns: Mutex<HashMap<String, String>>,
     tx: mpsc::UnboundedSender<String>,
     pending: Mutex<HashMap<u64, Pending>>,
     events: broadcast::Sender<Event>,
@@ -59,6 +61,18 @@ pub struct Rpc {
 }
 
 impl Rpc {
+    pub(super) async fn interrupt(&self, thread: &str) -> Result<(), String> {
+        let turn = self.active_turns.lock().unwrap().get(thread).cloned();
+        let turn = turn.ok_or("В этой сессии Codex нет активного хода у агента")?;
+        self.request(
+            "turn/interrupt",
+            json!({"threadId": thread, "turnId": turn}),
+            super::REQUEST_TIMEOUT,
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn resume(&self, id: &str) -> Result<(), String> {
         self.request(
             "thread/resume",
@@ -127,6 +141,7 @@ impl Rpc {
         let rpc = Arc::new(Self {
             tx,
             loaded: Mutex::default(),
+            active_turns: Mutex::default(),
             pending: Mutex::new(HashMap::new()),
             events,
             next: AtomicU64::new(1),
@@ -199,6 +214,18 @@ impl Rpc {
                     return;
                 }
                 let params = obj.get("params").cloned().unwrap_or(Value::Null);
+                if matches!(method.as_str(), "turn/started" | "turn/completed") {
+                    if let (Some(thread), Some(turn)) =
+                        (params["threadId"].as_str(), params["turn"]["id"].as_str())
+                    {
+                        let mut active = self.active_turns.lock().unwrap();
+                        if method == "turn/started" {
+                            active.insert(thread.to_owned(), turn.to_owned());
+                        } else if active.get(thread).is_some_and(|id| id == turn) {
+                            active.remove(thread);
+                        }
+                    }
+                }
                 let _ = self.events.send(Event {
                     method,
                     params,
@@ -354,6 +381,7 @@ mod tests {
         let rpc = Rpc {
             tx,
             loaded: Mutex::default(),
+            active_turns: Mutex::default(),
             pending: Mutex::new(HashMap::new()),
             events,
             next: AtomicU64::new(1),
@@ -363,6 +391,36 @@ mod tests {
         };
 
         (rpc, rx)
+    }
+
+    #[tokio::test]
+    async fn interrupt_targets_only_current_turn_of_requested_thread() {
+        let (rpc, mut rx) = mock();
+        let event = |method: &str, thread: &str, turn: &str| {
+            rpc.dispatch(
+                &json!({
+                    "method": method, "params": {"threadId":thread,"turn":{"id":turn}}
+                })
+                .to_string(),
+            );
+        };
+        event("turn/started", "t", "current");
+        event("turn/started", "other", "another");
+        event("turn/completed", "t", "previous");
+        let server = async {
+            let msg: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+            assert_eq!(msg["method"], "turn/interrupt");
+            assert_eq!(msg["params"], json!({"threadId":"t","turnId":"current"}));
+            rpc.dispatch(&json!({"id":msg["id"],"result":{}}).to_string());
+        };
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let (result, ()) = tokio::join!(rpc.interrupt("t"), server);
+            result.unwrap();
+            event("turn/completed", "t", "current");
+            assert!(rpc.interrupt("t").await.is_err());
+        })
+        .await
+        .unwrap();
     }
 
     async fn send(

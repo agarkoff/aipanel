@@ -676,11 +676,7 @@ impl Codex {
     }
 
     pub async fn interrupt(&self, id: &str) -> Result<(), String> {
-        let client = self.client().await?;
-        client
-            .request("turn/interrupt", json!({ "threadId": id }), REQUEST_TIMEOUT)
-            .await
-            .map(|_| ())
+        self.client().await?.interrupt(id).await
     }
 
     pub async fn rename(&self, id: &str, title: &str) -> Result<(), String> {
