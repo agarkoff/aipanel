@@ -1,0 +1,37 @@
+{
+  "provider": "eleven",
+  "voice": "George",
+  "total": 18.26,
+  "lines": [
+    {
+      "id": "01-hook",
+      "text": "Панель к агентам за вечер. Ноль входящих портов.",
+      "file": "01-hook.wav",
+      "duration": 3.47
+    },
+    {
+      "id": "02-arch",
+      "text": "Сервер на Rust, агент подключается сам, исходящим вебсокетом.",
+      "file": "02-arch.wav",
+      "duration": 4.6
+    },
+    {
+      "id": "03-ports",
+      "text": "Входящие порты и VPN не нужны.",
+      "file": "03-ports.wav",
+      "duration": 3.24
+    },
+    {
+      "id": "04-size",
+      "text": "Сервер — ноль семь мегабайта, агент — около шести.",
+      "file": "04-size.wav",
+      "duration": 4.44
+    },
+    {
+      "id": "05-cta",
+      "text": "AiPanel. Ссылка в описании.",
+      "file": "05-cta.wav",
+      "duration": 2.51
+    }
+  ]
+}

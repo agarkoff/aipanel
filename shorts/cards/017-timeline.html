@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>017 — собрано за вечер</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 1080px; height: 1920px; overflow: hidden; background: #0f1013; }
+  body {
+    color: #f2f3f5;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    position: relative;
+  }
+  body::before {
+    content: "";
+    position: absolute; inset: 0; z-index: 0;
+    background:
+      radial-gradient(900px 720px at 82% 8%, rgba(110, 160, 255, 0.20), transparent 62%),
+      radial-gradient(760px 820px at 4% 94%, rgba(70, 192, 127, 0.11), transparent 60%);
+  }
+  body::after {
+    content: "";
+    position: absolute; inset: 0; z-index: 0;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.045) 2px, transparent 2px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.045) 2px, transparent 2px);
+    background-size: 60px 60px;
+  }
+  #bg-code {
+    position: absolute; left: 0; top: 0; z-index: 0;
+    margin: 0; padding: 14px 18px;
+    width: 1080px; height: 1920px; box-sizing: border-box;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 19px; line-height: 28px;
+    color: rgba(126, 162, 240, 0.075);
+    white-space: pre; overflow: hidden;
+    pointer-events: none;
+  }
+  .scene {
+    position: absolute; inset: 0; z-index: 1;
+    opacity: 0; will-change: opacity, transform;
+    box-sizing: border-box;
+  }
+  #s1, #s5 { padding: 0; }
+  #s1 iframe, #s5 iframe {
+    display: block; width: 1080px; height: 1920px; border: 0;
+    transform-origin: 50% 50%;
+  }
+  .body-scene {
+    padding: 56px 52px 64px;
+    display: flex; flex-direction: column; gap: 22px;
+  }
+  .eyebrow {
+    font-size: 27px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: #7a7e88; font-weight: 600;
+  }
+  h2 {
+    margin: 4px 0 0; font-size: 72px; line-height: 1.04;
+    letter-spacing: -0.03em; font-weight: 700;
+  }
+  h2 .accent { color: #6ea0ff; }
+  .card {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 26px;
+    background: rgba(21, 23, 30, 0.93);
+    box-shadow: 0 26px 60px rgba(0, 0, 0, 0.38);
+    padding: 22px 28px;
+    box-sizing: border-box;
+  }
+  .card-head {
+    display: flex; align-items: center; gap: 13px; margin-bottom: 14px;
+  }
+  .card-head .grow { flex: 1; }
+  .card-title {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 31px; font-weight: 600; color: #eef0f4;
+  }
+  .dot { width: 14px; height: 14px; border-radius: 50%; background: #6ea0ff; flex: none; }
+  .dot.green { background: #46c07f; }
+  .dot.amber { background: #ffcf5c; }
+  .dot.red { background: #ff6b6b; }
+  .badge {
+    font-size: 22px; line-height: 1; color: #9fc0ff;
+    background: rgba(110, 160, 255, 0.13);
+    border: 1px solid rgba(110, 160, 255, 0.32);
+    border-radius: 999px; padding: 9px 16px; white-space: nowrap;
+  }
+  .badge.green { color: #8ed9a5; background: rgba(70, 192, 127, 0.12); border-color: rgba(70, 192, 127, 0.34); }
+  .badge.amber { color: #ffdf8a; background: rgba(255, 207, 92, 0.12); border-color: rgba(255, 207, 92, 0.34); }
+  .badge.red { color: #ffa6a6; background: rgba(255, 107, 107, 0.12); border-color: rgba(255, 107, 107, 0.34); }
+
+  /* сцена 2: архитектура */
+  .mini-ui { display: flex; gap: 14px; height: 136px; }
+  .mini-sessions {
+    width: 35%; border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px; background: #101218; padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .mini-s {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 19px; color: #c9ccd3; white-space: nowrap; overflow: hidden;
+  }
+  .mini-s i { width: 8px; height: 8px; border-radius: 50%; background: #46c07f; flex: none; }
+  .mini-s.dim i { background: #6f727b; }
+  .mini-s em { font-style: normal; color: #7a7e88; font-size: 17px; }
+  .mini-feed {
+    flex: 1; border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px; background: #0e1015; padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .mini-msg { font-size: 19px; line-height: 1.25; color: #c9ccd3; }
+  .mini-msg.user { align-self: flex-end; background: #21304f; border-radius: 10px; padding: 5px 10px; color: #e6edfb; }
+  .mini-msg.bot { color: #b7bac2; }
+  .mini-msg code { font-family: "Cascadia Mono", Consolas, monospace; color: #9fc0ff; }
+
+  .conn { position: relative; height: 78px; flex: none; }
+  .conn .dash {
+    position: absolute; top: 0; bottom: 0; width: 6px; left: 50%;
+    margin-left: -11px;
+    background: repeating-linear-gradient(180deg, #6ea0ff 0 14px, transparent 14px 26px);
+    background-size: 6px 26px;
+    animation: flowDown 0.75s linear infinite;
+  }
+  .conn .dash.up {
+    margin-left: 5px;
+    background: repeating-linear-gradient(180deg, rgba(110, 160, 255, 0.45) 0 14px, transparent 14px 26px);
+    background-size: 6px 26px;
+    animation: flowUp 0.75s linear infinite;
+  }
+  @keyframes flowDown { from { background-position-y: 0; } to { background-position-y: 26px; } }
+  @keyframes flowUp { from { background-position-y: 0; } to { background-position-y: -26px; } }
+  .conn-tag {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    z-index: 2; background: #101218;
+    border: 1px solid rgba(110, 160, 255, 0.34);
+    border-radius: 999px; padding: 9px 20px;
+    font-size: 23px; color: #b7cdfa; white-space: nowrap;
+  }
+
+  .split { display: flex; gap: 18px; align-items: stretch; }
+  .facts { flex: 1; display: flex; flex-direction: column; gap: 13px; }
+  .fact b { display: block; font-size: 29px; font-weight: 600; margin-bottom: 3px; }
+  .fact span { display: block; font-size: 23px; line-height: 1.28; color: #9a9da5; }
+  .stat-col { width: 235px; display: flex; flex-direction: column; gap: 12px; }
+  .stat-box {
+    flex: 1; border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 16px; background: #101218;
+    display: flex; flex-direction: column; justify-content: center;
+    padding: 12px 18px;
+  }
+  .stat-box b { font-size: 38px; line-height: 1; font-weight: 700; color: #6ea0ff; font-variant-numeric: tabular-nums; }
+  .stat-box span { font-size: 21px; color: #9a9da5; margin-top: 6px; }
+
+  .tools { display: grid; grid-template-columns: 1fr; gap: 9px; }
+  .tool {
+    display: flex; align-items: baseline; gap: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px; background: #101218;
+    padding: 11px 16px;
+  }
+  .tool b { font-size: 25px; font-weight: 600; color: #eef0f4; width: 175px; flex: none; }
+  .tool span { font-size: 21px; color: #9a9da5; font-family: "Cascadia Mono", Consolas, monospace; }
+  .agent-note {
+    margin-top: 12px; font-size: 24px; color: #8ed9a5;
+    display: flex; align-items: center; gap: 12px;
+  }
+  .agent-note i { width: 10px; height: 10px; border-radius: 50%; background: #46c07f; flex: none; }
+
+  .term {
+    flex: 1; min-height: 0;
+    display: flex; flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+    background: #0d0f14;
+  }
+  .term-head {
+    display: flex; align-items: center; gap: 11px;
+    padding: 17px 24px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+    background: #151821;
+  }
+  .term-head .dots { display: flex; gap: 8px; margin-right: 8px; }
+  .term-head .dots i { width: 13px; height: 13px; border-radius: 50%; background: #2b3040; display: block; }
+  .term-head .dots i:nth-child(1) { background: #ff6b6b; }
+  .term-head .dots i:nth-child(2) { background: #ffcf5c; }
+  .term-head .dots i:nth-child(3) { background: #46c07f; }
+  .term-head b {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 25px; font-weight: 600; color: #d8dbe3;
+  }
+  .term-body {
+    flex: 1; padding: 18px 26px 20px;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 25px; line-height: 1.62;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .term-body .ln { white-space: nowrap; overflow: hidden; }
+  .term-body .t { color: #6f727b; }
+  .term-body .b { color: #6ea0ff; }
+  .term-body .g { color: #8ed9a5; }
+  .term-body .y { color: #ffdf8a; }
+  .term-body .r { color: #ffa6a6; }
+  .term-body .m { color: #b7bac2; }
+
+  /* сцена 3: порты */
+  .zero-row {
+    display: flex; align-items: center; gap: 34px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 28px; background: rgba(21, 23, 30, 0.93);
+    padding: 24px 36px;
+  }
+  .zero {
+    font-size: 300px; line-height: 0.82; font-weight: 700;
+    letter-spacing: -0.05em; color: #6ea0ff;
+    font-variant-numeric: tabular-nums;
+  }
+  .zero-copy b { display: block; font-size: 55px; line-height: 1.08; font-weight: 700; letter-spacing: -0.02em; }
+  .zero-copy span { display: block; font-size: 30px; line-height: 1.3; color: #9a9da5; margin-top: 12px; }
+  .no-tiles { display: flex; gap: 16px; }
+  .no-tile {
+    flex: 1; border: 1px solid rgba(255, 107, 107, 0.28);
+    border-radius: 20px; background: rgba(255, 107, 107, 0.07);
+    padding: 20px 18px;
+    display: flex; align-items: center; gap: 14px;
+  }
+  .no-x {
+    width: 50px; height: 50px; border-radius: 50%; flex: none;
+    border: 3px solid #ff6b6b; color: #ff6b6b;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 34px; font-weight: 700; line-height: 1;
+  }
+  .no-tile b { display: block; font-size: 31px; font-weight: 600; }
+  .no-tile span { display: block; font-size: 23px; color: #9a9da5; margin-top: 3px; }
+
+  .net-row { display: flex; align-items: stretch; gap: 0; }
+  .net-node {
+    width: 300px; flex: none;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 20px; background: #101218;
+    padding: 20px 18px;
+    display: flex; flex-direction: column; justify-content: center; gap: 8px;
+  }
+  .net-node.accent { border-color: rgba(110, 160, 255, 0.46); background: rgba(110, 160, 255, 0.10); }
+  .net-node b { font-family: "Cascadia Mono", Consolas, monospace; font-size: 28px; font-weight: 600; }
+  .net-node span { font-size: 23px; color: #9a9da5; }
+  .net-link {
+    flex: 1; position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    padding: 0 12px;
+  }
+  .net-path {
+    width: 100%; height: 18px; position: relative;
+    background: repeating-linear-gradient(90deg, #6ea0ff 0 16px, transparent 16px 28px);
+    background-size: 28px 18px;
+    animation: flowRight 0.75s linear infinite;
+    border-radius: 9px;
+  }
+  @keyframes flowRight { from { background-position-x: 0; } to { background-position-x: 28px; } }
+  .net-link span { font-size: 21px; color: #9fc0ff; text-align: center; line-height: 1.25; }
+  .net-blocked {
+    margin-top: 18px; padding-top: 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+    display: flex; align-items: center; gap: 14px;
+    font-size: 24px; color: #c9ccd3;
+  }
+  .net-blocked .bar {
+    flex: 1; height: 8px; border-radius: 4px;
+    background: repeating-linear-gradient(90deg, rgba(255, 107, 107, 0.8) 0 13px, transparent 13px 24px);
+  }
+  .net-blocked .x {
+    flex: none; padding: 6px 14px; border-radius: 10px;
+    background: rgba(255, 107, 107, 0.14); border: 1px solid rgba(255, 107, 107, 0.4);
+    color: #ffa6a6; font-size: 23px; font-weight: 600;
+  }
+
+  /* сцена 4: цифры */
+  .bars { display: flex; flex-direction: column; gap: 18px; }
+  .bar-row .top {
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-size: 31px; margin-bottom: 9px;
+  }
+  .bar-row .name { color: #c9ccd3; }
+  .bar-row .val { color: #f2f3f5; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .bar-row .val em { font-style: normal; color: #6ea0ff; }
+  .track { height: 24px; border-radius: 12px; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
+  .bar {
+    height: 100%; width: 0; border-radius: 12px;
+    background: linear-gradient(90deg, #4f86ea, #8ab4ff);
+  }
+  .bar.green { background: linear-gradient(90deg, #2f9a63, #5fd491); }
+  .bar.amber { background: linear-gradient(90deg, #d9a631, #ffdb7a); }
+  .tree { display: flex; flex-direction: column; gap: 12px; }
+  .tree-row {
+    display: flex; align-items: baseline; gap: 16px;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 27px; line-height: 1.28;
+  }
+  .tree-row .dir { color: #9fc0ff; width: 235px; flex: none; }
+  .tree-row .desc { color: #b7bac2; font-family: "Segoe UI", system-ui, sans-serif; font-size: 26px; }
+  .sep { height: 1px; background: rgba(255, 255, 255, 0.1); margin: 6px 0; }
+  .cmd-row {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 29px; color: #d8dbe3;
+  }
+  .cmd-row .prompt { color: #6f727b; margin-right: 12px; }
+  .cmd-out {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 25px; color: #8ed9a5;
+  }
+  .cmd-out span { color: #6ea0ff; }
+  .chips { display: flex; gap: 14px; flex-wrap: wrap; }
+  .chip {
+    font-size: 25px; color: #9a9da5;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px; padding: 12px 22px; white-space: nowrap;
+  }
+  .flow-line {
+    margin-top: 4px; font-size: 24px; color: #7f8490;
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  }
+  .flow-line b { color: #b7cdfa; font-weight: 600; }
+  .flow-line i { font-style: normal; color: #6ea0ff; }
+</style>
+</head>
+<body>
+  <pre id="bg-code"></pre>
+
+  <section class="scene" id="s1">
+    <iframe src="hook-evening.html" title="Hook"></iframe>
+  </section>
+
+  <section class="scene body-scene" id="s2">
+    <div class="eyebrow">Как это работает</div>
+    <h2>Сервер на Rust.<br><span class="accent">Агент — на вашем ПК.</span></h2>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="dot"></span>
+        <span class="card-title">браузер</span>
+        <span class="grow"></span>
+        <span class="badge green">HTTPS / WSS</span>
+      </div>
+      <div class="mini-ui">
+        <div class="mini-sessions">
+          <div class="mini-s"><i></i>Возвраты: сумма возврата <em>claude</em></div>
+          <div class="mini-s dim"><i></i>Подсветка синтаксиса <em>opencode</em></div>
+          <div class="mini-s dim"><i></i>Разбор логов выкатки <em>codex</em></div>
+        </div>
+        <div class="mini-feed">
+          <div class="mini-msg user">Покажи итоговый расчёт и запусти тесты</div>
+          <div class="mini-msg bot">Вычту стоимость доставки. <code>refund_amount = 3 200 ₽</code></div>
+          <div class="mini-msg bot">cargo test · 32 из 32 прошли</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="conn">
+      <span class="conn-tag">сообщения в обе стороны</span>
+      <span class="dash"></span>
+      <span class="dash up"></span>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="dot amber"></span>
+        <span class="card-title">aipanel-server</span>
+        <span class="grow"></span>
+        <span class="badge">Docker</span>
+        <span class="badge">Rust · axum</span>
+      </div>
+      <div class="split">
+        <div class="facts">
+          <div class="fact">
+            <b>Отдаёт интерфейс</b>
+            <span>HTML, CSS и JS вшиты в бинарник — сборки фронтенда нет</span>
+          </div>
+          <div class="fact">
+            <b>Пересылает сообщения</b>
+            <span>между браузером и агентом, ленты сессий не хранит</span>
+          </div>
+        </div>
+        <div class="stat-col">
+          <div class="stat-box"><b>0,7 МБ</b><span>памяти сервера</span></div>
+          <div class="stat-box"><b>1,7 МБ</b><span>образ Docker</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="conn">
+      <span class="conn-tag">один исходящий WebSocket</span>
+      <span class="dash up"></span>
+      <span class="dash"></span>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="dot green"></span>
+        <span class="card-title">aipanel-agent</span>
+        <span class="grow"></span>
+        <span class="badge green">домашний ПК</span>
+        <span class="badge">один exe</span>
+      </div>
+      <div class="tools">
+        <div class="tool"><b>Claude Code</b><span>~/.claude/sessions · транскрипты .jsonl</span></div>
+        <div class="tool"><b>opencode</b><span>локальный HTTP API на машине</span></div>
+        <div class="tool"><b>Codex</b><span>codex app-server · JSON-RPC по stdio</span></div>
+      </div>
+      <div class="agent-note"><i></i>Сам подключается к серверу — слушать входящие порты не нужно</div>
+    </div>
+
+    <div class="card term">
+      <div class="term-head">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <b>поток сообщений</b>
+        <span class="grow"></span>
+        <span class="badge green">live</span>
+      </div>
+      <div class="term-body">
+        <div class="ln"><span class="t">12:04:11</span>  <span class="b">GET</span>  /              <span class="g">200</span>  <span class="m">index.html</span></div>
+        <div class="ln"><span class="t">12:04:11</span>  <span class="b">GET</span>  /app.js        <span class="g">200</span>  <span class="m">статикой из бинарника</span></div>
+        <div class="ln"><span class="t">12:04:12</span>  <span class="b">WS</span>   /ws            <span class="g">101</span>  <span class="m">agent home-pc подключён</span></div>
+        <div class="ln"><span class="t">12:04:12</span>  <span class="y">←</span> watch   claude:demo-1   <span class="m">history · 24 элемента</span></div>
+        <div class="ln"><span class="t">12:04:18</span>  <span class="y">←</span> prompt   <span class="m">«Покажи итоговый расчёт и запусти тесты»</span></div>
+        <div class="ln"><span class="t">12:04:19</span>  <span class="b">→</span> agent    claude:demo-1   <span class="m">текст в консоль сессии</span></div>
+        <div class="ln"><span class="t">12:04:27</span>  <span class="y">←</span> tool     <span class="m">cargo test</span></div>
+        <div class="ln"><span class="t">12:04:31</span>  <span class="y">←</span> answer   <span class="g">32 из 32 прошли</span></div>
+        <div class="ln"><span class="t">12:04:31</span>  <span class="b">→</span> browser  <span class="m">обновление ленты · без перезагрузки</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene body-scene" id="s3">
+    <div class="eyebrow">Домашняя машина</div>
+    <h2>Ноль входящих<br><span class="accent">портов.</span></h2>
+
+    <div class="zero-row">
+      <div class="zero">0</div>
+      <div class="zero-copy">
+        <b>портов открывать<br>не нужно</b>
+        <span>Соединение инициирует агент — с вашей машины наружу.</span>
+      </div>
+    </div>
+
+    <div class="no-tiles">
+      <div class="no-tile"><div class="no-x">×</div><div><b>VPN</b><span>не нужен</span></div></div>
+      <div class="no-tile"><div class="no-x">×</div><div><b>Проброс портов</b><span>не нужен</span></div></div>
+      <div class="no-tile"><div class="no-x">×</div><div><b>Белый IP</b><span>не нужен</span></div></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="dot"></span>
+        <span class="card-title">кто к кому стучится</span>
+        <span class="grow"></span>
+        <span class="badge green">исходящее соединение</span>
+      </div>
+      <div class="net-row">
+        <div class="net-node">
+          <b>aipanel-agent</b>
+          <span>домашний ПК</span>
+          <span>NAT · домашняя сеть</span>
+        </div>
+        <div class="net-link">
+          <span>WSS наружу · порт 443</span>
+          <div class="net-path"></div>
+          <span>агенту не нужно слушать входящие</span>
+        </div>
+        <div class="net-node accent">
+          <b>aipanel-server</b>
+          <span>Docker на хостинге</span>
+          <span>HTTPS / WSS</span>
+        </div>
+      </div>
+      <div class="net-blocked">
+        <span class="x">входящие — закрыто</span>
+        <div class="bar"></div>
+        <span>домашняя машина не слушает порт</span>
+      </div>
+    </div>
+
+    <div class="card term">
+      <div class="term-head">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <b>aipanel-agent status</b>
+        <span class="grow"></span>
+        <span class="badge green">connected</span>
+      </div>
+      <div class="term-body">
+        <div class="ln"><span class="m">PS&gt;</span> aipanel-agent status</div>
+        <div class="ln"><span class="m">agent</span>      <span class="g">connected</span></div>
+        <div class="ln"><span class="m">transport</span>  WSS · <span class="b">исходящий</span> · TLS</div>
+        <div class="ln"><span class="m">listen</span>     <span class="y">0 портов</span></div>
+        <div class="ln"><span class="m">machine</span>    home-pc · windows</div>
+        <div class="ln"><span class="m">sessions</span>   Claude Code · opencode · Codex</div>
+        <div class="ln"><span class="m">mode</span>       только исходящее соединение</div>
+        <div class="ln"><span class="m">server</span>     Docker · HTTPS · <span class="g">статика в бинарнике</span></div>
+        <div class="ln"><span class="m">home</span>       ~/projects · локальные каталоги</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene body-scene" id="s4">
+    <div class="eyebrow">Цифры</div>
+    <h2>Маленький сервер.<br><span class="accent">Простой агент.</span></h2>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="dot"></span>
+        <span class="card-title">сколько занимает</span>
+        <span class="grow"></span>
+        <span class="badge">замеры на тестовом запуске</span>
+      </div>
+      <div class="bars">
+        <div class="bar-row">
+          <div class="top"><span class="name">Сервер в памяти</span><span class="val">0,7 <em>МБ</em></span></div>
+          <div class="track"><div class="bar" data-w="12"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="top"><span class="name">exe агента</span><span class="val">1,1 <em>МБ</em></span></div>
+          <div class="track"><div class="bar green" data-w="18"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="top"><span class="name">Образ Docker</span><span class="val">1,7 <em>МБ</em></span></div>
+          <div class="track"><div class="bar amber" data-w="28"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="top"><span class="name">Агент в памяти</span><span class="val">≈ 6 <em>МБ</em></span></div>
+          <div class="track"><div class="bar" data-w="100"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card term">
+      <div class="term-head">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <b>состав проекта</b>
+        <span class="grow"></span>
+        <span class="badge">Rust + статика</span>
+      </div>
+      <div class="term-body">
+        <div class="tree">
+          <div class="tree-row"><span class="dir">crates/server/</span><span class="desc">Rust · axum · интерфейс внутри бинарника</span></div>
+          <div class="tree-row"><span class="dir">crates/agent/</span><span class="desc">локальный агент для вашей машины · один exe</span></div>
+          <div class="tree-row"><span class="dir">crates/proto/</span><span class="desc">общие типы протокола сервера и агента</span></div>
+          <div class="tree-row"><span class="dir">frontend/</span><span class="desc">обычный JavaScript в статике — без сборки и без node</span></div>
+        </div>
+        <div class="sep"></div>
+        <div class="cmd-row"><span class="prompt">$</span>docker compose up -d</div>
+        <div class="cmd-row"><span class="prompt">$</span>aipanel-agent status</div>
+        <div class="cmd-out">connected · WSS · <span>исходящий</span> · 0 входящих портов</div>
+        <div class="sep"></div>
+        <div class="flow-line"><b>браузер</b> <i>→ HTTPS/WSS →</i> <b>сервер</b> <i>← WSS ←</i> <b>агент</b> <i>→</i> <b>Claude Code · opencode · Codex</b></div>
+        <div class="chips">
+          <div class="chip">без сборки фронтенда</div>
+          <div class="chip">без node</div>
+          <div class="chip">один exe агента</div>
+          <div class="chip">Docker</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" id="s5">
+    <iframe src="cta-evening.html" title="Финал"></iframe>
+  </section>
+
+<script>
+  // Фоновая «простыня» из терминов — плотная текстура чертежа.
+  (() => {
+    const words = ['aipanel-server', 'rust', 'axum', 'https', 'wss', 'index.html', 'app.js', 'style.css',
+      'watch', 'history', 'prompt', 'permission', 'diff', 'git', 'terminal', 'files', 'claude',
+      'opencode', 'codex', 'agent', 'session', 'share', 'pdf', 'voice', 'subagent', 'scroll'];
+    let k = 0;
+    let out = '';
+    for (let i = 0; i < 70; i++) {
+      let line = '';
+      while (line.length < 88) line += words[(k++) % words.length] + '  ';
+      out += line.slice(0, 88) + '\n';
+    }
+    document.getElementById('bg-code').textContent = out;
+  })();
+
+  const T = window.T || { s1: 0.35, s2: 4.52, s3: 9.82, s4: 13.66, s5: 18.70, end: 22.11 };
+  const fade = 0.28;
+
+  const scenes = [
+    { el: document.getElementById('s1'), start: T.s1, end: T.s2, zoom: 0.035 },
+    { el: document.getElementById('s2'), start: T.s2, end: T.s3 },
+    { el: document.getElementById('s3'), start: T.s3, end: T.s4 },
+    { el: document.getElementById('s4'), start: T.s4, end: T.s5 },
+    { el: document.getElementById('s5'), start: T.s5, end: T.end, zoom: 0.03 },
+  ];
+  const clamp = (v) => Math.min(1, Math.max(0, v));
+  const bars = [...document.querySelectorAll('.bar')];
+  const t0 = performance.now();
+
+  function frame(now) {
+    const t = window.__probe !== undefined ? window.__probe : (now - t0) / 1000;
+
+    for (const s of scenes) {
+      const a = clamp((t - s.start) / fade) * clamp((s.end - t) / fade);
+      const shift = (1 - clamp((t - s.start) / fade)) * 26;
+      s.el.style.opacity = a.toFixed(3);
+      if (s.zoom) {
+        const iframe = s.el.querySelector('iframe');
+        if (iframe) {
+          const k = clamp((t - s.start) / (s.end - s.start));
+          const scale = 1 + s.zoom * k;
+          iframe.style.transform = `scale(${scale.toFixed(4)})`;
+        }
+      } else {
+        s.el.style.transform = `translateY(${shift.toFixed(1)}px)`;
+      }
+    }
+
+    bars.forEach((b, i) => {
+      const k = clamp((t - T.s4 - 0.5 - i * 0.22) / 0.75);
+      b.style.width = (Number(b.dataset.w) * k).toFixed(1) + '%';
+    });
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>

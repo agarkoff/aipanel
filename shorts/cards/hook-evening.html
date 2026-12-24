@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Хук — собрано за вечер</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 1080px; height: 1920px; overflow: hidden; }
+  body {
+    background: #0f1013;
+    color: #f2f3f5;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 96px 78px 110px;
+    box-sizing: border-box;
+    position: relative;
+  }
+  body::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(900px 700px at 78% 12%, rgba(110, 160, 255, 0.22), transparent 62%),
+      radial-gradient(700px 900px at 6% 92%, rgba(46, 157, 91, 0.12), transparent 60%);
+  }
+  body::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.045) 3px, transparent 3px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.045) 3px, transparent 3px);
+    background-size: 60px 60px;
+    mask-image: linear-gradient(180deg, transparent, #000 22%, #000 78%, transparent);
+  }
+  .top, .mid, .bot { position: relative; z-index: 1; }
+  .top { display: flex; align-items: center; gap: 20px; }
+  .mark {
+    width: 64px; height: 64px; border-radius: 18px;
+    background: #6ea0ff;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 34px; color: #0f1013;
+  }
+  .name { font-size: 34px; letter-spacing: 0.14em; text-transform: uppercase; color: #9a9da5; font-weight: 600; }
+  .tag {
+    margin-left: auto;
+    font-size: 26px; color: #9a9da5;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+    padding: 12px 26px;
+  }
+  .mid { display: flex; flex-direction: column; gap: 34px; margin-top: -40px; }
+  h1 { margin: 0; font-size: 154px; line-height: 0.98; letter-spacing: -0.035em; font-weight: 700; }
+  h1 .accent { color: #6ea0ff; display: block; }
+  .sub { font-size: 43px; line-height: 1.28; color: #b7bac2; max-width: 900px; }
+  .stats { display: flex; gap: 20px; }
+  .stat {
+    flex: 1;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 26px;
+    background: #15171e;
+    padding: 26px 24px 24px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .stat b { font-size: 52px; line-height: 1; font-weight: 700; letter-spacing: -0.02em; }
+  .stat b.blue { color: #6ea0ff; }
+  .stat span { font-size: 27px; line-height: 1.25; color: #9a9da5; }
+  .arch {
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 30px;
+    background: #14161d;
+    padding: 30px 28px 28px;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+  }
+  .arch-title {
+    font-size: 24px; letter-spacing: 0.16em; text-transform: uppercase;
+    color: #6f727b; font-weight: 600; margin-bottom: 24px;
+  }
+  .nodes { display: flex; align-items: stretch; gap: 10px; }
+  .node {
+    flex: 1;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 18px;
+    background: #1a1d27;
+    padding: 20px 14px;
+    text-align: center;
+    display: flex; flex-direction: column; justify-content: center; gap: 8px;
+  }
+  .node.accent-node { border-color: rgba(110, 160, 255, 0.5); background: rgba(110, 160, 255, 0.12); }
+  .node strong { font-size: 27px; font-weight: 700; letter-spacing: -0.01em; }
+  .node span { font-size: 21px; color: #9a9da5; }
+  .link {
+    flex: none; width: 44px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    color: #6ea0ff;
+  }
+  .link .arrow { font-size: 38px; line-height: 1; font-weight: 700; }
+  .link em { font-style: normal; font-size: 17px; color: #9a9da5; letter-spacing: 0.04em; }
+  .arch-note {
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+    font-size: 28px; color: #c9ccd3; line-height: 1.3;
+    display: flex; align-items: center; gap: 14px;
+  }
+  .arch-note::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: #46c07f; flex: none; box-shadow: 0 0 18px rgba(70, 192, 127, 0.8); }
+  .bot { display: flex; align-items: center; gap: 22px; font-size: 30px; color: #6f727b; }
+  .rule { flex: 1; height: 1px; background: rgba(255, 255, 255, 0.14); }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="mark">A</div>
+    <div class="name">AiPanel</div>
+    <div class="tag">как устроено</div>
+  </div>
+
+  <div class="mid">
+    <h1>Собрано<span class="accent">за вечер.</span></h1>
+    <div class="sub">Панель к локальным сессиям Claude Code, opencode и Codex в одной вкладке браузера.</div>
+    <div class="stats">
+      <div class="stat"><b>Rust</b><span>сервер и агент</span></div>
+      <div class="stat"><b>WebSocket</b><span>агентом наружу</span></div>
+      <div class="stat"><b class="blue">0</b><span>входящих портов</span></div>
+    </div>
+    <div class="arch">
+      <div class="arch-title">Как соединено</div>
+      <div class="nodes">
+        <div class="node"><strong>Браузер</strong><span>HTTPS / WSS</span></div>
+        <div class="link"><span class="arrow">↔</span></div>
+        <div class="node accent-node"><strong>aipanel-server</strong><span>Docker · Rust</span></div>
+        <div class="link"><span class="arrow">←</span><em>WSS</em></div>
+        <div class="node"><strong>aipanel-agent</strong><span>домашний ПК</span></div>
+      </div>
+      <div class="arch-note">Агент сам открывает соединение — входящий порт дома не нужен</div>
+    </div>
+  </div>
+
+  <div class="bot">
+    <div>Rust · axum · статика внутри бинарника</div>
+    <div class="rule"></div>
+  </div>
+</body>
+</html>

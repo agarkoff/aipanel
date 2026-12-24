@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Финал — собрано за вечер</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 1080px; height: 1920px; overflow: hidden; }
+  body {
+    background: #0f1013;
+    color: #f2f3f5;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    box-sizing: border-box;
+    padding: 132px 88px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 44px;
+    position: relative;
+  }
+  body::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(820px 620px at 50% 34%, rgba(110, 160, 255, 0.22), transparent 64%),
+      radial-gradient(600px 700px at 92% 96%, rgba(46, 157, 91, 0.10), transparent 60%);
+  }
+  body::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.045) 3px, transparent 3px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.045) 3px, transparent 3px);
+    background-size: 60px 60px;
+    mask-image: linear-gradient(180deg, transparent, #000 22%, #000 78%, transparent);
+  }
+  .stack, .chips, .cmd, .bot { position: relative; z-index: 1; }
+  .stack { display: flex; flex-direction: column; gap: 38px; }
+  .mark {
+    width: 132px; height: 132px; border-radius: 36px;
+    background: #6ea0ff; color: #0f1013;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 72px; font-weight: 700;
+  }
+  h1 { margin: 0; font-size: 148px; line-height: 1; letter-spacing: -0.035em; font-weight: 700; }
+  .lead { font-size: 48px; line-height: 1.28; color: #c9ccd3; max-width: 900px; }
+  .repo {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 40px; color: #6ea0ff;
+    padding: 32px 38px;
+    border: 1px solid rgba(110, 160, 255, 0.34);
+    border-radius: 22px;
+    background: rgba(110, 160, 255, 0.07);
+  }
+  .cmd {
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 26px;
+    background: #14161d;
+    padding: 28px 34px;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    display: flex; flex-direction: column; gap: 16px;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+  }
+  .cmd-line { font-size: 36px; color: #d8dbe3; }
+  .cmd-line .prompt { color: #6f727b; margin-right: 14px; }
+  .cmd-ok { font-size: 30px; color: #8ed9a5; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.09); }
+  .chips { display: flex; gap: 16px; flex-wrap: wrap; }
+  .chip {
+    font-size: 31px; color: #9a9da5;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 16px 28px;
+  }
+  .bot { display: flex; align-items: center; gap: 22px; font-size: 30px; color: #6f727b; }
+  .rule { flex: 1; height: 1px; background: rgba(255, 255, 255, 0.14); }
+</style>
+</head>
+<body>
+  <div class="stack">
+    <div class="mark">A</div>
+    <h1>AiPanel</h1>
+    <div class="lead">Локальные Claude Code, opencode и Codex — в одной вкладке браузера.</div>
+    <div class="repo">github.com/agarkoff/aipanel</div>
+  </div>
+  <div class="cmd">
+    <div class="cmd-line"><span class="prompt">$</span>docker compose up -d</div>
+    <div class="cmd-line"><span class="prompt">$</span>aipanel-agent status</div>
+    <div class="cmd-ok">connected · WSS · 0 входящих портов</div>
+  </div>
+  <div class="chips">
+    <div class="chip">Rust</div>
+    <div class="chip">WebSocket</div>
+    <div class="chip">Docker</div>
+    <div class="chip">без входящих портов</div>
+  </div>
+  <div class="bot">
+    <div>Панель к агентам · исходники на GitHub</div>
+    <div class="rule"></div>
+  </div>
+</body>
+</html>

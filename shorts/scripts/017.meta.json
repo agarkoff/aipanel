@@ -1,0 +1,27 @@
+{
+  "cards": {
+    "hook": "hook-evening.png",
+    "cta": "cta-evening.png"
+  },
+  "layout": {
+    "bandY": 1760,
+    "bandH": 160,
+    "titleY": 1773,
+    "noteY": 1850
+  },
+  "camera": "none",
+  "captions": {
+    "arch": {
+      "title": "Сервер на Rust",
+      "note": "Пересылает сообщения между браузером и агентом"
+    },
+    "ports": {
+      "title": "Ноль входящих портов",
+      "note": "Агент сам открывает исходящий WebSocket"
+    },
+    "size": {
+      "title": "Маленький сервер и агент",
+      "note": "0,7 МБ · 1,7 МБ · около 6 МБ"
+    }
+  }
+}
