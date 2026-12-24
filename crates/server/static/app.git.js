@@ -3394,7 +3394,7 @@ window.matchMedia('(max-width: 760px)').addEventListener('change', () => {
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (document.querySelector('dialog[open]')) return;
-  if (!$('favorites-menu').hidden || !$('session-menu').hidden) return;
+  if (!$('favorites-menu').hidden || !$('session-menu').hidden || !$('settings-menu').hidden) return;
   if (fileTab || filesPanel.shown) return;
   // Нижнюю панель закрывает обработчик её активной вкладки: терминал или
   // использования закрываются раньше Git.

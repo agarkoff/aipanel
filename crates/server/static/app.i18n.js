@@ -26,6 +26,8 @@ const uiEnglish = {
   "Ничего не найдено": "No matches",
   "Команд нет": "No commands",
   "Нет соединения с сервером.": "No server connection.",
+  "Настройки": "Settings",
+  "Язык интерфейса": "Interface language",
   "Список не пришёл: агент не ответил.": "Could not load list. Agent did not respond.",
   "Загружаем команды…": "Loading commands…",
   "Модель сессии": "Session model",
@@ -897,10 +899,29 @@ for (const button of document.querySelectorAll('button.language')) {
     button.title = 'Переключить на русский';
     button.lang = 'ru';
   }
+  // Вход и публичная ссылка не имеют доступа к настройкам владельца: выбор
+  // языка здесь действует только на эту страницу.
+  button.addEventListener('click', () => openLanguage(next));
+}
+
+// Язык в настройках панели: выбор сохраняет агент, поэтому после его
+// подтверждения страница открывается уже на новом языке.
+const languageOptions = document.querySelectorAll('button[data-language]');
+function markLanguage(language) {
+  for (const button of languageOptions) {
+    button.setAttribute('aria-pressed', String(button.dataset.language === language));
+  }
+}
+markLanguage(uiLocale);
+for (const button of languageOptions) {
   button.addEventListener('click', () => {
-    // Вход и публичная ссылка не имеют доступа к настройкам владельца.
-    if (button.id !== 'language') return openLanguage(next);
-    if (send({ t: 'language', language: next })) requestedLanguage = next;
-    else setHint(uiText('Нет соединения с сервером.'), true);
+    const language = button.dataset.language;
+    if (!language || language === uiLocale) return;
+    if (send({ t: 'language', language })) {
+      requestedLanguage = language;
+      markLanguage(language);
+    } else {
+      setHint(uiText('Нет соединения с сервером.'), true);
+    }
   });
 }

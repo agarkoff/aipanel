@@ -156,6 +156,7 @@ function renderHeader() {
     $('interrupt').hidden = true;
     $('composer').hidden = true;
     $('top-sep-1').hidden = true;
+    $('top-sep-2').hidden = true;
     $('model-btn').hidden = true;
     $('favorites').hidden = true;
     setFavoritesMenu(false);
@@ -208,6 +209,7 @@ function renderHeader() {
   const slash = modelName.indexOf('/');
   const provider = slash > 0 ? modelName.slice(0, slash) : toolName(session.tool);
   $('model-btn').hidden = false;
+  $('top-sep-2').hidden = false;
   $('model-btn-name').textContent = shortModel(modelName) || uiText('модель');
   $('model-btn').title = uiFormat`Модель: ${modelName || uiText('неизвестна')}. Нажмите, чтобы открыть панель сессии`;
   $('sm-model').textContent = shortModel(modelName) || uiText('неизвестна');

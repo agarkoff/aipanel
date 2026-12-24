@@ -143,7 +143,6 @@ input, textarea, select {
 .sidebar-resize[hidden] { display: none; }
 .sidebar-resize:focus-visible { outline: none; }
 body.list-resizing { cursor: col-resize; user-select: none; }
-.sidebar > .language { align-self: flex-start; margin: 0 14px; padding: 8px 0; font-size: 13px; }
 .sidebar header { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; }
 .sidebar header .link { margin-left: auto; }
 /* Колокольчик push-уведомлений этого устройства: стоит справа, перед «Выйти». */
@@ -687,6 +686,50 @@ body.list-resizing { cursor: col-resize; user-select: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+/* Шестерёнка настроек — справа от модели, через ту же черту, что отделяет
+   группы инструментов шапки. Кнопка есть всегда, даже без открытой сессии:
+   язык интерфейса не относится к конкретному диалогу. */
+.settings-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+}
+.settings-btn:hover { background: var(--tool); color: var(--text); }
+.settings-btn[aria-expanded="true"] { background: var(--tool); color: var(--text); }
+#settings-menu:not([hidden]) {
+  top: calc(100% + 6px);
+  width: min(280px, calc(100vw - 16px));
+  padding: 12px 14px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .16);
+}
+.settings-lang { display: flex; gap: 6px; margin-top: 6px; }
+.settings-lang-btn {
+  flex: 1;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.settings-lang-btn:hover { border-color: var(--accent); }
+.settings-lang-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-weight: 600;
 }
 /* Избранное: звезда нейтральная, жёлтая только когда в избранном что-то есть. */
 .favorites {
@@ -4600,8 +4643,11 @@ button .icon { display: none; }
     font-size: 12px;
   }
   .favorites { width: 40px; height: 40px; }
+  .settings-btn { width: 40px; height: 40px; }
+  .settings-lang-btn { min-height: 44px; }
   .fav-menu:not([hidden]) { width: min(320px, calc(100vw - 16px)); }
   .session-menu:not([hidden]) { width: min(320px, calc(100vw - 16px)); }
+  #settings-menu:not([hidden]) { width: min(300px, calc(100vw - 16px)); }
   .sm-provider { min-height: 44px; }
   .sm-source { min-height: 44px; }
   .sm-id { min-height: 40px; }

@@ -442,6 +442,6 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !subDrawer) return;
   // Диалог и меню закрываются сами: не закрываем за ними ещё и панель.
   if (document.querySelector('dialog[open]')) return;
-  if (!$('favorites-menu').hidden || !$('session-menu').hidden) return;
+  if (!$('favorites-menu').hidden || !$('session-menu').hidden || !$('settings-menu').hidden) return;
   closeSubDrawer();
 });

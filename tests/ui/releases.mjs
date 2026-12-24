@@ -325,18 +325,50 @@ check(
 );
 
 
-// Проверяем тот же переключатель на узком экране и на компьютере.
+// Проверяем тот же переключатель в настройках на узком экране и на компьютере.
 await send('Page.navigate', { url: pageUrl + '?lang=en' });
 await sleep(350);
 check('английские подписи и атрибуты', await waitFor(`document.documentElement.lang === 'en' &&
   document.getElementById('logout').textContent === 'Sign out' &&
   document.getElementById('new-session').title === 'New session'`));
 check('данные не переводятся', await evaluate("uiFormat(['Сессия «', '»'], 'Войти') === 'Session «Войти»' && tokensText(21) === '21 tokens'"));
-check('переключатель виден на телефоне', await evaluate("document.getElementById('language').getBoundingClientRect().bottom <= innerHeight && document.getElementById('language').offsetWidth > 0"));
+// На телефоне шапка есть только у открытой сессии: открываем её из списка.
+await evaluate(`document.querySelector('#sessions .session').click()`);
+await waitFor(`document.getElementById('app').classList.contains('viewing')`);
+check('шестерёнка настроек видна на телефоне', await evaluate(`(() => {
+  const b = document.getElementById('settings-btn');
+  const r = b.getBoundingClientRect();
+  return b.offsetWidth > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+})()`));
+await evaluate(`document.getElementById('settings-btn').click()`);
+await sleep(100);
+check('меню настроек открывается на телефоне', await evaluate(`(() => {
+  const m = document.getElementById('settings-menu');
+  const r = m.getBoundingClientRect();
+  return !m.hidden && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight &&
+    m.textContent.includes('Interface language') &&
+    m.querySelector('[data-language="en"]').getAttribute('aria-pressed') === 'true';
+})()`));
 await send('Emulation.clearDeviceMetricsOverride');
-await evaluate("document.getElementById('language').click()");
+check('шестерёнка справа от модели через разделитель', await evaluate(`(() => {
+  const model = document.getElementById('model-btn').getBoundingClientRect();
+  const gear = document.getElementById('settings-btn').getBoundingClientRect();
+  const sep = document.getElementById('top-sep-2');
+  return !document.getElementById('model-btn').hidden && !sep.hidden &&
+    getComputedStyle(sep).display !== 'none' && gear.left >= model.right && gear.top < model.bottom;
+})()`));
+await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+await sleep(100);
+check('Esc закрывает настройки и возвращает фокус на шестерёнку', await evaluate(
+  `document.getElementById('settings-menu').hidden && document.activeElement === document.getElementById('settings-btn')`,
+));
+await evaluate(`document.getElementById('settings-btn').click()`);
+await sleep(100);
+await evaluate(`document.querySelector('#settings-menu [data-language="ru"]').click()`);
 await sleep(350);
 check('возврат на русский через агента', await waitFor("document.documentElement.lang === 'ru' && document.getElementById('logout').textContent === 'Выйти'"));
+check('выбранный язык отмечен в настройках', await waitFor(`document.querySelector('#settings-menu [data-language="ru"]').getAttribute('aria-pressed') === 'true'`));
 
 check('ошибок на странице нет', pageErrors.length === 0, pageErrors);
 

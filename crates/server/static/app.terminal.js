@@ -450,7 +450,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!termPanel.shown || bottomTab !== 'term') return;
   if (document.querySelector('dialog[open]')) return;
-  if (!$('favorites-menu').hidden || !$('session-menu').hidden) return;
+  if (!$('favorites-menu').hidden || !$('session-menu').hidden || !$('settings-menu').hidden) return;
   if (fileTab || filesPanel.shown) return;
   // Esc из строки ввода сначала просто возвращает фокус, не закрывая панель.
   if (document.activeElement === $('term-input')) {

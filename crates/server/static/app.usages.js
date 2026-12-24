@@ -543,7 +543,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!usagesPanel.shown || bottomTab !== 'usages') return;
   if (document.querySelector('dialog[open]')) return;
-  if (!$('favorites-menu').hidden || !$('session-menu').hidden) return;
+  if (!$('favorites-menu').hidden || !$('session-menu').hidden || !$('settings-menu').hidden) return;
   if (fileTab || filesPanel.shown) return;
   hideUsagesPanel();
 });

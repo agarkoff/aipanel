@@ -1933,6 +1933,27 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// ------------------------------------------------------------ настройки панели
+
+// Шестерёнка в шапке открывает общие настройки панели (пока только язык).
+// Это не меню сессии: оно доступно и без выбранной сессии.
+function setSettingsMenu(open) {
+  $('settings-menu').hidden = !open;
+  $('settings-btn').setAttribute('aria-expanded', String(open));
+}
+
+$('settings-btn').addEventListener('click', () => setSettingsMenu($('settings-menu').hidden));
+document.addEventListener('click', (e) => {
+  if ($('settings-menu').hidden) return;
+  if (!e.target.closest('#settings-menu, #settings-btn')) setSettingsMenu(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('settings-menu').hidden) {
+    setSettingsMenu(false);
+    $('settings-btn').focus();
+  }
+});
+
 // ------------------------------------------------------------ продолжение сессии
 
 // Переход запускает выбор модели в окне моделей (app.commands.js), а панель

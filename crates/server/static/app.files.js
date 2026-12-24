@@ -3746,7 +3746,7 @@ document.addEventListener('keydown', (e) => {
   }
   // Диалог и меню закрываются сами: не закрываем за ними ещё и панель.
   if (document.querySelector('dialog[open]')) return;
-  if (!$('favorites-menu').hidden || !$('session-menu').hidden) return;
+  if (!$('favorites-menu').hidden || !$('session-menu').hidden || !$('settings-menu').hidden) return;
   // Один Esc закрывает только одно: файл или панель файлов, но не ещё и
   // нижнюю панель заодно.
   if (fileTab) {
