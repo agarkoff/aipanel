@@ -2142,7 +2142,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 None => now,
             };
             inner.language.insert(owner.clone(), (ts, language));
-            inner.broadcast_agents();
+            inner.broadcast_agents(&owner);
             inner.to_all_agents(&owner, &ServerMsg::Language { language, ts });
         }
         BrowserMsg::ListWidth { width } => {
@@ -2162,7 +2162,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                 None => now,
             };
             inner.list_width.insert(owner.clone(), (ts, width));
-            inner.broadcast_agents();
+            inner.broadcast_agents(&owner);
             inner.to_all_agents(&owner, &ServerMsg::ListWidth { width, ts });
         }
         BrowserMsg::FilesStateSet {
@@ -2211,7 +2211,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     merged = entry.files.clone();
                 }
             }
-            inner.broadcast_agents();
+            inner.broadcast_agents(&owner);
             // Диск есть только у агентов: состояние нужно сохранить у всех, чтобы
             // после перезапуска сервера его отдал любой из них.
             inner.to_all_agents(&owner, &ServerMsg::FilesStateSet { state: merged });
@@ -2273,7 +2273,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     }
                 }
             }
-            inner.broadcast_agents();
+            inner.broadcast_agents(&owner);
             // Диск есть только у агентов: состояние нужно сохранить у всех,
             // чтобы после перезапуска сервера его отдал любой из них.
             inner.to_all_agents(
@@ -2334,7 +2334,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     }
                 }
             }
-            inner.broadcast_agents();
+            inner.broadcast_agents(&owner);
             inner.to_all_agents(
                 &owner,
                 &ServerMsg::TerminalStateSet {
@@ -2435,7 +2435,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     }
                 }
             }
-            inner.broadcast_agents();
+            inner.broadcast_agents(&owner);
             // Ответ — состояние списка от агента, его получат все браузеры.
             inner.to_agent(&owner, &agent, ServerMsg::PinSession { session, on });
         }
@@ -2466,7 +2466,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     }
                 }
             }
-            inner.broadcast_agents();
+            inner.broadcast_agents(&owner);
             inner.to_agent(&owner, &agent, ServerMsg::CollapseProject { project, on });
         }
         BrowserMsg::CollapseSession { agent, session, on } => {
@@ -2494,7 +2494,7 @@ pub(crate) fn on_browser_msg(app: &App, browser: u64, msg: BrowserMsg) {
                     }
                 }
             }
-            inner.broadcast_agents();
+            inner.broadcast_agents(&owner);
             inner.to_agent(&owner, &agent, ServerMsg::CollapseSession { session, on });
         }
         BrowserMsg::PromptReply {

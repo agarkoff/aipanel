@@ -151,14 +151,22 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
     let (mut sink, mut stream) = socket.split();
 
     let hello = tokio::time::timeout(Duration::from_secs(15), stream.next()).await;
-    let (name, version, os, tools) = match hello {
+    let (name, version, os, tools, instance) = match hello {
         Ok(Some(Ok(Message::Text(t)))) => match serde_json::from_str::<AgentMsg>(t.as_str()) {
             Ok(AgentMsg::Hello {
                 name,
                 version,
                 os,
                 tools,
-            }) if valid_name(&name) => (name, version, os, normalize_tools(tools)),
+                instance,
+            }) if valid_name(&name) => {
+                let instance = instance
+                    .filter(|s| {
+                        !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control)
+                    })
+                    .unwrap_or_default();
+                (name, version, os, normalize_tools(tools), instance)
+            }
             _ => return,
         },
         _ => return,
@@ -168,6 +176,9 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
     let key = (owner.clone(), name.clone());
     let (conn, restored) = {
         let mut inner = app.lock();
+        if !inner.accept_agent_attach(&key, &instance) {
+            return;
+        }
         let conn = inner.id();
         // Браузеры могли открыть ленту, пока агент был не в сети: возобновляем
         // подписки. Запрос мог прийти и раньше первого подключения агента —
@@ -207,6 +218,11 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
         }
         let restored = watched.len();
         attach_agent(&mut inner, key.clone(), conn, tx, os, version, tools);
+        if instance.is_empty() {
+            inner.agent_instances.remove(&key);
+        } else {
+            inner.agent_instances.insert(key.clone(), instance);
+        }
         // Отзывы, сделанные, пока агент был не в сети, доставляем сразу.
         let removals: Vec<String> = inner
             .share_removals
@@ -217,7 +233,7 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
         for session in removals {
             inner.to_agent(&owner, &name, ServerMsg::ShareRemove { session });
         }
-        inner.broadcast_agents();
+        inner.broadcast_agents(&owner);
         (conn, restored)
     };
     if restored > 0 {
@@ -260,17 +276,24 @@ pub(crate) async fn agent_conn(app: Arc<App>, owner: String, socket: WebSocket) 
     }
 
     let mut inner = app.lock();
-    if let Some(a) = inner.agents.get_mut(&key) {
-        if a.conn == conn {
-            a.tx = None;
-            // Команды терминала этого агента больше некому продолжить: вывод
-            // не придёт, и ожидание не должно висеть.
-            inner
-                .terminals
-                .retain(|_, t| !(t.owner == owner && t.agent == name));
-            inner.broadcast_agents();
-            eprintln!("agent disconnected: {name} ({owner})");
+    let detached = inner.agents.get_mut(&key).is_some_and(|a| {
+        if a.conn != conn {
+            return false;
         }
+        a.tx = None;
+        true
+    });
+    if detached {
+        // Команды терминала этого агента больше некому продолжить: вывод
+        // не придёт, и ожидание не должно висеть.
+        inner
+            .terminals
+            .retain(|_, t| !(t.owner == owner && t.agent == name));
+        inner.agent_instances.remove(&key);
+        inner.agent_takeovers.remove(&key);
+        inner.agent_cooldowns.remove(&key);
+        inner.broadcast_agents(&owner);
+        eprintln!("agent disconnected: {name} ({owner})");
     }
 }
 
@@ -295,7 +318,7 @@ pub(crate) fn on_agent_msg(
                 events = push::status_events(&a.sessions, &sessions);
                 a.sessions = sessions;
             }
-            inner.broadcast_agents();
+            inner.broadcast_agents(owner);
             let subs = inner.push.get(owner).cloned().unwrap_or_default();
             if !events.is_empty() && !subs.is_empty() && app.vapid.is_some() {
                 // Плашки этих уведомлений снимут с устройств, когда сессию откроют.
@@ -324,25 +347,25 @@ pub(crate) fn on_agent_msg(
                 a.closed = closed;
                 a.collapsed = collapsed;
             }
-            inner.broadcast_agents();
+            inner.broadcast_agents(owner);
         }
         AgentMsg::FilesState { state } => {
             if let Some(a) = inner.agents.get_mut(&(owner.to_owned(), agent.to_owned())) {
                 a.files = state;
             }
-            inner.broadcast_agents();
+            inner.broadcast_agents(owner);
         }
         AgentMsg::GitState { state } => {
             if let Some(a) = inner.agents.get_mut(&(owner.to_owned(), agent.to_owned())) {
                 a.git = state;
             }
-            inner.broadcast_agents();
+            inner.broadcast_agents(owner);
         }
         AgentMsg::TerminalState { state } => {
             if let Some(a) = inner.agents.get_mut(&(owner.to_owned(), agent.to_owned())) {
                 a.terminal = state;
             }
-            inner.broadcast_agents();
+            inner.broadcast_agents(owner);
         }
         AgentMsg::TerminalOutput {
             id,
@@ -400,7 +423,7 @@ pub(crate) fn on_agent_msg(
             if let Some(a) = inner.agents.get_mut(&(owner.to_owned(), agent.to_owned())) {
                 a.limits = limits;
             }
-            inner.broadcast_agents();
+            inner.broadcast_agents(owner);
         }
         AgentMsg::History {
             session,
@@ -545,7 +568,7 @@ pub(crate) fn on_agent_msg(
                 return None;
             }
             inner.list_scroll.insert(owner.to_owned(), (ts, pos));
-            inner.broadcast_agents();
+            inner.broadcast_agents(owner);
         }
         AgentMsg::Language { language, ts } => {
             if ts <= 0 || ts == i64::MAX {
@@ -557,7 +580,7 @@ pub(crate) fn on_agent_msg(
                 .is_some_and(|(was, _)| *was >= ts);
             if !stale {
                 inner.language.insert(owner.to_owned(), (ts, language));
-                inner.broadcast_agents();
+                inner.broadcast_agents(owner);
             }
             let (ts, language) = inner.language[owner];
             inner.to_all_agents(owner, &ServerMsg::Language { language, ts });
@@ -573,7 +596,7 @@ pub(crate) fn on_agent_msg(
                 .is_some_and(|(was, _)| *was >= ts);
             if !stale {
                 inner.list_width.insert(owner.to_owned(), (ts, width));
-                inner.broadcast_agents();
+                inner.broadcast_agents(owner);
             }
             // Текущая ширина уходит всем агентам пользователя: у кого на диске
             // значение старее, тот запишет себе это и после перезапуска сервера

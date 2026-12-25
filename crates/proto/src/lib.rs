@@ -796,6 +796,12 @@ pub enum AgentMsg {
         /// список не присылает: панель тогда показывает прежний полный набор.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tools: Option<Vec<String>>,
+        /// Идентификатор запуска процесса агента. Переживает переподключения
+        /// одной копии, но различает две копии с одним именем и токеном:
+        /// вторая копия не должна бесконечно вытеснять первую. `None` — старый
+        /// агент, сервер ограничивает частые перехваты сам.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instance: Option<String>,
     },
     Sessions {
         sessions: Vec<SessionInfo>,
@@ -1516,17 +1522,18 @@ mod hello_tests {
             version: "25.48".into(),
             os: "windows".into(),
             tools: Some(vec!["claude".into(), "opencode".into()]),
+            instance: Some("run-1".into()),
         };
         let text = serde_json::to_string(&msg).unwrap();
         let back: AgentMsg = serde_json::from_str(&text).unwrap();
-        assert!(matches!(back, AgentMsg::Hello { tools: Some(tools), .. }
-            if tools == ["claude", "opencode"]));
+        assert!(matches!(back, AgentMsg::Hello { tools: Some(tools), instance: Some(instance), .. }
+            if tools == ["claude", "opencode"] && instance == "run-1"));
         // Старый агент поле не присылает: это `None`, а не пустой список
         // установленных инструментов.
         let old: AgentMsg =
             serde_json::from_str(r#"{"t":"hello","name":"pc","version":"25.0","os":"linux"}"#)
                 .unwrap();
-        assert!(matches!(old, AgentMsg::Hello { tools: None, .. }));
+        assert!(matches!(old, AgentMsg::Hello { tools: None, instance: None, .. }));
     }
 }
 

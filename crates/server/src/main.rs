@@ -206,6 +206,14 @@ struct Inner {
     images: HashMap<String, ImageWait>,
     /// Ключ — (пользователь, имя агента): одинаковые имена у разных пользователей не пересекаются.
     agents: BTreeMap<(String, String), AgentEntry>,
+    /// Идентификатор запуска, присланный подключённым агентом. По нему сервер
+    /// отличает переподключение той же копии от второй копии с тем же именем.
+    agent_instances: HashMap<(String, String), String>,
+    /// Недавние замены живого соединения старыми агентами без идентификатора:
+    /// после частой серии сервер перестаёт заменять его, иначе копии так и
+    /// тасуют соединение друг у друга.
+    agent_takeovers: HashMap<(String, String), Vec<Instant>>,
+    agent_cooldowns: HashMap<(String, String), Instant>,
     browsers: HashMap<u64, BrowserEntry>,
     /// id команды на сервере -> ожидающая её команда браузера.
     pending: HashMap<String, Pending>,
@@ -237,6 +245,10 @@ struct Inner {
     /// браузеру и агентам после перезапуска.
     language: HashMap<String, (i64, aipanel_proto::UiLanguage)>,
     list_width: HashMap<String, (i64, u32)>,
+    /// Последний разосланный список агентов по пользователям: повторно тот же
+    /// JSON не шлётся, иначе переподключения агента дёргали бы вкладки без
+    /// изменений в списке.
+    agents_sent: HashMap<String, String>,
     /// (пользователь, агент, сессия), о которых устройствам уже отправлено
     /// уведомление: когда сессию откроют, эти плашки нужно убрать.
     notified: HashSet<(String, String, String)>,
@@ -313,14 +325,57 @@ impl Inner {
         .to_string()
     }
 
-    fn broadcast_agents(&self) {
-        // Список агентов у каждого пользователя свой, поэтому JSON собирается на владельца.
-        let mut sent: HashMap<&str, String> = HashMap::new();
+    /// Можно ли принять подключение агента `key` с идентификатором запуска
+    /// `instance`. Занятое соединение заменяется, только если подключается та же
+    /// копия агента. Вторая копия с тем же именем и токеном получает отказ,
+    /// пока первая в сети. Старые агенты без идентификатора могут заменить
+    /// соединение, но не чаще ограниченного числа раз подряд.
+    fn accept_agent_attach(&mut self, key: &(String, String), instance: &str) -> bool {
+        let online = self.agents.get(key).is_some_and(|a| a.tx.is_some());
+        if !online {
+            return true;
+        }
+        let current = self.agent_instances.get(key).map_or("", String::as_str);
+        if !current.is_empty() {
+            return instance == current;
+        }
+        if !instance.is_empty() {
+            // Живое соединение старого агента уступает новой версии с id.
+            return true;
+        }
+        let now = Instant::now();
+        if self.agent_cooldowns.get(key).is_some_and(|until| now < *until) {
+            return false;
+        }
+        let recent = {
+            let takeovers = self.agent_takeovers.entry(key.clone()).or_default();
+            takeovers.retain(|t| now.duration_since(*t) < Duration::from_secs(10));
+            takeovers.len()
+        };
+        if recent >= 3 {
+            self.agent_takeovers.remove(key);
+            self.agent_cooldowns
+                .insert(key.clone(), now + Duration::from_secs(30));
+            return false;
+        }
+        self.agent_takeovers.entry(key.clone()).or_default().push(now);
+        true
+    }
+
+    /// Рассылает список агентов только браузерам одного пользователя:
+    /// переподключение чужого агента не должно пересобирать список в других
+    /// вкладках. Список у каждого пользователя свой, поэтому JSON собирается
+    /// один раз на владельца и не повторяется, если состояние не изменилось.
+    fn broadcast_agents(&mut self, owner: &str) {
+        let msg = self.agents_json(owner);
+        if self.agents_sent.get(owner).is_some_and(|last| last == &msg) {
+            return;
+        }
+        self.agents_sent.insert(owner.to_owned(), msg.clone());
         for b in self.browsers.values() {
-            let msg = sent
-                .entry(b.owner.as_str())
-                .or_insert_with(|| self.agents_json(&b.owner));
-            let _ = b.tx.try_send(msg.clone());
+            if b.owner == owner {
+                let _ = b.tx.try_send(msg.clone());
+            }
         }
     }
 
@@ -5375,5 +5430,99 @@ mod tests {
             app.lock().pending.is_empty(),
             "ожидание снято ответом агента"
         );
+    }
+
+    /// Переподключение или изменение состояния агента одного пользователя
+    /// не должно пересобирать список у браузеров других пользователей: иначе
+    /// чужой агент, ушедший в цикл переподключений, нагружает все вкладки.
+    #[test]
+    fn broadcast_agents_only_reaches_owner_browsers() {
+        let mut inner = Inner::default();
+        let (alice_tx, mut alice_rx) = mpsc::channel::<String>(4);
+        let (bob_tx, mut bob_rx) = mpsc::channel::<String>(4);
+        inner.browsers.insert(
+            1,
+            BrowserEntry {
+                tx: alice_tx,
+                owner: "alice".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+        inner.browsers.insert(
+            2,
+            BrowserEntry {
+                tx: bob_tx,
+                owner: "bob".into(),
+                watching: None,
+                sub: None,
+            },
+        );
+
+        inner.broadcast_agents("alice");
+        let sent = alice_rx.try_recv().unwrap();
+        assert!(sent.contains("\"t\":\"agents\""), "{sent}");
+        assert!(
+            bob_rx.try_recv().is_err(),
+            "браузер другого пользователя не получает чужой список"
+        );
+        inner.broadcast_agents("alice");
+        assert!(
+            alice_rx.try_recv().is_err(),
+            "тот же список повторно не рассылается"
+        );
+        inner.list_width.insert("alice".into(), (1, 420));
+        inner.broadcast_agents("alice");
+        let sent = alice_rx.try_recv().unwrap();
+        assert!(sent.contains("\"list_width\":420"), "{sent}");
+        assert!(
+            bob_rx.try_recv().is_err(),
+            "изменение у alice не уходит браузеру bob"
+        );
+    }
+
+    #[test]
+    fn duplicate_agent_instance_cannot_replace_live_connection() {
+        let mut inner = Inner::default();
+        let key = ("alice".to_string(), "pc".to_string());
+        let mut pc = entry();
+        let (tx, _rx) = mpsc::channel(4);
+        pc.tx = Some(tx);
+        inner.agents.insert(key.clone(), pc);
+        inner.agent_instances.insert(key.clone(), "run-a".into());
+
+        assert!(
+            inner.accept_agent_attach(&key, "run-a"),
+            "та же копия переподключается"
+        );
+        assert!(
+            !inner.accept_agent_attach(&key, "run-b"),
+            "вторая копия с тем же именем получает отказ"
+        );
+        assert!(
+            !inner.accept_agent_attach(&key, ""),
+            "старый агент не вытесняет новое живое соединение"
+        );
+    }
+
+    #[test]
+    fn legacy_agent_takeover_churn_is_limited() {
+        let mut inner = Inner::default();
+        let key = ("alice".to_string(), "pc".to_string());
+        let mut pc = entry();
+        let (tx, _rx) = mpsc::channel(4);
+        pc.tx = Some(tx);
+        inner.agents.insert(key.clone(), pc);
+
+        for _ in 0..3 {
+            assert!(inner.accept_agent_attach(&key, ""));
+        }
+        assert!(
+            !inner.accept_agent_attach(&key, ""),
+            "частые перехваты старого агента вызывают паузу"
+        );
+        // Если живое соединение всё же упало, агента принимаем снова.
+        inner.agents.get_mut(&key).unwrap().tx = None;
+        assert!(inner.accept_agent_attach(&key, ""));
     }
 }

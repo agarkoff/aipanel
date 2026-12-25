@@ -2627,6 +2627,9 @@ async fn session(agent: &Arc<Agent>, ws: Ws, rx: &mut mpsc::UnboundedReceiver<Ag
                 .map(|backend| backend.tool().to_owned())
                 .collect(),
         ),
+        // Одинаков у всех переподключений этого процесса и разный у двух его
+        // копий: сервер не даёт второй копии с тем же именем вытеснять первую.
+        instance: Some(agent.schedule_token.clone()),
     };
     if sink.send(text_msg(&hello)).await.is_err() {
         return;
@@ -2945,10 +2948,14 @@ async fn run(cfg: Config) {
                 util::log(&format!("connected to {}", agent.cfg.server));
                 last_failure = None;
                 agent.last_error.lock().unwrap().clear();
-                backoff = 1;
                 while rx.try_recv().is_ok() {} // сообщения прошлого подключения уже неактуальны
+                let started = Instant::now();
                 session(&agent, ws, &mut rx).await;
                 util::log("disconnected");
+                // Быстрый обрыв обычно значит, что соединение вытеснила вторая
+                // копия агента: отступ растёт, и копии перестают тасовать
+                // соединение каждую секунду. Долгая связь сбрасывает отступ.
+                backoff = reconnect_wait(backoff, started.elapsed());
             }
             Err(e) => {
                 if last_failure.as_deref() != Some(e.as_str()) {
@@ -2964,6 +2971,17 @@ async fn run(cfg: Config) {
         agent.stop_watchers();
         tokio::time::sleep(Duration::from_secs(backoff)).await;
         backoff = (backoff * 2).min(30);
+    }
+}
+
+/// Сколько ждать перед следующим подключением. Короткая сессия не сбрасывает
+/// отступ: иначе две копии агента с одним именем вытесняли бы друг друга
+/// бесконечно, каждый раз подключаясь через секунду.
+fn reconnect_wait(backoff: u64, lived: Duration) -> u64 {
+    if lived >= Duration::from_secs(30) {
+        1
+    } else {
+        backoff
     }
 }
 
@@ -3390,5 +3408,13 @@ mod tests {
         let late = 1_000 + HANDOFF_WAIT_MS + 1;
         assert!(take_handoff_links(&mut list, &sessions, late).is_empty());
         assert!(list.is_empty());
+    }
+
+    #[test]
+    fn short_connection_keeps_growing_backoff_until_it_lasts() {
+        // Короткие сессии (например, вытеснение второй копией агента) растят
+        // паузу, а долгая связь снова возвращает её к секунде.
+        assert_eq!(reconnect_wait(8, Duration::from_millis(300)), 8);
+        assert_eq!(reconnect_wait(8, Duration::from_secs(30)), 1);
     }
 }
